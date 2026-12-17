@@ -121,13 +121,13 @@ QNetworkRequest KohaClient::networkRequest(const QUrl &url) const {
 void KohaClient::perform(const std::function<QNetworkReply *()> &start, const Finished &done, int attempt) {
     const int generation = m_generation;
     const qint64 wait = m_lastRequest.isValid() ? qMax<qint64>(0, m_gapMs - m_lastRequest.elapsed()) : 0;
-    QTimer::singleShot(int(wait), this, [=, this] {
+    QTimer::singleShot(int(wait), this, [=] {
         if (generation != m_generation)
             return;
         m_lastRequest.restart();
         QNetworkReply *reply = start();
         m_reply = reply;
-        connect(reply, &QNetworkReply::finished, this, [=, this] {
+        connect(reply, &QNetworkReply::finished, this, [=] {
             reply->deleteLater();
             if (m_reply == reply)
                 m_reply = nullptr;
@@ -138,7 +138,7 @@ void KohaClient::perform(const std::function<QNetworkReply *()> &start, const Fi
                 bool ok = false;
                 const int after = reply->rawHeader("Retry-After").toInt(&ok);
                 const int delay = qMin(MaxRetryDelayMs, ok && after > 0 ? after * 1000 : m_retryDelayMs << (attempt - 1));
-                QTimer::singleShot(delay, this, [=, this] {
+                QTimer::singleShot(delay, this, [=] {
                     if (generation == m_generation)
                         perform(start, done, attempt + 1);
                 });
@@ -156,12 +156,12 @@ void KohaClient::requestToken(const std::function<void()> &next) {
     const QByteArray body = "grant_type=client_credentials&client_id=" + QUrl::toPercentEncoding(m_config.clientId)
                           + "&client_secret=" + QUrl::toPercentEncoding(m_config.clientSecret);
     perform(
-        [=, this] {
+        [=] {
             QNetworkRequest request = networkRequest(url);
             request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
             return m_network.post(request, body);
         },
-        [=, this](int status, const QByteArray &reply, QNetworkReply *network) {
+        [=](int status, const QByteArray &reply, QNetworkReply *network) {
             const QJsonObject json = QJsonDocument::fromJson(reply).object();
             if (status == 200 && json.value("access_token").isString()) {
                 m_token = json.value("access_token").toString();
@@ -185,20 +185,20 @@ void KohaClient::get(const Request &request, const Callback &done, const std::fu
                      bool tokenRefreshed) {
     const bool expired = m_tokenAge.isValid() && m_tokenAge.elapsed() > qint64(m_tokenLifetime - 60) * 1000;
     if (m_token.isEmpty() || expired) {
-        requestToken([=, this] { get(request, done, refused, tokenRefreshed); });
+        requestToken([=] { get(request, done, refused, tokenRefreshed); });
         return;
     }
     QUrl url(m_config.baseUrl + QStringLiteral("/api/v1/") + request.path);
     url.setQuery(request.query);
     perform(
-        [=, this] {
+        [=] {
             QNetworkRequest network = networkRequest(url);
             network.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
             for (auto it = request.headers.cbegin(); it != request.headers.cend(); ++it)
                 network.setRawHeader(it.key(), it.value());
             return m_network.get(network);
         },
-        [=, this](int status, const QByteArray &body, QNetworkReply *reply) {
+        [=](int status, const QByteArray &body, QNetworkReply *reply) {
             if (status == 401 && !tokenRefreshed) {
                 m_token.clear();
                 get(request, done, refused, true);
@@ -272,7 +272,7 @@ void KohaClient::fetchList(const QString &path, const QHash<QByteArray, QByteArr
     Request request{path, QUrlQuery{{QStringLiteral("_per_page"), QStringLiteral("-1")}}, headers};
     std::function<void()> refused;
     if (!headers.isEmpty())
-        refused = [=, this] { fetchList(path, {}, done); };
+        refused = [=] { fetchList(path, {}, done); };
     get(request, [done](const Reply &reply) { done(reply.json.array()); }, refused);
 }
 
@@ -300,14 +300,14 @@ void KohaClient::fetchOptions(const QString &library, bool locationsOnly) {
     };
     if (locationsOnly) {
         fetchList(QStringLiteral("authorised_value_categories/LOC/authorised_values"), libraryHeader,
-                  [=, this](const QJsonArray &locations) {
+                  [=](const QJsonArray &locations) {
             options->insert("locations", values(locations));
             finish();
             emit optionsReady(*options);
         });
         return;
     }
-    fetchList(QStringLiteral("libraries"), {}, [=, this](const QJsonArray &list) {
+    fetchList(QStringLiteral("libraries"), {}, [=](const QJsonArray &list) {
         QVariantList libraries;
         for (const QJsonValue &value : list) {
             const QJsonObject json = value.toObject();
@@ -315,12 +315,12 @@ void KohaClient::fetchOptions(const QString &library, bool locationsOnly) {
         }
         options->insert("libraries", sortedByName(libraries));
         fetchList(QStringLiteral("authorised_value_categories/LOC/authorised_values"), libraryHeader,
-                  [=, this](const QJsonArray &locations) {
+                  [=](const QJsonArray &locations) {
             options->insert("locations", values(locations));
             fetchList(QStringLiteral("authorised_value_categories/CCODE/authorised_values"), {},
-                      [=, this](const QJsonArray &collections) {
+                      [=](const QJsonArray &collections) {
                 options->insert("collections", values(collections));
-                fetchList(QStringLiteral("item_types"), {}, [=, this](const QJsonArray &types) {
+                fetchList(QStringLiteral("item_types"), {}, [=](const QJsonArray &types) {
                     QVariantList itemTypes;
                     for (const QJsonValue &value : types) {
                         const QJsonObject json = value.toObject();
@@ -348,7 +348,7 @@ void KohaClient::pullItems(const inventory::Scope &scope) {
     // fetched first do the same.
     auto labels = std::make_shared<inventory::Labels>();
     const QJsonObject filter = scope.kohaFilter();
-    fetchLabels(scope.library, 0, labels, [=, this] {
+    fetchLabels(scope.library, 0, labels, [=] {
         pullPage(filter, 0, 0, -1, labels, std::make_shared<QList<inventory::Item>>());
     });
 }
@@ -356,7 +356,7 @@ void KohaClient::pullItems(const inventory::Scope &scope) {
 void KohaClient::fetchOptional(const QString &path, const QHash<QByteArray, QByteArray> &headers,
                                const std::function<void(const QJsonArray &)> &done) {
     Request request{path, QUrlQuery{{QStringLiteral("_per_page"), QStringLiteral("-1")}}, headers};
-    get(request, [done](const Reply &reply) { done(reply.json.array()); }, [=, this] {
+    get(request, [done](const Reply &reply) { done(reply.json.array()); }, [=] {
         if (headers.isEmpty())
             done({});
         else
@@ -394,7 +394,7 @@ void KohaClient::fetchLabels(const QString &library, int source, const std::shar
     if (entry.authorised && !library.isEmpty())
         headers.insert("x-koha-library", library.toUtf8());
     fetchOptional(entry.authorised ? values(entry.path) : QString::fromLatin1(entry.path), headers,
-                  [=, this](const QJsonArray &list) {
+                  [=](const QJsonArray &list) {
         const Source &current = sources.at(source);
         QHash<QString, QString> names;
         for (const QJsonValue &value : list) {
@@ -426,7 +426,7 @@ void KohaClient::pullPage(const QJsonObject &filter, qint64 after, int done, qin
     query.addQueryItem(QStringLiteral("q"),
                        QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(filterQuery).toJson(QJsonDocument::Compact)))));
     const Request request{QStringLiteral("items"), query, {{"x-koha-embed", "biblio"}}};
-    get(request, [=, this](const Reply &reply) {
+    get(request, [=](const Reply &reply) {
         const QJsonArray page = reply.json.array();
         const qint64 expected = total >= 0 ? total : reply.total;
         qint64 last = after;
