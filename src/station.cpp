@@ -110,6 +110,8 @@ void Station::configure(const QVariantMap &map) {
     }
     if (auto *simulated = simulator())
         simulated->setReverseBlockBytes(true);
+    if (previous.address != m_settings.address || previous.reader != m_settings.reader)
+        m_setup.reset();
     m_reader->setAddress(m_settings.address);
     m_reader->setReverseBlockBytes(m_settings.reverseBlockBytes);
 
@@ -165,6 +167,38 @@ void Station::setReaderState(const QString &state, const QString &text) {
     emit readerChanged(state, text);
 }
 
+QList<Station::Setup> Station::setups() const {
+    QList<quint8> addresses{m_settings.address};
+    for (const quint8 address : {quint8(0x00), quint8(0xFF)})
+        if (!addresses.contains(address))
+            addresses.append(address);
+    QList<Setup> list;
+    if (m_setup)
+        list.append(*m_setup);
+    for (int method = 0; method < m_transport->methodCount(); ++method)
+        for (const bool advanced : {false, true})
+            for (const quint8 address : addresses)
+                if (const Setup setup{method, address, advanced}; !list.contains(setup))
+                    list.append(setup);
+    return list;
+}
+
+QString Station::describe(const Setup &setup) const {
+    const QString method = m_transport->methodName(setup.method);
+    return tr("%1bus address %2, %3 frames")
+        .arg(method.isEmpty() ? QString() : method + QStringLiteral(", "), hexText(setup.address),
+             setup.advanced ? tr("advanced") : tr("standard"));
+}
+
+std::optional<QString> Station::tryVersion(const Setup &setup, FeigReader::Error *error) {
+    m_transport->setMethod(setup.method);
+    m_reader->setAddress(setup.address);
+    m_reader->setAdvancedProtocol(setup.advanced);
+    m_lastRequest.clear();
+    m_lastResponse.clear();
+    return m_reader->softwareVersion(error);
+}
+
 bool Station::ensureOpen(bool force) {
     if (!m_transport)
         return false;
@@ -179,15 +213,30 @@ bool Station::ensureOpen(bool force) {
         setReaderState(QStringLiteral("offline"), error);
         return false;
     }
-    FeigReader::Error readerError;
-    const auto version = m_reader->softwareVersion(&readerError);
-    if (!version && readerError.lost) {
-        closeReader(QStringLiteral("offline"), readerError.text);
-        return false;
-    }
+    // Find how this reader wants to be addressed: what worked before, the
+    // saved bus address, then the alternatives.
     const QString name = m_transport->name();
-    setReaderState(QStringLiteral("ready"), version ? tr("%1 · %2").arg(name, *version) : name);
-    return true;
+    FeigReader::Error readerError;
+    for (const Setup &setup : setups()) {
+        const auto version = tryVersion(setup, &readerError);
+        if (version) {
+            m_setup = setup;
+            const Setup usual{0, m_settings.address, false};
+            m_readyText = tr("%1 · %2").arg(name, *version);
+            if (!(setup == usual))
+                m_readyText += tr(" · %1").arg(describe(setup));
+            setReaderState(QStringLiteral("ready"), m_readyText);
+            return true;
+        }
+        if (readerError.lost)
+            break;
+    }
+    closeReader(QStringLiteral("offline"),
+                tr("Found %1, but it didn't answer (%2). Close other programs that use the reader, such as "
+                   "QuickConnect or ISOStart, then use Settings → Reader → Test connection.")
+                    .arg(name, readerError.text));
+    m_nextOpenAttempt = QDateTime::currentMSecsSinceEpoch() + 10000;
+    return false;
 }
 
 void Station::closeReader(const QString &state, const QString &text) {
@@ -200,21 +249,64 @@ void Station::closeReader(const QString &state, const QString &text) {
 }
 
 void Station::testConnection() {
-    if (!ensureOpen(true)) {
-        emit connectionTested(false, m_stateText);
-        return;
+    QStringList report;
+    report << tr("Retagger %1 connection test, %2")
+                  .arg(QStringLiteral(RETAGGER_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
+    report << tr("Reader: %1").arg(m_settings.reader == u"simulator" ? tr("simulated") : tr("FEIG USB (feusb.dll)"));
+    auto done = [&](bool ok, const QString &summary) {
+        report << QString() << summary;
+        emit connectionTested(ok, summary, report.join(u'\n') + u'\n');
+        if (!m_running && m_transport)
+            m_transport->close();
+    };
+    if (!m_transport)
+        return done(false, tr("No reader is configured."));
+    if (!m_transport->isOpen()) {
+        QString error;
+        if (!m_transport->open(&error))
+            return done(false, tr("The reader couldn't be opened: %1").arg(error));
     }
-    FeigReader::Error error;
-    const auto version = m_reader->softwareVersion(&error);
-    if (!version) {
-        if (error.lost)
+    report << m_transport->details();
+    report << QString() << tr("Software version request (0x65) with each setup:");
+    std::optional<Setup> working;
+    QString firstVersion;
+    for (const Setup &setup : setups()) {
+        FeigReader::Error error;
+        const auto version = tryVersion(setup, &error);
+        report << QStringLiteral("- %1: %2").arg(describe(setup), version ? tr("answered, %1").arg(*version)
+                                                                        : tr("no answer (%1)").arg(error.text));
+        report << tr("    sent      %1").arg(tags::hex(m_lastRequest));
+        report << tr("    received  %1").arg(m_lastResponse.isEmpty() ? tr("nothing") : tags::hex(m_lastResponse));
+        if (version && !working) {
+            working = setup;
+            firstVersion = *version;
+        }
+        if (error.lost) {
+            report << tr("The reader stopped responding to the driver; stopping here.");
             closeReader(QStringLiteral("offline"), error.text);
-        emit connectionTested(false, tr("The reader didn't answer: %1").arg(error.text));
-        return;
+            break;
+        }
     }
-    emit connectionTested(true, tr("Connected to %1 (%2).").arg(m_transport->name(), *version));
-    if (!m_running)
-        m_transport->close();
+    if (!working)
+        return done(false, tr("The reader was found but didn't answer any request. Make sure no other program "
+                              "(QuickConnect, BiblioChip, ISOStart) is running, unplug the reader for a few seconds, "
+                              "and test again."));
+    m_setup = working;
+    tryVersion(*working, nullptr);
+    FeigReader::Error error;
+    const auto found = m_reader->inventory(&error);
+    report << QString() << tr("Inventory (0xB0 0x01) with %1:").arg(describe(*working));
+    report << tr("    sent      %1").arg(tags::hex(m_lastRequest));
+    report << tr("    received  %1").arg(m_lastResponse.isEmpty() ? tr("nothing") : tags::hex(m_lastResponse));
+    const QString tagsText = found ? tr("%n tag(s) on the reader.", nullptr, int(found->size()))
+                                   : tr("the inventory failed (%1).").arg(error.text);
+    report << QStringLiteral("    %1").arg(tagsText);
+    if (m_running) {
+        m_readyText = tr("%1 · %2 · %3").arg(m_transport->name(), firstVersion, describe(*working));
+        setReaderState(QStringLiteral("ready"), m_readyText);
+    }
+    done(found.has_value(), tr("Connected to %1 (%2) using %3; %4")
+                                .arg(m_transport->name(), firstVersion, describe(*working), tagsText));
 }
 
 void Station::simulate(const QString &kind) {
@@ -228,10 +320,13 @@ void Station::simulate(const QString &kind) {
 }
 
 void Station::logExchange(const QByteArray &request, const QByteArray &response, const QString &error) {
+    m_lastRequest = request;
+    m_lastResponse = response;
     if (!m_log.isOpen())
         return;
     // Skip the steady stream of empty inventories.
-    if (request.mid(3, 2) == QByteArray::fromHex("0100") && quint8(request[2]) == feig::IsoCommand) {
+    const auto sent = feig::parseRequest(request);
+    if (sent && sent->command == feig::IsoCommand && sent->data == QByteArray::fromHex("0100")) {
         if (const auto frame = feig::parseResponse(response); frame && frame->status == feig::NoTransponder)
             return;
     }
@@ -252,10 +347,12 @@ void Station::pollOnce() {
     if (!found) {
         if (error.lost)
             closeReader(QStringLiteral("offline"), error.text);
+        else
+            setReaderState(QStringLiteral("trouble"), tr("The reader can't look for tags: %1.").arg(error.text));
         schedule();
         return;
     }
-    setReaderState(QStringLiteral("ready"), m_stateText.isEmpty() ? m_transport->name() : m_stateText);
+    setReaderState(QStringLiteral("ready"), m_readyText.isEmpty() ? m_transport->name() : m_readyText);
     emit fieldChanged(int(found->size()));
 
     QSet<QByteArray> present;

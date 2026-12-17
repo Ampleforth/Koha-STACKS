@@ -80,6 +80,7 @@ ApplicationWindow {
         case "ready": return backend.simulator ? qsTr("Simulated reader connected") : qsTr("Reader connected")
         case "searching": return qsTr("Looking for the reader…")
         case "offline": return qsTr("Reader not connected")
+        case "trouble": return qsTr("Reader problem")
         default: return qsTr("Reading paused")
         }
     }
@@ -89,6 +90,7 @@ ApplicationWindow {
         case "ready": return successColor
         case "searching": return warningColor
         case "offline": return dangerColor
+        case "trouble": return warningColor
         default: return secondaryColor
         }
     }
@@ -98,6 +100,8 @@ ApplicationWindow {
             return qsTr("Reading tag…")
         if (backend.phase === "writing")
             return qsTr("Writing ISO data…")
+        if (backend.readerState === "trouble")
+            return qsTr("The reader can't look for tags")
         if (backend.readerState !== "ready")
             return backend.running ? qsTr("Waiting for the reader") : qsTr("Reading is paused")
         if (hasResult && tagPresent) {
@@ -905,11 +909,18 @@ ApplicationWindow {
                             text: qsTr("This session was started with --demo and uses the simulated reader whatever is chosen here.")
                             color: win.warningColor
                         }
-                        Caption {
+                        TextEdit {
                             objectName: "testResult"
                             Layout.fillWidth: true
                             text: backend.testResult
                             visible: text.length > 0
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            color: win.secondaryColor
+                            selectionColor: win.selectionColor
+                            selectedTextColor: win.colors.highlightText
+                            font: win.font
                         }
                         Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
                         RowLayout {
@@ -1349,7 +1360,7 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        {heading: qsTr("1. Connect the reader"), body: qsTr("Install FEIG's USB driver for HF readers and plug in the FEIG reader (ID MR103, ID ISC.MR102 or similar). Copy the 64-bit feusb.dll from the driver package into the Retagger folder, next to Retagger.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works.")},
+                        {heading: qsTr("1. Connect the reader"), body: qsTr("Install FEIG's USB driver for HF readers and plug in the FEIG reader (ID MR103, ID ISC.MR102 or similar). Copy the 64-bit feusb.dll from the driver package into the Retagger folder, next to Retagger.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to Retagger.exe. Retagger tries bus addresses FF and 00 and both frame styles by itself and uses the one the reader answers.")},
                         {heading: qsTr("2. Check the tag settings"), body: qsTr("Settings → Tag formats sets the barcode rules: length, an optional prefix and the check digit. Retagger only writes item IDs that pass them. Tech Logic tags can be stored in a 6.5-byte or 7-byte layout, with or without a final character; Automatic picks the reading that matches the rules. Settings → ISO output sets the owner institution (ISIL) and the AFI security values written with the new data.")},
                         {heading: qsTr("3. Try it read-only first"), body: qsTr("Turn off Write ISO data to tags, then place a few known items on the reader. Each one is listed with its old format, the item ID Retagger decoded and what it would write. When the IDs match the barcodes on the items, turn writing back on.")},
                         {heading: qsTr("4. Convert tags"), body: qsTr("Place one item on the reader and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Lift the item and place the next one. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. An item with two tags is fine: each tag is converted on its own.")},

@@ -84,6 +84,11 @@ QByteArray SimulatedTransport::transceive(const QByteArray &request, QString *er
     const auto frame = feig::parseRequest(request, error);
     if (!frame)
         return {};
+    if (frame->address != 0x00 && !(frame->address == 0xFF && m_answersBroadcast)) {
+        if (error)
+            *error = tr("FEUSB: (-1130) timeout");
+        return {};
+    }
     return handle(*frame);
 }
 

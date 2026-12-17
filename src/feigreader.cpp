@@ -21,7 +21,7 @@ QByteArray FeigReader::orderBlock(const QByteArray &bytes) const {
 }
 
 std::optional<FeigReader::Reply> FeigReader::exchange(quint8 command, const QByteArray &data, Error *error) {
-    const QByteArray request = feig::buildRequest(m_address, command, data);
+    const QByteArray request = feig::buildRequest(m_address, command, data, m_advanced);
     QString text;
     bool lost = false;
     const QByteArray response = m_transport.transceive(request, &text, &lost);
@@ -96,8 +96,8 @@ std::optional<QList<FeigReader::InventoryTag>> FeigReader::inventory(Error *erro
     QList<InventoryTag> found;
     if (reply->status == feig::NoTransponder)
         return found;
-    // RF noise: report an empty field rather than an error, and try again.
-    if (reply->status == feig::RfCommunicationError || reply->status == feig::RfWarning)
+    // RF noise while tags move: report an empty field and try again.
+    if (reply->status == feig::RfCommunicationError)
         return found;
     if (reply->status != feig::Ok && reply->status != feig::MoreData) {
         expectOk(reply, error);

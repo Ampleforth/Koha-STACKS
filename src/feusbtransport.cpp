@@ -74,6 +74,8 @@ bool FeusbTransport::load(QString *error) {
     m_errorText = reinterpret_cast<ErrorTextFn>(m_library.resolve("FEUSB_GetErrorText"));
     m_devicePara = reinterpret_cast<DeviceParaFn>(m_library.resolve("FEUSB_GetDevicePara"));
     m_version = reinterpret_cast<VersionFn>(m_library.resolve("FEUSB_GetDLLVersion"));
+    m_transmit = reinterpret_cast<TransmitFn>(m_library.resolve("FEUSB_Transmit"));
+    m_receive = reinterpret_cast<ReceiveFn>(m_library.resolve("FEUSB_Receive"));
     if (!m_scanAndOpen || !m_closeDevice || !m_transceive) {
         m_library.unload();
         if (error)
@@ -108,16 +110,37 @@ bool FeusbTransport::open(QString *error) {
         return false;
     }
     m_handle = handle;
-    m_device.clear();
-    if (m_devicePara) {
-        char name[128] = {}, id[128] = {};
-        char nameKey[] = "DeviceName", idKey[] = "Device-ID";
-        if (m_devicePara(m_handle, nameKey, name) == 0)
-            m_device = QString::fromLatin1(name).trimmed();
-        if (m_devicePara(m_handle, idKey, id) == 0 && id[0])
-            m_device += (m_device.isEmpty() ? QString() : QStringLiteral(" ")) + tr("(device ID %1)").arg(QString::fromLatin1(id));
-    }
+    m_device = devicePara("DeviceName");
+    if (const QString id = devicePara("Device-ID"); !id.isEmpty())
+        m_device += (m_device.isEmpty() ? QString() : QStringLiteral(" ")) + tr("(device ID %1)").arg(id);
     return true;
+}
+
+QString FeusbTransport::devicePara(const char *key) const {
+    if (!m_devicePara || m_handle <= 0)
+        return {};
+    char name[64] = {}, value[256] = {};
+    qstrncpy(name, key, sizeof name);
+    if (m_devicePara(m_handle, name, value) != 0)
+        return {};
+    return QString::fromLatin1(value).trimmed();
+}
+
+QString FeusbTransport::methodName(int method) const {
+    return method == 1 ? tr("FEUSB_Transmit + FEUSB_Receive") : tr("FEUSB_Transceive");
+}
+
+QStringList FeusbTransport::details() const {
+    QStringList lines;
+    lines << tr("Library: %1").arg(QDir::toNativeSeparators(m_library.fileName()));
+    if (m_version) {
+        char text[64] = {};
+        if (m_version(text) == 0)
+            lines << tr("feusb.dll version: %1").arg(QString::fromLatin1(text));
+    }
+    for (const char *key : {"DeviceName", "FamilyName", "Device-ID", "Timeout"})
+        lines << QStringLiteral("%1: %2").arg(QLatin1String(key), devicePara(key).isEmpty() ? tr("(not available)") : devicePara(key));
+    return lines;
 }
 
 void FeusbTransport::close() {
@@ -140,9 +163,16 @@ QByteArray FeusbTransport::transceive(const QByteArray &request, QString *error,
     memcpy(interfaceName, Interface, sizeof Interface);
     QByteArray send = request;
     QByteArray reply(4096, '\0');
-    const int received = m_transceive(m_handle, interfaceName, 0, reinterpret_cast<unsigned char *>(send.data()),
-                                      int(send.size()), reinterpret_cast<unsigned char *>(reply.data()),
-                                      int(reply.size()));
+    auto *out = reinterpret_cast<unsigned char *>(send.data());
+    auto *in = reinterpret_cast<unsigned char *>(reply.data());
+    int received = 0;
+    if (m_method == 1 && m_transmit && m_receive) {
+        received = m_transmit(m_handle, interfaceName, out, int(send.size()));
+        if (received >= 0)
+            received = m_receive(m_handle, interfaceName, in, int(reply.size()));
+    } else {
+        received = m_transceive(m_handle, interfaceName, 0, out, int(send.size()), in, int(reply.size()));
+    }
     if (received < 0) {
         if (error)
             *error = errorText(received);
@@ -150,7 +180,11 @@ QByteArray FeusbTransport::transceive(const QByteArray &request, QString *error,
             *lost = received != Timeout;
         return {};
     }
+    // The return value is the byte count; if a driver reports 0, trust the
+    // length in the frame itself.
     const int length = received > 0 ? received : feig::frameLength(reply);
+    if (length <= 0 && error)
+        *error = tr("FEUSB returned %1 with no reply data.").arg(received);
     return reply.left(qBound(0, length, int(reply.size())));
 }
 

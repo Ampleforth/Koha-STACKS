@@ -34,6 +34,8 @@ public:
     // The block write after `count` successful ones fails once with an RF
     // error, as when an item is lifted part way.
     void failWritesAfter(int count) { m_writesBeforeFailure = count; }
+    // Like readers that only answer their own bus address (00), not FF.
+    void setAnswersBroadcast(bool answers) { m_answersBroadcast = answers; }
     void addTag(const Tag &tag) { m_tags.append(tag); }
     void clearTags() { m_tags.clear(); }
     QList<Tag> tags() const { return m_tags; }
@@ -53,4 +55,5 @@ private:
     bool m_reverse = true;
     int m_latency = 0;
     int m_writesBeforeFailure = -1;
+    bool m_answersBroadcast = true;
 };

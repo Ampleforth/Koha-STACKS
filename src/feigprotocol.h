@@ -17,7 +17,8 @@ namespace feig {
 
 quint16 crc16(const QByteArray &data);
 
-QByteArray buildRequest(quint8 address, quint8 command, const QByteArray &data);
+// `advanced` forces the advanced frame (02, two length bytes) even for short requests.
+QByteArray buildRequest(quint8 address, quint8 command, const QByteArray &data, bool advanced = false);
 QByteArray buildResponse(quint8 address, quint8 command, quint8 status, const QByteArray &data);
 
 struct Frame {

@@ -92,6 +92,7 @@ private:
     bool writeSettings(const QVariantMap &settings);
     void configureStation();
     void report(const QString &message);
+    QString saveReport(const QString &report) const;
     void record(const QVariantMap &result);
     void appendLog(const QVariantMap &result);
 

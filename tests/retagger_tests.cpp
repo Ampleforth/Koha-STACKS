@@ -375,6 +375,40 @@ private slots:
         QCOMPARE(states.last().first().toString(), QString("offline"));
     }
 
+    void stationFindsTheBusAddress() {
+        // A reader that only answers its own address: the station falls back
+        // from FF to 00 and works normally.
+        Station station;
+        station.configure(simulatorSettings());
+        station.simulator()->setAnswersBroadcast(false);
+        QSignalSpy states(&station, &Station::readerChanged);
+        station.simulator()->addTag(SimulatedTransport::makeTag("itg16", 9));
+        const QVariantMap result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("converted"));
+        QCOMPARE(states.first().first().toString(), QString("ready"));
+        QVERIFY(states.first().at(1).toString().contains("bus address 00"));
+
+        QSignalSpy tested(&station, &Station::connectionTested);
+        station.testConnection();
+        QCOMPARE(tested.size(), 1);
+        QVERIFY(tested.first().at(0).toBool());
+        const QString report = tested.first().at(2).toString();
+        QVERIFY(report.contains("bus address FF, standard frames: no answer"));
+        QVERIFY(report.contains("bus address 00, standard frames: answered"));
+        QVERIFY(report.contains("1 tag(s) on the reader"));
+    }
+
+    void stationReportsSilentReader() {
+        Station station;
+        station.configure(simulatorSettings({{"busAddress", "05"}}));
+        station.simulator()->setAnswersBroadcast(false);
+        // Only 00 answers; 05 is tried first and fails.
+        QSignalSpy tested(&station, &Station::connectionTested);
+        station.testConnection();
+        QVERIFY(tested.first().at(0).toBool());
+        QVERIFY(tested.first().at(2).toString().contains("bus address 05, standard frames: no answer"));
+    }
+
     void sounds() {
         const QByteArray wav = Sounds::wave("success");
         QVERIFY(wav.startsWith("RIFF"));
@@ -394,6 +428,17 @@ private slots:
         QCOMPARE(backend.settings().value("ownerInstitution").toString(), QString("DK-123"));
         Backend reloaded(dir.path(), true);
         QCOMPARE(reloaded.settings().value("busAddress").toString(), QString("01"));
+    }
+
+    void backendSavesConnectionReport() {
+        QTemporaryDir dir;
+        Backend backend(dir.path(), true);
+        QSignalSpy changed(&backend, &Backend::testResultChanged);
+        backend.testConnection();
+        QTRY_VERIFY_WITH_TIMEOUT(backend.testResult().contains("connection-test.txt"), 5000);
+        QFile report(QDir(dir.path()).filePath("connection-test.txt"));
+        QVERIFY(report.open(QIODevice::ReadOnly));
+        QVERIFY(report.readAll().contains("Software version request"));
     }
 
     void backendConvertsAndLogs() {

@@ -36,6 +36,9 @@ public:
     explicit FeigReader(Transport &transport) : m_transport(transport) {}
 
     void setAddress(quint8 address) { m_address = address; }
+    quint8 address() const { return m_address; }
+    void setAdvancedProtocol(bool advanced) { m_advanced = advanced; }
+    bool advancedProtocol() const { return m_advanced; }
     // FEIG readers deliver and take each block's bytes in reverse order.
     void setReverseBlockBytes(bool reverse) { m_reverse = reverse; }
     // Called with every request and its reply (empty, with an error, when none came).
@@ -63,5 +66,6 @@ private:
     Transport &m_transport;
     quint8 m_address = 0xFF;
     bool m_reverse = true;
+    bool m_advanced = false;
     Logger m_logger;
 };

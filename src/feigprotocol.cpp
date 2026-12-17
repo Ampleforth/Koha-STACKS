@@ -17,10 +17,10 @@ QByteArray withCrc(QByteArray frame) {
     return frame;
 }
 
-QByteArray build(quint8 address, quint8 command, const QByteArray &body) {
+QByteArray build(quint8 address, quint8 command, const QByteArray &body, bool advanced = false) {
     QByteArray frame;
     const qsizetype standardLength = body.size() + 5;
-    if (standardLength <= 255) {
+    if (standardLength <= 255 && !advanced) {
         frame.append(char(standardLength));
     } else {
         const qsizetype length = body.size() + 7;
@@ -73,8 +73,8 @@ quint16 crc16(const QByteArray &data) {
     return crc;
 }
 
-QByteArray buildRequest(quint8 address, quint8 command, const QByteArray &data) {
-    return build(address, command, data);
+QByteArray buildRequest(quint8 address, quint8 command, const QByteArray &data, bool advanced) {
+    return build(address, command, data, advanced);
 }
 
 QByteArray buildResponse(quint8 address, quint8 command, quint8 status, const QByteArray &data) {

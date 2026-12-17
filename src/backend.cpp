@@ -6,6 +6,7 @@
 #include "station.h"
 #include "tagformats.h"
 
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <algorithm>
 #include <QDir>
@@ -119,8 +120,11 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
         }
     });
     connect(m_station, &Station::tagFinished, this, &Backend::record);
-    connect(m_station, &Station::connectionTested, this, [this](bool, const QString &text) {
-        m_testResult = text;
+    connect(m_station, &Station::connectionTested, this,
+            [this](bool, const QString &summary, const QString &report) {
+        m_testResult = summary;
+        if (const QString path = saveReport(report); !path.isEmpty())
+            m_testResult += u'\n' + tr("The full report is in %1.").arg(QDir::toNativeSeparators(path));
         emit testResultChanged();
     });
     m_thread.setObjectName("reader");
@@ -168,6 +172,21 @@ QString Backend::licenseText() const {
     if (!license.open(QIODevice::ReadOnly | QIODevice::Text))
         return {};
     return QString::fromUtf8(license.readAll());
+}
+
+// Next to Retagger.exe when that folder is writable (the portable folder on a
+// USB drive), so the report travels with the app; otherwise the data folder.
+QString Backend::saveReport(const QString &report) const {
+    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("RETAGGER_TEST")
+        ? QStringList{m_dataFolder}
+        : QStringList{QCoreApplication::applicationDirPath(), m_dataFolder};
+    for (const QString &folder : folders) {
+        QDir().mkpath(folder);
+        QSaveFile file(QDir(folder).filePath("connection-test.txt"));
+        if (file.open(QIODevice::WriteOnly | QIODevice::Text) && file.write(report.toUtf8()) >= 0 && file.commit())
+            return file.fileName();
+    }
+    return {};
 }
 
 void Backend::report(const QString &message) {

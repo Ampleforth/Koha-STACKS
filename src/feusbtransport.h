@@ -25,6 +25,10 @@ public:
     bool isOpen() const override { return m_handle > 0; }
     QByteArray transceive(const QByteArray &request, QString *error, bool *lost) override;
     QString name() const override;
+    int methodCount() const override { return 2; }
+    void setMethod(int method) override { m_method = method; }
+    QString methodName(int method) const override;
+    QStringList details() const override;
 
     // Where the library would be loaded from, or empty when it can't be found.
     static QString libraryLocation();
@@ -39,6 +43,9 @@ private:
     using ErrorTextFn = int(FEUSB_CALL *)(int, char *);
     using DeviceParaFn = int(FEUSB_CALL *)(int, char *, char *);
     using VersionFn = int(FEUSB_CALL *)(char *);
+    using TransmitFn = int(FEUSB_CALL *)(int, char *, unsigned char *, int);
+    using ReceiveFn = int(FEUSB_CALL *)(int, char *, unsigned char *, int);
+    QString devicePara(const char *key) const;
 
     QLibrary m_library;
     int m_handle = 0;
@@ -49,4 +56,7 @@ private:
     ErrorTextFn m_errorText = nullptr;
     DeviceParaFn m_devicePara = nullptr;
     VersionFn m_version = nullptr;
+    TransmitFn m_transmit = nullptr;
+    ReceiveFn m_receive = nullptr;
+    int m_method = 0; // 0: FEUSB_Transceive, 1: FEUSB_Transmit then FEUSB_Receive
 };

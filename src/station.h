@@ -57,9 +57,23 @@ signals:
     void phaseChanged(const QString &phase, const QString &uid);
     void tagFinished(const QVariantMap &result);
     void fieldChanged(int tags);
-    void connectionTested(bool ok, const QString &text);
+    // `report` lists every attempt in detail, for connection-test.txt.
+    void connectionTested(bool ok, const QString &summary, const QString &report);
 
 private:
+    // One way of talking to the reader: how frames are exchanged, the bus
+    // address and the frame style.
+    struct Setup {
+        int method = 0;
+        quint8 address = 0xFF;
+        bool advanced = false;
+        bool operator==(const Setup &other) const {
+            return method == other.method && address == other.address && advanced == other.advanced;
+        }
+    };
+    QList<Setup> setups() const;
+    QString describe(const Setup &setup) const;
+    std::optional<QString> tryVersion(const Setup &setup, FeigReader::Error *error);
     bool ensureOpen(bool force = false);
     void closeReader(const QString &state, const QString &text);
     void schedule();
@@ -76,6 +90,10 @@ private:
     bool m_running = false;
     QString m_state;
     QString m_stateText;
+    QString m_readyText;
+    std::optional<Setup> m_setup;  // what the reader answered, once known
+    QByteArray m_lastRequest;
+    QByteArray m_lastResponse;
     QHash<QByteArray, int> m_handled;         // UID -> polls since last seen
     QHash<QByteArray, int> m_attempts;        // UID -> failed attempts so far
     QHash<QByteArray, QString> m_interrupted; // UID -> item ID of a write that didn't finish
