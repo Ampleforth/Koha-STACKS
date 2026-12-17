@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Retagger
+Comment=Rewrite ITG 16 and Tech Logic library RFID tags as ISO 28560-2
+Exec=retagger
+Icon=@RETAGGER_ICON_PATH@
+Terminal=false
+Categories=Utility;
+StartupWMClass=retagger

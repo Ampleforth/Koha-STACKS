@@ -1,0 +1,356 @@
+#include "backend.h"
+
+#include "appearance.h"
+#include "feusbtransport.h"
+#include "sounds.h"
+#include "station.h"
+#include "tagformats.h"
+
+#include <QDesktopServices>
+#include <algorithm>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTextStream>
+
+namespace {
+
+constexpr int MaxResults = 500;
+
+QString csvField(const QString &value) {
+    QString text = value;
+    if (text.contains(u',') || text.contains(u'"') || text.contains(u'\n')) {
+        text.replace(u'"', QStringLiteral("\"\""));
+        text = u'"' + text + u'"';
+    }
+    return text;
+}
+
+QString csvHeader() { return QStringLiteral("time,uid,item_id,old_format,outcome,afi,message,detail"); }
+
+QString csvLine(const QVariantMap &r) {
+    QStringList fields;
+    for (const char *key : {"time", "uid", "itemId", "fromName", "outcome", "afi", "message", "detail"})
+        fields.append(csvField(r.value(key).toString()));
+    return fields.join(u',');
+}
+
+bool isHexByte(const QString &text) {
+    static const QRegularExpression pattern(QStringLiteral("^(0x)?[0-9A-Fa-f]{1,2}$"));
+    return pattern.match(text.trimmed()).hasMatch();
+}
+
+} // namespace
+
+QVariantMap Backend::defaultSettings() {
+#if defined(Q_OS_WIN)
+    const QString reader = QStringLiteral("feusb");
+#else
+    // Without FEIG's Linux library there is no reader to talk to; preview
+    // with the simulated one.
+    const QString reader = FeusbTransport::libraryLocation().isEmpty() ? QStringLiteral("simulator") : QStringLiteral("feusb");
+#endif
+    return {
+        {"reader", reader},
+        {"busAddress", "FF"},
+        {"pollInterval", 250},
+        {"reverseBlockBytes", true},
+        {"autoStart", true},
+        {"writeTags", true},
+        {"itg16", true},
+        {"itgHeaders", "00, 10, 16"},
+        {"techLogic", true},
+        {"techLogicLayout", "auto"},
+        {"finalCharacter", "auto"},
+        {"barcodeLength", 14},
+        {"barcodePrefix", ""},
+        {"checkDigit", true},
+        {"ownerInstitution", ""},
+        {"afiMode", "secured"},
+        {"afiSecured", "07"},
+        {"afiLoan", "C2"},
+        {"sounds", true},
+        {"noticeSound", true},
+        {"successSound", ""},
+        {"errorSound", ""},
+        {"logCommunication", false},
+        {"theme", "dracula"},
+    };
+}
+
+Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
+    : QObject(parent),
+      m_dataFolder(dataFolder.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                                        : dataFolder),
+      m_demo(demo), m_settings(defaultSettings()), m_sounds(new Sounds(this)) {
+    QFile file(QDir(m_dataFolder).filePath("settings.json"));
+    if (file.open(QIODevice::ReadOnly)) {
+        const QVariantMap saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+        for (auto it = saved.begin(); it != saved.end(); ++it)
+            if (m_settings.contains(it.key()))
+                m_settings.insert(it.key(), it.value());
+    }
+    for (const char *key : {"converted", "already", "readonly", "skipped", "failed"})
+        m_counts.insert(key, 0);
+
+    m_station = new Station;
+    m_station->moveToThread(&m_thread);
+    connect(&m_thread, &QThread::finished, m_station, &QObject::deleteLater);
+    connect(m_station, &Station::readerChanged, this, [this](const QString &state, const QString &text) {
+        m_readerState = state;
+        m_readerText = text;
+        emit readerChanged();
+    });
+    connect(m_station, &Station::phaseChanged, this, [this](const QString &phase) {
+        if (phase != m_phase) {
+            m_phase = phase;
+            emit phaseChanged();
+        }
+    });
+    connect(m_station, &Station::fieldChanged, this, [this](int tags) {
+        if (tags != m_fieldCount) {
+            m_fieldCount = tags;
+            emit fieldChanged();
+        }
+    });
+    connect(m_station, &Station::tagFinished, this, &Backend::record);
+    connect(m_station, &Station::connectionTested, this, [this](bool, const QString &text) {
+        m_testResult = text;
+        emit testResultChanged();
+    });
+    m_thread.setObjectName("reader");
+    m_thread.start();
+    configureStation();
+    if (m_settings.value("autoStart").toBool())
+        start();
+}
+
+Backend::~Backend() {
+    QMetaObject::invokeMethod(m_station, &Station::shutdown, Qt::BlockingQueuedConnection);
+    m_thread.quit();
+    m_thread.wait();
+}
+
+QVariantList Backend::themes() const { return appThemes(); }
+
+bool Backend::simulator() const { return effectiveSettings().value("reader").toString() == u"simulator"; }
+
+QVariantMap Backend::effectiveSettings() const {
+    QVariantMap settings = m_settings;
+    if (m_demo)
+        settings.insert("reader", "simulator");
+    if (settings.value("logCommunication").toBool())
+        settings.insert("communicationLogPath", QDir(m_dataFolder).filePath("reader-communication.log"));
+    return settings;
+}
+
+QVariantMap Backend::counts() const { return m_counts; }
+
+QString Backend::libraryLocation() const { return FeusbTransport::libraryLocation(); }
+
+QString Backend::logFile() const { return QDir::toNativeSeparators(QDir(m_dataFolder).filePath("retag-log.csv")); }
+
+QString Backend::version() const {
+#ifdef RETAGGER_VERSION
+    return QStringLiteral(RETAGGER_VERSION);
+#else
+    return QStringLiteral("dev");
+#endif
+}
+
+QString Backend::licenseText() const {
+    QFile license(":/LICENSE");
+    if (!license.open(QIODevice::ReadOnly | QIODevice::Text))
+        return {};
+    return QString::fromUtf8(license.readAll());
+}
+
+void Backend::report(const QString &message) {
+    m_status = message;
+    emit statusChanged();
+}
+
+bool Backend::writeSettings(const QVariantMap &settings) {
+    if (!QDir().mkpath(m_dataFolder)) {
+        report(tr("Couldn't create %1.").arg(QDir::toNativeSeparators(m_dataFolder)));
+        return false;
+    }
+    QSaveFile file(QDir(m_dataFolder).filePath("settings.json"));
+    if (!file.open(QIODevice::WriteOnly)
+        || file.write(QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson()) < 0 || !file.commit()) {
+        report(tr("Couldn't save the settings."));
+        return false;
+    }
+    return true;
+}
+
+void Backend::configureStation() {
+    QMetaObject::invokeMethod(m_station, "configure", Qt::QueuedConnection, Q_ARG(QVariantMap, effectiveSettings()));
+}
+
+bool Backend::saveSettings(const QVariantMap &changes) {
+    QVariantMap next = m_settings;
+    for (auto it = changes.begin(); it != changes.end(); ++it)
+        if (next.contains(it.key()))
+            next.insert(it.key(), it.value());
+
+    for (const char *key : {"busAddress", "afiSecured", "afiLoan"}) {
+        if (!isHexByte(next.value(key).toString())) {
+            report(tr("%1 isn't a hexadecimal byte (00 to FF).").arg(next.value(key).toString()));
+            return false;
+        }
+        next.insert(key, next.value(key).toString().trimmed().remove(QStringLiteral("0x"), Qt::CaseInsensitive)
+                             .toUpper().rightJustified(2, u'0'));
+    }
+    if (next.value("afiSecured") == next.value("afiLoan")) {
+        report(tr("The AFI for items in the library and on loan must differ."));
+        return false;
+    }
+    const QStringList headers = next.value("itgHeaders").toString().split(u',', Qt::SkipEmptyParts);
+    if (headers.isEmpty() || !std::all_of(headers.begin(), headers.end(), [](const QString &h) { return isHexByte(h); })) {
+        report(tr("ITG 16 header bytes must be hexadecimal bytes separated by commas, such as 00, 10, 16."));
+        return false;
+    }
+    const QString isil = next.value("ownerInstitution").toString().trimmed();
+    if (!isil.isEmpty() && !tags::validIsil(isil)) {
+        report(tr("%1 isn't a valid ISIL. Use letters, digits, - : and /, up to 16 characters.").arg(isil));
+        return false;
+    }
+    next.insert("ownerInstitution", isil);
+    const int length = next.value("barcodeLength").toInt();
+    if (length < 0 || length > 32) {
+        report(tr("Barcode length must be between 0 (any) and 32."));
+        return false;
+    }
+    if (!writeSettings(next))
+        return false;
+    const bool readerChanged = next.value("reader") != m_settings.value("reader");
+    m_settings = next;
+    emit settingsChanged();
+    configureStation();
+    if (readerChanged) {
+        m_testResult.clear();
+        emit testResultChanged();
+    }
+    report(tr("Settings saved."));
+    return true;
+}
+
+bool Backend::saveTheme(const QString &id) {
+    const auto list = appThemes();
+    if (!std::any_of(list.begin(), list.end(), [&](const QVariant &theme) { return theme.toMap().value("id") == id; }))
+        return false;
+    QVariantMap next = m_settings;
+    next.insert("theme", id);
+    if (!writeSettings(next))
+        return false;
+    m_settings = next;
+    emit settingsChanged();
+    return true;
+}
+
+void Backend::setWriteTags(bool write) {
+    if (write == writeTags())
+        return;
+    QVariantMap next = m_settings;
+    next.insert("writeTags", write);
+    writeSettings(next);
+    m_settings = next;
+    emit settingsChanged();
+    configureStation();
+}
+
+void Backend::start() {
+    QMetaObject::invokeMethod(m_station, &Station::start, Qt::QueuedConnection);
+}
+
+void Backend::stop() {
+    QMetaObject::invokeMethod(m_station, &Station::stop, Qt::QueuedConnection);
+}
+
+void Backend::testConnection() {
+    m_testResult = tr("Testing…");
+    emit testResultChanged();
+    QMetaObject::invokeMethod(m_station, &Station::testConnection, Qt::QueuedConnection);
+}
+
+void Backend::simulate(const QString &kind) {
+    QMetaObject::invokeMethod(m_station, "simulate", Qt::QueuedConnection, Q_ARG(QString, kind));
+}
+
+void Backend::playSound(const QString &kind) {
+    const QString file = kind == u"success" ? m_settings.value("successSound").toString()
+                       : kind == u"error"   ? m_settings.value("errorSound").toString()
+                                            : QString();
+    m_sounds->play(kind, file);
+}
+
+void Backend::record(const QVariantMap &result) {
+    m_results.prepend(result);
+    while (m_results.size() > MaxResults)
+        m_results.removeLast();
+    const QString outcome = result.value("outcome").toString();
+    m_counts.insert(outcome, m_counts.value(outcome).toInt() + 1);
+    appendLog(result);
+    emit resultsChanged();
+    emit tagFinished(result);
+    if (!m_settings.value("sounds").toBool())
+        return;
+    if (outcome == u"converted")
+        playSound(QStringLiteral("success"));
+    else if (outcome == u"already" || outcome == u"readonly") {
+        if (m_settings.value("noticeSound").toBool())
+            playSound(QStringLiteral("notice"));
+    } else {
+        playSound(QStringLiteral("error"));
+    }
+}
+
+void Backend::appendLog(const QVariantMap &result) {
+    QDir().mkpath(m_dataFolder);
+    QFile file(QDir(m_dataFolder).filePath("retag-log.csv"));
+    const bool fresh = !file.exists() || file.size() == 0;
+    if (!file.open(QIODevice::Append | QIODevice::Text))
+        return;
+    QTextStream out(&file);
+    if (fresh)
+        out << csvHeader() << "\n";
+    out << csvLine(result) << "\n";
+}
+
+void Backend::clearResults() {
+    m_results.clear();
+    for (auto it = m_counts.begin(); it != m_counts.end(); ++it)
+        it.value() = 0;
+    emit resultsChanged();
+}
+
+bool Backend::exportResults(const QUrl &url) {
+    const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        report(tr("Couldn't write %1.").arg(QDir::toNativeSeparators(path)));
+        return false;
+    }
+    QTextStream out(&file);
+    out << csvHeader() << "\n";
+    for (auto it = m_results.crbegin(); it != m_results.crend(); ++it)
+        out << csvLine(it->toMap()) << "\n";
+    out.flush();
+    if (!file.commit()) {
+        report(tr("Couldn't write %1.").arg(QDir::toNativeSeparators(path)));
+        return false;
+    }
+    report(tr("Saved %n result(s) to %1.", nullptr, int(m_results.size())).arg(QDir::toNativeSeparators(path)));
+    return true;
+}
+
+void Backend::openDataFolder() {
+    QDir().mkpath(m_dataFolder);
+    QDesktopServices::openUrl(QUrl::fromLocalFile(m_dataFolder));
+}

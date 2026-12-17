@@ -1,0 +1,126 @@
+param (
+    [string]$Executable = "build/Release/Retagger.exe",
+    [string]$Output = "dist",
+    # Optional: FEIG's 64-bit feusb.dll to include. It is FEIG's file, so it
+    # is never committed; without it, copy it next to Retagger.exe yourself.
+    [string]$FeusbDll = ""
+)
+$ErrorActionPreference = "Stop"
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(retagger VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+$outputPath = [IO.Path]::GetFullPath($Output)
+$package = Join-Path $outputPath "Retagger"
+if (Test-Path $package) { throw "Choose a fresh package output directory." }
+New-Item -ItemType Directory -Path $package | Out-Null
+$app = Join-Path $package "Retagger.exe"
+Copy-Item $Executable $app
+& windeployqt --release --no-compiler-runtime --qmldir "$root/src" $app
+if ($LASTEXITCODE -ne 0) { throw "windeployqt failed." }
+
+$qt = $env:QT_ROOT_DIR
+if (-not $qt) { $qt = Split-Path -Parent (Split-Path -Parent (Get-Command windeployqt).Source) }
+Copy-Item (Join-Path "$qt/bin" "Qt6Svg.dll") $package -Force
+foreach ($plugin in @("imageformats/qsvg.dll", "iconengines/qsvgicon.dll")) {
+    $destination = Join-Path $package $plugin
+    New-Item -Force -ItemType Directory (Split-Path -Parent $destination) | Out-Null
+    Copy-Item (Join-Path "$qt/plugins" $plugin) $destination -Force
+}
+
+$vswhere = Join-Path ([Environment]::GetEnvironmentVariable("ProgramFiles(x86)")) "Microsoft Visual Studio/Installer/vswhere.exe"
+$vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+if (-not $vs) { throw "Visual Studio C++ build tools are needed for the x64 runtime." }
+$versions = Get-ChildItem (Join-Path $vs "VC/Redist/MSVC") -Directory | Where-Object {
+    $_.Name -match '^\d+\.\d+\.\d+$' -and (Test-Path (Join-Path $_.FullName "x64/Microsoft.VC143.CRT"))
+}
+$runtime = $versions | Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+if (-not $runtime) { throw "The Visual Studio x64 application-local runtime is missing." }
+Copy-Item (Join-Path $runtime.FullName "x64/Microsoft.VC143.CRT/*.dll") $package
+
+function Test-X64([string]$path) {
+    $reader = [IO.BinaryReader]::new([IO.File]::OpenRead($path))
+    try {
+        $reader.BaseStream.Position = 0x3c
+        $reader.BaseStream.Position = $reader.ReadInt32()
+        return $reader.ReadUInt32() -eq 0x00004550 -and $reader.ReadUInt16() -eq 0x8664
+    } finally { $reader.Dispose() }
+}
+if (-not (Test-X64 $app)) { throw "Retagger.exe is not a Windows x64 executable." }
+if ($FeusbDll) {
+    if (-not (Test-X64 $FeusbDll)) { throw "$FeusbDll is not the 64-bit feusb.dll." }
+    Copy-Item $FeusbDll (Join-Path $package "feusb.dll")
+}
+
+foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "platforms/qwindows.dll", "imageformats/qsvg.dll",
+                    "msvcp140.dll", "qml/QtQuick/Controls/qmldir", "qml/QtQuick/Dialogs/qmldir")) {
+    if (-not (Test-Path (Join-Path $package $file))) { throw "The package is missing $file." }
+}
+
+Copy-Item LICENSE (Join-Path $package "LICENSE-Retagger.txt")
+Copy-Item THIRD-PARTY-NOTICES (Join-Path $package "THIRD-PARTY-NOTICES.txt")
+foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
+    Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
+}
+"@echo off`r`nstart `"`" `"%~dp0Retagger.exe`" --demo`r`n" | Set-Content (Join-Path $package "Retagger demo (no reader).cmd") -Encoding ascii -NoNewline
+@"
+Retagger $version for Windows x64
+
+Rewrites ITG 16 and Tech Logic library RFID tags as ISO 28560-2 with a
+FEIG HF USB reader (ID MR103, ID ISC.MR102 and similar).
+
+Setup
+1. Install FEIG's USB driver for HF readers (setup_feigidusb, v3.26 or later).
+2. Copy the 64-bit feusb.dll (v6 or later) from that driver package into this
+   folder, next to Retagger.exe. Retagger also finds it on PATH.
+3. Close other programs that use the reader (returns machine software,
+   ISOStart), then open Retagger.exe.
+
+Keep the DLLs and subfolders with the executable; the folder can live
+anywhere, including a USB drive. Settings and retag-log.csv are stored for the
+current user in %LOCALAPPDATA%\Retagger.
+
+To look around without a reader, open "Retagger demo (no reader).cmd".
+
+Retagger is licensed under GPLv3 (LICENSE-Retagger.txt).
+Qt 6.8.3 is dynamically linked under LGPL v3.
+Corresponding Qt source, including Qt Base, Declarative, and SVG:
+https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
+You can replace the Qt libraries with compatible builds. See the included
+license texts for terms.
+"@ | Set-Content (Join-Path $package "Read me.txt") -Encoding utf8
+
+# Run the deployed application without a development Qt on PATH.
+$smoke = Join-Path $outputPath "smoke.png"
+$offscreen = Join-Path $package "platforms/qoffscreen.dll"
+$temporaryPlugin = -not (Test-Path $offscreen)
+if ($temporaryPlugin) { Copy-Item (Join-Path "$qt/plugins" "platforms/qoffscreen.dll") $offscreen }
+$savedPath = $env:PATH
+try {
+    $env:PATH = "$env:SystemRoot/System32;$env:SystemRoot"
+    Remove-Item Env:QT_PLUGIN_PATH, Env:QML2_IMPORT_PATH, Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
+    $env:QT_QPA_PLATFORM = "offscreen"
+    $env:QT_QUICK_BACKEND = "software"
+    $env:OMARCHY_LOOK_SCREENSHOT = $smoke
+    $env:OMARCHY_LOOK_KEYS = "Ctrl+1"
+    $process = Start-Process -FilePath $app -ArgumentList "--demo" -WorkingDirectory $package -PassThru
+    if (-not $process.WaitForExit(30000)) {
+        $process.Kill()
+        throw "The portable app did not exit after the startup check."
+    }
+    if ($process.ExitCode -ne 0 -or -not (Test-Path $smoke)) {
+        throw "The portable app failed its standalone startup check."
+    }
+} finally {
+    $env:PATH = $savedPath
+    if ($temporaryPlugin) { Remove-Item $offscreen }
+}
+
+# Nothing local or FEIG's own (unless asked for) goes into the package.
+$unexpected = Get-ChildItem $package -Recurse -File | Where-Object {
+    $_.Name -match '^(settings\.json|retag-log\.csv|reader-communication\.log|NOTES\.md)$' -or $_.Extension -match '^\.(pdb|pem|key)$'
+}
+if ($unexpected) { throw "Unexpected local data in the portable package." }
+if (-not $FeusbDll -and (Test-Path (Join-Path $package "feusb.dll"))) { throw "feusb.dll was not requested." }
+$archive = Join-Path $outputPath "Retagger-$version-Windows-x64.zip"
+Compress-Archive -Path $package -DestinationPath $archive
+Get-FileHash -Algorithm SHA256 $archive

@@ -1,0 +1,84 @@
+#pragma once
+
+#include "feigreader.h"
+#include "tagformats.h"
+
+#include <QFile>
+#include <QHash>
+#include <QObject>
+#include <QTimer>
+#include <QVariantMap>
+#include <memory>
+
+class SimulatedTransport;
+
+struct StationSettings {
+    QString reader = QStringLiteral("feusb"); // "feusb" or "simulator"
+    quint8 address = 0xFF;
+    int pollInterval = 250;
+    bool reverseBlockBytes = true;
+    bool writeTags = true;
+    tags::DecodeSettings decode;
+    QString ownerInstitution;
+    QString afiMode = QStringLiteral("secured"); // "secured", "loan" or "keep"
+    quint8 afiSecured = 0x07;
+    quint8 afiLoan = 0xC2;
+    QString communicationLog; // file path, empty when off
+
+    static StationSettings fromMap(const QVariantMap &map);
+};
+
+// Watches the reader and converts each tag placed on it. Runs on its own
+// thread; every slot and signal crosses threads as a queued call.
+class Station : public QObject {
+    Q_OBJECT
+
+public:
+    explicit Station(QObject *parent = nullptr);
+    ~Station() override;
+
+    // One inventory and the processing of any new tags. Tests call it directly.
+    void pollOnce();
+    SimulatedTransport *simulator() const;
+    StationSettings settings() const { return m_settings; }
+
+public slots:
+    void configure(const QVariantMap &settings);
+    void start();
+    void stop();
+    void testConnection();
+    void simulate(const QString &kind);
+    void shutdown();
+
+signals:
+    // state: "stopped", "searching", "ready" or "offline"
+    void readerChanged(const QString &state, const QString &text);
+    // phase: "idle", "reading" or "writing"
+    void phaseChanged(const QString &phase, const QString &uid);
+    void tagFinished(const QVariantMap &result);
+    void fieldChanged(int tags);
+    void connectionTested(bool ok, const QString &text);
+
+private:
+    bool ensureOpen(bool force = false);
+    void closeReader(const QString &state, const QString &text);
+    void schedule();
+    QVariantMap process(const FeigReader::InventoryTag &tag);
+    quint8 targetAfi(std::optional<quint8> current) const;
+    void setReaderState(const QString &state, const QString &text);
+    void logExchange(const QByteArray &request, const QByteArray &response, const QString &error);
+
+    StationSettings m_settings;
+    std::unique_ptr<Transport> m_transport;
+    std::unique_ptr<FeigReader> m_reader;
+    QTimer m_poll{this};
+    QFile m_log;
+    bool m_running = false;
+    QString m_state;
+    QString m_stateText;
+    QHash<QByteArray, int> m_handled;         // UID -> polls since last seen
+    QHash<QByteArray, int> m_attempts;        // UID -> failed attempts so far
+    QHash<QByteArray, QString> m_interrupted; // UID -> item ID of a write that didn't finish
+    int m_simulatedSerial = 0;
+    qint64 m_nextOpenAttempt = 0;
+};
