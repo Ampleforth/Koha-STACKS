@@ -835,6 +835,8 @@ ApplicationWindow {
                         function load() {
                             const s = backend.settings
                             readerType.currentIndex = Math.max(0, readerType.indexOfValue(s.reader))
+                            networkHost.text = s.networkHost
+                            networkPort.value = s.networkPort
                             busAddress.text = s.busAddress
                             pollInterval.value = s.pollInterval
                             byteOrder.currentIndex = s.reverseBlockBytes ? 0 : 1
@@ -842,13 +844,16 @@ ApplicationWindow {
                             logCommunication.checked = s.logCommunication
                         }
                         function save() {
-                            backend.saveSettings({reader: readerType.currentValue, busAddress: busAddress.text,
+                            backend.saveSettings({reader: readerType.currentValue, networkHost: networkHost.text,
+                                                  networkPort: networkPort.value, busAddress: busAddress.text,
                                                   pollInterval: pollInterval.value, reverseBlockBytes: byteOrder.currentIndex === 0,
                                                   autoStart: autoStart.checked, logCommunication: logCommunication.checked})
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Retagger works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
+                            text: readerType.currentValue === "tcp"
+                                ? qsTr("Network readers such as the ID ISC.PRH200 wand must be in ISO Host Mode and reachable from this PC. FEIG's Reader Discovery Tool or ISOStart shows a reader's address. Only one program can be connected to it at a time.")
+                                : qsTr("Retagger works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
                         }
                         GridLayout {
                             columns: 2
@@ -863,10 +868,34 @@ ApplicationWindow {
                                 textRole: "text"
                                 valueRole: "value"
                                 model: [{text: qsTr("FEIG USB reader"), value: "feusb"},
+                                        {text: qsTr("FEIG network reader (PRH200 wand, Wi-Fi or LAN)"), value: "tcp"},
                                         {text: qsTr("Simulated reader (no hardware)"), value: "simulator"}]
                             }
-                            Label { text: qsTr("feusb.dll") }
+                            Label { text: qsTr("IP address"); visible: readerType.currentValue === "tcp" }
+                            OutlinedTextField {
+                                id: networkHost
+                                objectName: "networkHost"
+                                visible: readerType.currentValue === "tcp"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("The wand's IP address or host name")
+                                Accessible.name: qsTr("Network reader IP address")
+                            }
+                            Label { text: qsTr("Port"); visible: readerType.currentValue === "tcp" }
+                            RowLayout {
+                                visible: readerType.currentValue === "tcp"
+                                OutlinedSpinBox {
+                                    id: networkPort
+                                    from: 1
+                                    to: 65535
+                                    editable: true
+                                    textFromValue: function(value) { return String(value) }
+                                    valueFromText: function(text) { return parseInt(text) || 10001 }
+                                }
+                                Caption { Layout.fillWidth: true; text: qsTr("FEIG readers usually use 10001.") }
+                            }
+                            Label { text: qsTr("feusb.dll"); visible: readerType.currentValue === "feusb" }
                             Label {
+                                visible: readerType.currentValue === "feusb"
                                 objectName: "libraryLocation"
                                 Layout.fillWidth: true
                                 wrapMode: backend.libraryLocation ? Text.WrapAnywhere : Text.Wrap
@@ -1365,6 +1394,7 @@ ApplicationWindow {
                         {heading: qsTr("3. Try it read-only first"), body: qsTr("Turn off Write ISO data to tags, then place a few known items on the reader. Each one is listed with its old format, the item ID Retagger decoded and what it would write. When the IDs match the barcodes on the items, turn writing back on.")},
                         {heading: qsTr("4. Convert tags"), body: qsTr("Place one item on the reader and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Lift the item and place the next one. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. An item with two tags is fine: each tag is converted on its own.")},
                         {heading: qsTr("5. If something goes wrong"), body: qsTr("If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Locked tags can't be rewritten and need a new tag. Every result is saved in retag-log.csv in the data folder (Settings → Reader → Open data folder). For reader trouble, turn on Log reader communication and keep reader-communication.log for support.")},
+                        {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection. Hold the wand still on the tag until the chime: writing takes a moment longer than reading. If it slips off part way, put it back on the same tag and Retagger finishes the job.")},
                         {heading: qsTr("Keyboard shortcuts"), body: qsTr("Ctrl+R   Pause or resume reading\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+6   Add a simulated tag (simulated reader only)\nCtrl+0   Take all simulated tags off the reader\nCtrl+Q   Quit\nF1   Open Help")}
                     ]
                     delegate: ColumnLayout {

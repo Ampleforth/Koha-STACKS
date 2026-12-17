@@ -4,7 +4,10 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSignalSpy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
+#include <QThread>
 #include <QtTest>
 
 #include "backend.h"
@@ -13,6 +16,7 @@
 #include "simulatedtransport.h"
 #include "sounds.h"
 #include "station.h"
+#include "tcptransport.h"
 #include "tagformats.h"
 
 using namespace tags;
@@ -48,6 +52,58 @@ QVariantMap pollForResult(Station &station) {
 }
 
 } // namespace
+
+// A FEIG reader on the network, answering on a local port from its own
+// thread. Replies go out in two pieces, as they can over Wi-Fi.
+class FakeNetworkReader : public QObject {
+    Q_OBJECT
+public:
+    SimulatedTransport reader;
+
+    FakeNetworkReader() {
+        reader.open(nullptr);
+        moveToThread(&m_thread);
+        m_thread.start();
+        QMetaObject::invokeMethod(this, &FakeNetworkReader::listen, Qt::BlockingQueuedConnection);
+    }
+    ~FakeNetworkReader() override {
+        QMetaObject::invokeMethod(this, [this] { delete m_server; m_server = nullptr; }, Qt::BlockingQueuedConnection);
+        m_thread.quit();
+        m_thread.wait();
+    }
+    quint16 port() const { return m_port; }
+
+private:
+    void listen() {
+        m_server = new QTcpServer;
+        m_server->listen(QHostAddress::LocalHost, 0);
+        m_port = m_server->serverPort();
+        connect(m_server, &QTcpServer::newConnection, this, [this] {
+            QTcpSocket *socket = m_server->nextPendingConnection();
+            socket->setParent(m_server);
+            connect(socket, &QTcpSocket::readyRead, this, [this, socket] {
+                m_buffer += socket->readAll();
+                for (int length = feig::frameLength(m_buffer); length > 0 && m_buffer.size() >= length;
+                     length = feig::frameLength(m_buffer)) {
+                    const QByteArray reply = reader.transceive(m_buffer.left(length), nullptr, nullptr);
+                    m_buffer.remove(0, length);
+                    if (reply.isEmpty())
+                        continue;
+                    socket->write(reply.left(3));
+                    socket->flush();
+                    QThread::msleep(15);
+                    socket->write(reply.mid(3));
+                    socket->flush();
+                }
+            });
+        });
+    }
+
+    QThread m_thread;
+    QTcpServer *m_server = nullptr;
+    QByteArray m_buffer;
+    quint16 m_port = 0;
+};
 
 class RetaggerTests : public QObject {
     Q_OBJECT
@@ -407,6 +463,44 @@ private slots:
         station.testConnection();
         QVERIFY(tested.first().at(0).toBool());
         QVERIFY(tested.first().at(2).toString().contains("bus address 05, standard frames: no answer"));
+    }
+
+    void networkReader() {
+        FakeNetworkReader wand;
+        wand.reader.addTag(SimulatedTransport::makeTag("techlogic", 12));
+        const QString expected = *decodeItg16(SimulatedTransport::makeTag("itg16", 12).memory, {0x00, 0x10});
+        Station station;
+        station.configure(simulatorSettings({{"reader", "tcp"}, {"networkHost", "127.0.0.1"}, {"networkPort", wand.port()}}));
+        QSignalSpy states(&station, &Station::readerChanged);
+        const QVariantMap result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("converted"));
+        QCOMPARE(result.value("itemId").toString(), expected);
+        QVERIFY(states.first().at(1).toString().contains("FEIG network reader at 127.0.0.1"));
+        station.shutdown();
+        QCOMPARE(decodeIso28560(wand.reader.tags().first().memory)->itemId, expected);
+        QCOMPARE(wand.reader.tags().first().dsfid, IsoDsfid);
+    }
+
+    void networkReaderUnreachable() {
+        QTcpServer closed;
+        QVERIFY(closed.listen(QHostAddress::LocalHost, 0));
+        const quint16 port = closed.serverPort();
+        closed.close();
+        Station station;
+        station.configure(simulatorSettings({{"reader", "tcp"}, {"networkHost", "127.0.0.1"}, {"networkPort", port}}));
+        QSignalSpy states(&station, &Station::readerChanged);
+        station.pollOnce();
+        QCOMPARE(states.last().first().toString(), QString("offline"));
+        QVERIFY(states.last().at(1).toString().contains("Couldn't connect"));
+    }
+
+    void networkReaderNeedsHost() {
+        QTemporaryDir dir;
+        Backend backend(dir.path(), true);
+        QVERIFY(!backend.saveSettings({{"reader", "tcp"}}));
+        QVERIFY(backend.status().contains("IP address"));
+        QVERIFY(backend.saveSettings({{"reader", "tcp"}, {"networkHost", " 192.0.2.10 "}, {"networkPort", 10001}}));
+        QCOMPARE(backend.settings().value("networkHost").toString(), QString("192.0.2.10"));
     }
 
     void sounds() {

@@ -31,7 +31,15 @@ Try a few known items with **Write ISO data to tags** turned off first: each tag
 
 Settings and `retag-log.csv`, which records every tag, live in `%LOCALAPPDATA%\Retagger`. **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
 
-Supported readers are FEIG HF readers that speak the ISO host protocol over FEIG's USB driver, such as the ID MR103 and ID ISC.MR102.
+Supported readers are FEIG HF readers that speak the ISO host protocol: USB readers such as the ID MR103 and ID ISC.MR102 through FEIG's driver, and network readers such as the ID ISC.PRH200 wand over Wi-Fi or LAN. Retagger tries bus addresses FF and 00 and both FEIG frame styles, and uses the one the reader answers; **Test connection** saves every attempt in `connection-test.txt` next to `Retagger.exe`.
+
+### PRH200 wands
+
+1. Put the wand in ISO Host Mode with FEIG's ISOStart. In Scan, Buffered Read or Notification mode it collects tags on its own and refuses Retagger's commands; the Reader panel says so.
+2. Find its IP address, for example with FEIG's Reader Discovery Tool, and make sure no other software is connected to it.
+3. In **Settings → Reader**, choose **FEIG network reader**, enter the address and port (usually 10001), save, and use **Test connection**.
+
+Hold the wand on the tag until the chime; writing takes a moment longer than reading. If the wand slips off part way, put it back on the same tag and Retagger finishes the conversion.
 
 ## Build
 

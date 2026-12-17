@@ -51,7 +51,7 @@ if ($FeusbDll) {
     Copy-Item $FeusbDll (Join-Path $package "feusb.dll")
 }
 
-foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "platforms/qwindows.dll", "imageformats/qsvg.dll",
+foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "Qt6Network.dll", "platforms/qwindows.dll", "imageformats/qsvg.dll",
                     "msvcp140.dll", "qml/QtQuick/Controls/qmldir", "qml/QtQuick/Dialogs/qmldir")) {
     if (-not (Test-Path (Join-Path $package $file))) { throw "The package is missing $file." }
 }
@@ -66,7 +66,8 @@ foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
 Retagger $version for Windows x64
 
 Rewrites ITG 16 and Tech Logic library RFID tags as ISO 28560-2 with a
-FEIG HF USB reader (ID MR103, ID ISC.MR102 and similar).
+FEIG HF reader: USB readers (ID MR103, ID ISC.MR102 and similar) or network
+readers such as the ID ISC.PRH200 wand.
 
 Setup
 1. Install FEIG's USB driver for HF readers (setup_feigidusb, v3.26 or later).
@@ -74,6 +75,10 @@ Setup
    folder, next to Retagger.exe. Retagger also finds it on PATH.
 3. Close other programs that use the reader (returns machine software,
    ISOStart), then open Retagger.exe.
+
+For a PRH200 wand: put it in ISO Host Mode with ISOStart, then choose
+FEIG network reader in Settings > Reader and enter its IP address and port
+(usually 10001). FEIG's driver and feusb.dll are only needed for USB readers.
 
 Keep the DLLs and subfolders with the executable; the folder can live
 anywhere, including a USB drive. Settings and retag-log.csv are stored for the

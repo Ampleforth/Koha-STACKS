@@ -13,7 +13,9 @@
 class SimulatedTransport;
 
 struct StationSettings {
-    QString reader = QStringLiteral("feusb"); // "feusb" or "simulator"
+    QString reader = QStringLiteral("feusb"); // "feusb", "tcp" or "simulator"
+    QString networkHost;
+    quint16 networkPort = 10001;
     quint8 address = 0xFF;
     int pollInterval = 250;
     bool reverseBlockBytes = true;

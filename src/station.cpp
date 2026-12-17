@@ -3,6 +3,7 @@
 #include "feigprotocol.h"
 #include "feusbtransport.h"
 #include "simulatedtransport.h"
+#include "tcptransport.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -36,6 +37,8 @@ QString hexText(quint8 value) { return QString::number(value, 16).toUpper().righ
 StationSettings StationSettings::fromMap(const QVariantMap &map) {
     StationSettings s;
     s.reader = map.value("reader", s.reader).toString();
+    s.networkHost = map.value("networkHost").toString().trimmed();
+    s.networkPort = quint16(qBound(1, map.value("networkPort", 10001).toInt(), 65535));
     s.address = hexByte(map.value("busAddress", "FF"), 0xFF);
     s.pollInterval = qBound(100, map.value("pollInterval", s.pollInterval).toInt(), 2000);
     s.reverseBlockBytes = map.value("reverseBlockBytes", s.reverseBlockBytes).toBool();
@@ -87,7 +90,9 @@ SimulatedTransport *Station::simulator() const {
 void Station::configure(const QVariantMap &map) {
     const StationSettings previous = m_settings;
     m_settings = StationSettings::fromMap(map);
-    if (!m_transport || previous.reader != m_settings.reader) {
+    const bool networkMoved = m_settings.reader == u"tcp"
+        && (previous.networkHost != m_settings.networkHost || previous.networkPort != m_settings.networkPort);
+    if (!m_transport || previous.reader != m_settings.reader || networkMoved) {
         if (m_transport)
             m_transport->close();
         m_reader.reset();
@@ -95,9 +100,12 @@ void Station::configure(const QVariantMap &map) {
             auto simulated = std::make_unique<SimulatedTransport>();
             simulated->setLatency(qEnvironmentVariableIsSet("RETAGGER_TEST") ? 0 : 12);
             m_transport = std::move(simulated);
+        } else if (m_settings.reader == u"tcp") {
+            m_transport = std::make_unique<TcpTransport>(m_settings.networkHost, m_settings.networkPort);
         } else {
             m_transport = std::make_unique<FeusbTransport>();
         }
+        m_setup.reset();
         m_reader = std::make_unique<FeigReader>(*m_transport);
         m_reader->setLogger([this](const QByteArray &request, const QByteArray &response, const QString &error) {
             logExchange(request, response, error);
@@ -252,7 +260,9 @@ void Station::testConnection() {
     QStringList report;
     report << tr("Retagger %1 connection test, %2")
                   .arg(QStringLiteral(RETAGGER_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
-    report << tr("Reader: %1").arg(m_settings.reader == u"simulator" ? tr("simulated") : tr("FEIG USB (feusb.dll)"));
+    report << tr("Reader: %1").arg(m_settings.reader == u"simulator" ? tr("simulated")
+                                   : m_settings.reader == u"tcp"     ? tr("FEIG network reader (TCP)")
+                                                                     : tr("FEIG USB (feusb.dll)"));
     auto done = [&](bool ok, const QString &summary) {
         report << QString() << summary;
         emit connectionTested(ok, summary, report.join(u'\n') + u'\n');
@@ -347,6 +357,11 @@ void Station::pollOnce() {
     if (!found) {
         if (error.lost)
             closeReader(QStringLiteral("offline"), error.text);
+        else if (error.status == 0x80 || error.status == 0x82)
+            // Wands in Buffered Read or Notification mode reject host commands.
+            setReaderState(QStringLiteral("trouble"),
+                           tr("The reader refused the inventory command (%1). It may be in Scan, Buffered Read or "
+                              "Notification mode: switch it to ISO Host Mode with FEIG's ISOStart.").arg(error.text));
         else
             setReaderState(QStringLiteral("trouble"), tr("The reader can't look for tags: %1.").arg(error.text));
         schedule();

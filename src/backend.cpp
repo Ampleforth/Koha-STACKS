@@ -59,6 +59,8 @@ QVariantMap Backend::defaultSettings() {
     return {
         {"reader", reader},
         {"busAddress", "FF"},
+        {"networkHost", ""},
+        {"networkPort", 10001},
         {"pollInterval", 250},
         {"reverseBlockBytes", true},
         {"autoStart", true},
@@ -241,6 +243,16 @@ bool Backend::saveSettings(const QVariantMap &changes) {
         return false;
     }
     next.insert("ownerInstitution", isil);
+    next.insert("networkHost", next.value("networkHost").toString().trimmed());
+    const int port = next.value("networkPort").toInt();
+    if (port < 1 || port > 65535) {
+        report(tr("The port must be between 1 and 65535."));
+        return false;
+    }
+    if (next.value("reader").toString() == u"tcp" && next.value("networkHost").toString().isEmpty()) {
+        report(tr("Enter the network reader's IP address."));
+        return false;
+    }
     const int length = next.value("barcodeLength").toInt();
     if (length < 0 || length > 32) {
         report(tr("Barcode length must be between 0 (any) and 32."));

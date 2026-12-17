@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(retagger VERSION 0.1.1 LANGUAGES CXX)
+project(retagger VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Qml Quick QuickControls2 Svg Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Qml Quick QuickControls2 Svg Test)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -19,7 +19,7 @@ add_library(retagger_core STATIC ${retagger_sources})
 target_include_directories(retagger_core PUBLIC src)
 target_compile_definitions(retagger_core PUBLIC RETAGGER_VERSION="${PROJECT_VERSION}")
 target_link_libraries(retagger_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
+  Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
 if(WIN32)
   target_link_libraries(retagger_core PUBLIC winmm)
 endif()
