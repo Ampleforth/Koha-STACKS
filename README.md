@@ -1,12 +1,42 @@
-# Retagger
+# Wanddex
 
-Retagger rewrites legacy library RFID tags as ISO 28560-2. Place an item on a FEIG HF USB reader and Retagger reads the tag, decodes the item ID from its ITG 16 or Tech Logic Item layout, writes the same ID back in ISO 28560-2 format, reads the tag again to check it, and plays a chime. Tags that are already ISO, blank, locked or unreadable are listed with what went wrong and a different sound.
+Wanddex puts library RFID tools behind one FEIG reader or wand:
 
-It is a portable Windows x64 app built with Qt Quick, in the same style as [Chiroprinter](https://github.com/Ampleforth/Chiroprinter). A Linux build with a simulated reader shows the whole interface without hardware.
+- **Retagger** rewrites legacy ITG 16 and Tech Logic item tags as ISO 28560-2, one item at a time, and plays a chime when each tag is done.
+- **Inventory** pulls a shelf list from Koha once, then checks every scan against it. It shows what's missing, which items on the shelf need attention (withdrawn, lost, checked out, damaged and so on), and which scanned items aren't in the report. Each list exports to CSV.
 
-![Session view with converted, skipped and failed tags](docs/screenshots/session.png)
+It is a portable Windows x64 app built with Qt Quick, in the same style as [Chiroprinter](https://github.com/Ampleforth/Chiroprinter). A Linux build with a simulated reader and a made-up Koha report shows the whole interface without hardware or Koha.
 
-## What it reads and writes
+![Start screen with the Retagger and Inventory tools](docs/screenshots/home.png)
+
+## Inventory
+
+**New inventory** asks what you're checking: a library, then one or more shelving locations from drop-downs filled from Koha's LOC list for that library, and optionally a collection, an item type and a call number range. Wanddex pulls those items from Koha's REST API in one go, with their status, and keeps the report on disk. From then on every scan is checked against that report without asking Koha again, so scanning is instant and works offline.
+
+![Inventory with a problem item just scanned](docs/screenshots/inventory.png)
+
+| List | What's in it |
+| --- | --- |
+| Missing | Items Koha says should be on these shelves that haven't been scanned, in shelf order |
+| Problems | Scanned items whose Koha status needs attention, and tags with no readable item ID |
+| Not in report | Scanned items that aren't in this report, such as items from another location or library |
+| Found | Scanned items that are in the report and in order |
+
+Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing. **Settings → Inventory** chooses which statuses count as problems. Scans are saved as they happen, so Wanddex can be closed and the inventory picked up later; ending an inventory keeps its files as the previous one.
+
+![The New inventory form](docs/screenshots/new-inventory.png)
+
+### Koha API key
+
+Inventory needs a Koha API key for a staff user with the `catalogue` permission. Create one on the staff user's page under **More → Manage API keys**; Koha's `RESTOAuth2ClientCredentials` system preference must be on. In **Settings → Koha**, enter the staff interface's address (for example `https://koha-staff.example.org`), the client ID and the secret, then use **Save and test**. On Windows the secret is encrypted for the current Windows user.
+
+Wanddex only reads from Koha. It sends one request at a time, at least a second apart, pages through items by item number rather than by page offsets, and waits and retries when Koha or a firewall in front of it (such as Cloudflare) asks it to slow down. Code and status names come from a few short lists fetched before the pull rather than from Koha's `+strings` embed, which halves the time each page takes. A pull runs at roughly 500 items every 5 to 6 seconds, so a 25,000-item collection takes about 5 minutes.
+
+## Retagger
+
+Place an item on the reader and Retagger reads the tag, decodes the item ID from its ITG 16 or Tech Logic Item layout, writes the same ID back in ISO 28560-2 format, reads the tag again to check it, and plays a chime. Tags that are already ISO, blank, locked or unreadable are listed with what went wrong and a different sound.
+
+![Retagger session with converted, skipped and failed tags](docs/screenshots/session.png)
 
 | Format | Where the item ID is | Notes |
 | --- | --- | --- |
@@ -14,7 +44,7 @@ It is a portable Windows x64 app built with Qt Quick, in the same style as [Chir
 | Tech Logic Item | A binary number in bytes 12–19; bytes 0–11 are empty | "6.5 byte" or word-swapped "7 byte" layout, optionally with the last character in the low 6 bits |
 | ISO 28560-2 (written) | Primary item identifier, ISO/IEC 15962 compaction | DSFID 06, optional owner institution (ISIL), configurable AFI, nothing locked |
 
-Barcode rules (length, optional prefix and the mod-10 library check digit) decide which decoded IDs are written. When a Tech Logic tag could be read more than one way, Automatic layout picks the reading that matches the rules and refuses to guess when several do.
+Barcode rules (length, optional prefix and the mod-10 library check digit) decide which decoded IDs are written. When a Tech Logic tag could be read more than one way, Automatic layout picks the reading that matches the rules and refuses to guess when several do. Inventory reads tags with the same rules.
 
 Writes are ordered so a tag lifted part way through never passes as finished: data blocks from the highest down to block 0, then the AFI, then DSFID 06. Put the item back and Retagger finishes the conversion.
 
@@ -23,23 +53,23 @@ Writes are ordered so a tag lifted part way through never passes as finished: da
 ## Windows
 
 1. Install FEIG's USB driver for HF readers (`setup_feigidusb`, version 3.26 or later).
-2. Extract the Retagger ZIP anywhere, a USB drive included.
-3. Copy the 64-bit `feusb.dll` (version 6 or later) from FEIG's driver package next to `Retagger.exe`. It is FEIG's file and is not included.
-4. Close other software that uses the reader, then open `Retagger.exe`. **Settings → Reader → Test connection** shows the reader's firmware.
+2. Extract the Wanddex ZIP anywhere, a USB drive included.
+3. Copy the 64-bit `feusb.dll` (version 6 or later) from FEIG's driver package next to `Wanddex.exe`. It is FEIG's file and is not included.
+4. Close other software that uses the reader, then open `Wanddex.exe`. **Settings → Reader → Test connection** shows the reader's firmware.
 
-Try a few known items with **Write ISO data to tags** turned off first: each tag is listed with the ID Retagger would write, and nothing changes. `Retagger demo (no reader).cmd` opens the simulated reader.
+The reader connects when a tool opens and is released on the start screen, so other programs can use it in between. Try a few known items in Retagger with **Write ISO data to tags** turned off first: each tag is listed with the ID Retagger would write, and nothing changes. `Wanddex demo (no reader or Koha).cmd` opens the simulated reader and a made-up Koha report.
 
-Settings and `retag-log.csv`, which records every tag, live in `%LOCALAPPDATA%\Retagger`. **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
+Settings, `retag-log.csv` (every tag Retagger handled) and the inventory in progress live in `%LOCALAPPDATA%\Wanddex`; settings and the log from Retagger 0.2 are copied over the first time Wanddex opens. **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
 
-Supported readers are FEIG HF readers that speak the ISO host protocol: USB readers such as the ID MR103 and ID ISC.MR102 through FEIG's driver, and network readers such as the ID ISC.PRH200 wand over Wi-Fi or LAN. Retagger tries bus addresses FF and 00 and both FEIG frame styles, and uses the one the reader answers; **Test connection** saves every attempt in `connection-test.txt` next to `Retagger.exe`.
+Supported readers are FEIG HF readers that speak the ISO host protocol: USB readers such as the ID MR103 and ID ISC.MR102 through FEIG's driver, and network readers such as the ID ISC.PRH200 wand over Wi-Fi or LAN. Wanddex tries bus addresses FF and 00 and both FEIG frame styles, and uses the one the reader answers; **Test connection** saves every attempt in `connection-test.txt` next to `Wanddex.exe`.
 
 ### PRH200 wands
 
-1. Put the wand in ISO Host Mode with FEIG's ISOStart. In Scan, Buffered Read or Notification mode it collects tags on its own and refuses Retagger's commands; the Reader panel says so.
+1. Put the wand in ISO Host Mode with FEIG's ISOStart. In Scan, Buffered Read or Notification mode it collects tags on its own and refuses Wanddex's commands; the Reader panel says so.
 2. Find its IP address, for example with FEIG's Reader Discovery Tool, and make sure no other software is connected to it.
 3. In **Settings → Reader**, choose **FEIG network reader**, enter the address and port (usually 10001), save, and use **Test connection**.
 
-Hold the wand on the tag until the chime; writing takes a moment longer than reading. If the wand slips off part way, put it back on the same tag and Retagger finishes the conversion.
+For Retagger, hold the wand on the tag until the chime; writing takes a moment longer than reading. If the wand slips off part way, put it back on the same tag and Retagger finishes the conversion. For Inventory, sweep it along the shelf: each tag is read once, and repeats are ignored.
 
 ## Build
 
@@ -47,10 +77,10 @@ Linux, with Qt 6.5 or later (`qt6-base qt6-declarative qt6-svg`):
 
 ```bash
 bin/test     # build and run the tests
-bin/demo     # open Retagger with the simulated reader
+bin/demo     # open Wanddex with the simulated reader and a made-up Koha report
 ```
 
-The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. **Ctrl+1** to **Ctrl+6** place fictional tags on it and **Ctrl+0** takes them off.
+The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger, **Ctrl+1** to **Ctrl+6** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+4** scan an item on the list, a problem item, an item not in the report and a blank tag. **Ctrl+0** takes them away. The demo keeps its inventory in `inventory-demo`, apart from a real one. The tests run the Koha client against a small fake Koha server on a local port.
 
 Windows, with Qt 6.8 for MSVC 2022, the Visual Studio C++ Build Tools and CMake, from a developer prompt with Qt's `bin` on `PATH`:
 
@@ -61,8 +91,8 @@ ctest --test-dir build -C Release --output-on-failure
 ./bin/package-windows.ps1
 ```
 
-The packaging script bundles the Qt and MSVC runtimes, checks the executable is x64, smoke-tests the portable folder and writes `dist/Retagger-<version>-Windows-x64.zip`. Add `-FeusbDll path\to\feusb.dll` to include FEIG's DLL in a package for your own use. The GitHub Actions workflow builds and tests on Linux and Windows and uploads the ZIP.
+The packaging script bundles the Qt and MSVC runtimes and Qt's Schannel TLS plugin for HTTPS, checks the executable is x64, smoke-tests the portable folder and writes `dist/Wanddex-<version>-Windows-x64.zip`. Add `-FeusbDll path\to\feusb.dll` to include FEIG's DLL in a package for your own use. The GitHub Actions workflow builds and tests on Linux and Windows and uploads the ZIP.
 
 ## License
 
-Retagger is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
+Wanddex is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).

@@ -41,6 +41,6 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: Retagger-Windows-x64
-          path: dist/Retagger-*-Windows-x64.zip
+          name: Wanddex-Windows-x64
+          path: dist/Wanddex-*-Windows-x64.zip
           if-no-files-found: error

@@ -1,0 +1,26 @@
+#pragma once
+
+#include "tagformats.h"
+
+#include <QString>
+#include <QVariantMap>
+
+// The reader settings the worker thread needs, read from the saved settings.
+struct StationSettings {
+    QString reader = QStringLiteral("feusb"); // "feusb", "tcp" or "simulator"
+    QString networkHost;
+    quint16 networkPort = 10001;
+    quint8 address = 0xFF;
+    int pollInterval = 250;
+    bool reverseBlockBytes = true;
+    QString task = QStringLiteral("retag"); // "retag" converts tags, "inventory" only reads them
+    bool writeTags = true;
+    tags::DecodeSettings decode;
+    QString ownerInstitution;
+    QString afiMode = QStringLiteral("secured"); // "secured", "loan" or "keep"
+    quint8 afiSecured = 0x07;
+    quint8 afiLoan = 0xC2;
+    QString communicationLog; // file path, empty when off
+
+    static StationSettings fromMap(const QVariantMap &map);
+};

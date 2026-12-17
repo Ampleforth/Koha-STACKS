@@ -1,3 +1,5 @@
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -8,11 +10,15 @@
 #include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QUrlQuery>
 #include <QtTest>
 
 #include "backend.h"
 #include "feigprotocol.h"
 #include "feigreader.h"
+#include "inventory.h"
+#include "inventorydata.h"
+#include "kohaclient.h"
 #include "simulatedtransport.h"
 #include "sounds.h"
 #include "station.h"
@@ -41,6 +47,18 @@ SimulatedTransport::Tag tagWith(const QByteArray &memory, quint8 afi = 0x9E) {
     tag.memory = padded;
     tag.afi = afi;
     return tag;
+}
+
+// Items made by a Repeater aren't QObject children, so look through the item tree.
+QQuickItem *findItem(QQuickItem *root, const QString &name) {
+    if (!root)
+        return nullptr;
+    if (root->objectName() == name)
+        return root;
+    for (QQuickItem *child : root->childItems())
+        if (QQuickItem *found = findItem(child, name))
+            return found;
+    return nullptr;
 }
 
 // Runs polls until a tag result arrives.
@@ -105,7 +123,134 @@ private:
     quint16 m_port = 0;
 };
 
-class RetaggerTests : public QObject {
+// Koha's REST API, as much of it as Wanddex uses, on a local port.
+class FakeKoha : public QObject {
+    Q_OBJECT
+public:
+    QList<QJsonObject> items;
+    int throttle = 0;          // answer this many item requests with 429 first
+    int tokenRequests = 0;
+    int itemRequests = 0;
+    QString clientSecret;      // as the token request sent it
+    QString expectedSecret;    // when set, any other secret is refused
+    QStringList filters;       // each item request's q
+    QStringList locationLibraries; // x-koha-library on each LOC request
+    QStringList embeds;        // x-koha-embed on each item request
+
+    FakeKoha() {
+        m_server.listen(QHostAddress::LocalHost, 0);
+        connect(&m_server, &QTcpServer::newConnection, this, [this] {
+            while (QTcpSocket *socket = m_server.nextPendingConnection()) {
+                socket->setParent(this);
+                connect(socket, &QTcpSocket::readyRead, this, [this, socket] { read(socket); });
+            }
+        });
+    }
+    QString url() const { return QStringLiteral("http://127.0.0.1:%1").arg(m_server.serverPort()); }
+
+    static QJsonObject item(int id, const QString &barcode, const QString &callNumber) {
+        return {{"item_id", id}, {"biblio_id", 100 + id}, {"external_id", barcode}, {"callnumber", callNumber},
+                {"call_number_sort", callNumber}, {"home_library_id", "MAIN"}, {"holding_library_id", "MAIN"},
+                {"location", "FIC"}, {"permanent_location", "FIC"}, {"withdrawn", 0}, {"lost_status", 0},
+                {"damaged_status", 0}, {"not_for_loan_status", 0}, {"restricted_status", 0},
+                {"checked_out_date", QJsonValue()},
+                {"biblio", QJsonObject{{"title", "The Quiet Harbor :"}, {"subtitle", "a novel /"}, {"author", "Baker, Ada."}}}};
+    }
+
+private:
+    void read(QTcpSocket *socket) {
+        QByteArray &buffer = m_buffers[socket];
+        buffer += socket->readAll();
+        const qsizetype end = buffer.indexOf("\r\n\r\n");
+        if (end < 0)
+            return;
+        const QList<QByteArray> lines = buffer.left(end).split('\n');
+        QHash<QByteArray, QByteArray> headers;
+        for (const QByteArray &line : lines.mid(1)) {
+            const qsizetype colon = line.indexOf(':');
+            headers.insert(line.left(colon).trimmed().toLower(), line.mid(colon + 1).trimmed());
+        }
+        const qsizetype length = headers.value("content-length").toLongLong();
+        if (buffer.size() < end + 4 + length)
+            return;
+        const QList<QByteArray> request = lines.first().trimmed().split(' ');
+        const QByteArray body = buffer.mid(end + 4, length);
+        m_buffers.remove(socket);
+        respond(socket, QUrl(QString::fromLatin1(request.value(1))), headers, body);
+    }
+
+    void send(QTcpSocket *socket, int status, const QJsonValue &json, const QByteArray &extra = {}) {
+        const QByteArray body = json.isArray() ? QJsonDocument(json.toArray()).toJson(QJsonDocument::Compact)
+                                               : QJsonDocument(json.toObject()).toJson(QJsonDocument::Compact);
+        socket->write("HTTP/1.1 " + QByteArray::number(status) + " X\r\nContent-Type: application/json\r\nContent-Length: "
+                      + QByteArray::number(body.size()) + "\r\nConnection: close\r\n" + extra + "\r\n" + body);
+        socket->disconnectFromHost();
+    }
+
+    void respond(QTcpSocket *socket, const QUrl &url, const QHash<QByteArray, QByteArray> &headers, const QByteArray &body) {
+        const QString path = url.path();
+        if (path == u"/api/v1/oauth/token") {
+            ++tokenRequests;
+            const QUrlQuery form(QString::fromLatin1(body));
+            clientSecret = QUrl::fromPercentEncoding(form.queryItemValue("client_secret", QUrl::PrettyDecoded).toLatin1());
+            if (form.queryItemValue("grant_type") != u"client_credentials")
+                return send(socket, 400, QJsonObject{{"error", "unsupported_grant_type"}});
+            if (!expectedSecret.isEmpty() && clientSecret != expectedSecret)
+                return send(socket, 403, QJsonObject{{"error", "unauthorized_client"}});
+            return send(socket, 200, QJsonObject{{"access_token", "token-1"}, {"expires_in", 3600}, {"token_type", "Bearer"}});
+        }
+        if (headers.value("authorization") != "Bearer token-1")
+            return send(socket, 401, QJsonObject{{"error", "Authentication failure."}});
+        const QUrlQuery query(url);
+        if (path == u"/api/v1/items") {
+            ++itemRequests;
+            if (throttle > 0) {
+                --throttle;
+                return send(socket, 429, QJsonObject{{"error", "Too many requests"}});
+            }
+            const QString q = query.queryItemValue("q", QUrl::FullyDecoded);
+            filters << q;
+            embeds << QString::fromUtf8(headers.value("x-koha-embed"));
+            qint64 after = 0;
+            for (const QJsonValue &part : QJsonDocument::fromJson(q.toUtf8()).object().value("-and").toArray())
+                after = qMax(after, part.toObject().value("item_id").toObject().value(">").toInteger());
+            const int perPage = query.queryItemValue("_per_page").toInt();
+            QJsonArray page;
+            for (const QJsonObject &item : std::as_const(items))
+                if (item.value("item_id").toInteger() > after && page.size() < perPage)
+                    page.append(item);
+            return send(socket, 200, page, "X-Total-Count: " + QByteArray::number(items.size()) + "\r\n");
+        }
+        auto values = [](std::initializer_list<std::pair<const char *, const char *>> list) {
+            QJsonArray array;
+            for (const auto &[value, description] : list)
+                array.append(QJsonObject{{"value", value}, {"description", description}});
+            return array;
+        };
+        if (path == u"/api/v1/libraries")
+            return send(socket, 200, QJsonArray{QJsonObject{{"library_id", "MAIN"}, {"name", "Main Library"}},
+                                                QJsonObject{{"library_id", "EAST"}, {"name", "Eastside Branch"}}},
+                        "X-Total-Count: 2\r\n");
+        if (path == u"/api/v1/authorised_value_categories/LOC/authorised_values") {
+            locationLibraries << QString::fromUtf8(headers.value("x-koha-library"));
+            return send(socket, 200, values({{"FIC", "FIC - Fiction"}, {"", "(blank)"}, {"AFIC", "AFIC - Adult Fiction"}}));
+        }
+        if (path == u"/api/v1/authorised_value_categories/CCODE/authorised_values")
+            return send(socket, 200, values({{"BK", "Books"}}));
+        if (path == u"/api/v1/authorised_value_categories/LOST/authorised_values")
+            return send(socket, 200, values({{"1", "Lost"}, {"2", "Long overdue (lost)"}}));
+        if (path == u"/api/v1/authorised_value_categories/WITHDRAWN/authorised_values")
+            return send(socket, 403, QJsonObject{{"error", "Forbidden"}});
+        if (path == u"/api/v1/item_types")
+            return send(socket, 200, QJsonArray{QJsonObject{{"item_type_id", "BOOK"}, {"description", "Book"}}});
+        send(socket, 404, QJsonObject{{"error", "Not found"}});
+    }
+
+    QTcpServer m_server;
+    QHash<QTcpSocket *, QByteArray> m_buffers;
+};
+
+class WanddexTests : public QObject {
     Q_OBJECT
 
 private slots:
@@ -538,6 +683,8 @@ private slots:
     void backendConvertsAndLogs() {
         QTemporaryDir dir;
         Backend backend(dir.path(), true);
+        QCOMPARE(backend.page(), QString("home"));
+        backend.openPage("retagger");
         QSignalSpy finished(&backend, &Backend::tagFinished);
         backend.simulate("itg16");
         QTRY_VERIFY_WITH_TIMEOUT(!finished.isEmpty(), 5000);
@@ -554,6 +701,256 @@ private slots:
         QVERIFY(QFile::exists(exported));
     }
 
+    void inventoryRules() {
+        using namespace inventory;
+        Scope scope;
+        scope.library = "MAIN";
+        scope.locations = {"FIC"};
+        scope.callNumberFrom = "FIC B";
+        scope.callNumberTo = "fic d";
+        QVERIFY(scope.inCallNumberRange("FIC BAKER"));
+        QVERIFY(scope.inCallNumberRange("fic  castillo"));
+        QVERIFY(scope.inCallNumberRange("FIC DUBOIS")); // starts with the "to" value
+        QVERIFY(!scope.inCallNumberRange("FIC ABBOTT"));
+        QVERIFY(!scope.inCallNumberRange("FIC EVANS"));
+        QCOMPARE(QJsonDocument(scope.kohaFilter()).toJson(QJsonDocument::Compact),
+                 QByteArray(R"({"-and":[{"home_library_id":"MAIN"},{"-or":[{"location":["FIC"]},{"permanent_location":["FIC"]}]}]})"));
+        Scope holding = scope;
+        holding.byHoldingLibrary = true;
+        holding.locations.clear();
+        QCOMPARE(QJsonDocument(holding.kohaFilter()).toJson(QJsonDocument::Compact), QByteArray(R"({"holding_library_id":"MAIN"})"));
+
+        Item shelf;
+        shelf.barcode = Barcode;
+        shelf.callNumber = "FIC CASTILLO";
+        shelf.homeLibrary = shelf.holdingLibrary = "MAIN";
+        const Rules rules;
+        QVERIFY(expectedOnShelf(shelf, scope));
+        QVERIFY(problems(shelf, scope, rules).isEmpty());
+
+        Item withdrawn = shelf;
+        withdrawn.withdrawn = 1;
+        QVERIFY(!expectedOnShelf(withdrawn, scope));
+        QCOMPARE(problems(withdrawn, scope, rules), QStringList{"Withdrawn"});
+        Item out = shelf;
+        out.dueDate = "2026-12-24T23:59:00+00:00";
+        QVERIFY(!expectedOnShelf(out, scope));
+        QCOMPARE(problems(out, scope, rules), QStringList{"Checked out, due 2026-12-24"});
+        Item lost = shelf;
+        lost.lost = 2;
+        lost.lostName = "Long overdue";
+        QCOMPARE(problems(lost, scope, rules), QStringList{"Marked lost (Long overdue)"});
+        Item elsewhere = shelf;
+        elsewhere.holdingLibrary = "EAST";
+        QVERIFY(!expectedOnShelf(elsewhere, scope));
+        QCOMPARE(problems(elsewhere, scope, rules), QStringList{"Koha shows it at EAST"});
+        Item outside = shelf;
+        outside.callNumber = "FIC ZIELINSKI";
+        QVERIFY(!expectedOnShelf(outside, scope));
+        QCOMPARE(problems(outside, scope, rules), QStringList{"Call number FIC ZIELINSKI is outside FIC B to fic d"});
+
+        Item reference = shelf;
+        reference.notForLoan = 1;
+        QVERIFY(expectedOnShelf(reference, scope));
+        QVERIFY(problems(reference, scope, rules).isEmpty());
+        const Rules strict = Rules::fromMap({{"problemNotForLoan", true}, {"problemWithdrawn", false}});
+        QCOMPARE(problems(reference, scope, strict).size(), 1);
+        QVERIFY(problems(withdrawn, scope, strict).isEmpty());
+        Item ordered = shelf;
+        ordered.notForLoan = -1;
+        QVERIFY(!expectedOnShelf(ordered, scope));
+
+        // Saved reports keep everything the lists and exports show.
+        Item full = withdrawn;
+        full.title = "The Quiet Harbor: a novel";
+        full.withdrawnName = "Withdrawn";
+        full.lastSeen = "2026-01-02";
+        const Item copy = Item::fromJson(full.toJson());
+        QCOMPARE(copy.title, full.title);
+        QCOMPARE(copy.withdrawn, 1);
+        QCOMPARE(copy.lastSeen, full.lastSeen);
+        QCOMPARE(copy.callNumber, full.callNumber);
+    }
+
+    void kohaPullsInPages() {
+        FakeKoha koha;
+        for (int id = 1; id <= 5; ++id)
+            koha.items.append(FakeKoha::item(id * 10, QStringLiteral("3999900%1").arg(id), QStringLiteral("FIC %1").arg(id)));
+        koha.items[1].insert("lost_status", 2);
+        koha.items[2].insert("withdrawn", 1);
+        koha.throttle = 1;
+        KohaClient client;
+        client.setPacing(0, 10);
+        client.setPageSize(2);
+        client.setConfig({koha.url() + "/cgi-bin/koha/mainpage.pl", "wanddex-test", "s3cret+/= &x"});
+        QCOMPARE(client.config().baseUrl, koha.url());
+
+        QList<inventory::Item> items;
+        QString failure;
+        bool done = false;
+        QList<int> progress;
+        connect(&client, &KohaClient::itemsReady, this, [&](const QList<inventory::Item> &list) { items = list; done = true; });
+        connect(&client, &KohaClient::failed, this, [&](const QString &message) { failure = message; done = true; });
+        connect(&client, &KohaClient::progress, this, [&](int count, int total) { progress << count; QCOMPARE(total, 5); });
+        inventory::Scope scope;
+        scope.library = "MAIN";
+        scope.locations = {"FIC"};
+        client.pullItems(scope);
+        QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+        QCOMPARE(items.size(), 5);
+        QCOMPARE(items.first().barcode, QString("39999001"));
+        QCOMPARE(items.first().title, QString("The Quiet Harbor: a novel"));
+        QCOMPARE(items.first().author, QString("Baker, Ada"));
+        QCOMPARE(items.first().locationName, QString("FIC - Fiction"));
+        QCOMPARE(items.first().homeLibraryName, QString("Main Library"));
+        QCOMPARE(items[1].lostName, QString("Long overdue (lost)"));
+        QCOMPARE(items[2].withdrawn, 1);
+        QVERIFY(items[2].withdrawnName.isEmpty()); // that list was refused: the pull goes on without it
+        QCOMPARE(koha.embeds, QStringList(3, "biblio"));
+        QCOMPARE(koha.locationLibraries, QStringList{"MAIN"});
+        QCOMPARE(items.last().itemId, 50);
+        QCOMPARE(progress, (QList<int>{2, 4, 5}));
+        QCOMPARE(koha.tokenRequests, 1);
+        QCOMPARE(koha.clientSecret, QString("s3cret+/= &x"));
+        QCOMPARE(koha.itemRequests, 4); // one refused with 429, then three pages
+        QCOMPARE(koha.filters.size(), 3);
+        QVERIFY(koha.filters.first().contains(R"("home_library_id":"MAIN")"));
+        QVERIFY(koha.filters.last().contains(R"({"item_id":{">":40}})"));
+
+        // The form's lists, with shelving locations as the library sees them.
+        QVariantMap options;
+        connect(&client, &KohaClient::optionsReady, this, [&](const QVariantMap &map) { options = map; });
+        client.fetchOptions("EAST");
+        QTRY_VERIFY_WITH_TIMEOUT(!options.isEmpty(), 10000);
+        QCOMPARE(options.value("libraries").toList().first().toMap().value("name").toString(), QString("Eastside Branch"));
+        const QVariantList locations = options.value("locations").toList();
+        QCOMPARE(locations.size(), 2);
+        QCOMPARE(locations.first().toMap().value("id").toString(), QString("AFIC"));
+        QCOMPARE(options.value("itemTypes").toList().first().toMap().value("name").toString(), QString("Book"));
+        QCOMPARE(koha.locationLibraries, (QStringList{"MAIN", "EAST"}));
+        QCOMPARE(koha.tokenRequests, 1);
+
+        // The connection test, with the right secret and a wrong one.
+        koha.expectedSecret = "s3cret+/= &x";
+        QSignalSpy tested(&client, &KohaClient::tested);
+        client.test();
+        QTRY_VERIFY_WITH_TIMEOUT(!tested.isEmpty(), 10000);
+        QVERIFY2(tested.first().at(0).toBool(), qPrintable(tested.first().at(1).toString()));
+        QVERIFY(tested.first().at(1).toString().contains("2 libraries"));
+        KohaClient wrong;
+        wrong.setPacing(0, 10);
+        wrong.setConfig({koha.url(), "wanddex-test", "s3cret"});
+        QSignalSpy refused(&wrong, &KohaClient::tested);
+        wrong.test();
+        QTRY_VERIFY_WITH_TIMEOUT(!refused.isEmpty(), 10000);
+        QVERIFY(!refused.first().at(0).toBool());
+        QVERIFY(refused.first().at(1).toString().contains("didn't accept"));
+    }
+
+    void inventoryScansAndExports() {
+        QTemporaryDir dir;
+        QString csv;
+        {
+            Inventory inv(dir.path(), true);
+            QCOMPARE(inv.state(), QString("empty"));
+            QSignalSpy ready(&inv, &Inventory::reportReady);
+            inv.pull({{"library", "MAIN"}, {"libraryName", "Main Library"}, {"locations", QStringList{"FIC"}},
+                      {"locationNames", QStringList{"FIC - Fiction"}}});
+            QTRY_VERIFY_WITH_TIMEOUT(!ready.isEmpty(), 5000);
+            QCOMPARE(inv.state(), QString("ready"));
+            const QVariantMap counts = inv.counts();
+            QCOMPARE(counts.value("items").toInt(), 140);
+            const int expected = counts.value("expected").toInt();
+            QVERIFY(expected > 100 && expected < 140);
+            QCOMPARE(inv.missing()->total(), expected);
+            QCOMPARE(counts.value("away").toInt(), 140 - expected);
+
+            QSignalSpy scanned(&inv, &Inventory::scanned);
+            const QString shelf = inv.sampleBarcode("shelf");
+            const QString problem = inv.sampleBarcode("problem");
+            const QString unknown = inv.sampleBarcode("unknown");
+            QVERIFY(!shelf.isEmpty() && !problem.isEmpty() && !unknown.isEmpty());
+            inv.handleTag({{"outcome", "scanned"}, {"itemId", shelf}, {"uid", "E0040100000000A1"}, {"fromName", "ISO 28560-2"},
+                           {"time", "2026-12-17T10:00:00"}});
+            QCOMPARE(scanned.last().at(0).toString(), QString("found"));
+            QCOMPARE(inv.lastScan().value("barcode").toString(), shelf);
+            inv.addBarcode(problem.toLower() + ", " + unknown);
+            QCOMPARE(scanned.size(), 3);
+            QCOMPARE(scanned.at(1).at(0).toString(), QString("problems"));
+            QCOMPARE(scanned.at(2).at(0).toString(), QString("unknown"));
+            inv.handleTag({{"outcome", "scanned"}, {"itemId", shelf}, {"uid", "E0040100000000A1"}, {"repeat", true}});
+            QCOMPARE(scanned.last().at(1).toBool(), true);
+            inv.handleTag({{"outcome", "unreadable"}, {"uid", "E0040100000000B2"}, {"message", "The tag is blank."}});
+            QCOMPARE(scanned.last().at(0).toString(), QString("problems"));
+            inv.handleTag({{"outcome", "failed"}, {"uid", "E0040100000000C3"}, {"message", "The tag was moved."}});
+            QCOMPARE(scanned.last().at(0).toString(), QString("failed"));
+
+            QCOMPARE(inv.found()->total(), 1);
+            QCOMPARE(inv.problems()->total(), 2);
+            QCOMPARE(inv.unknown()->total(), 1);
+            // A damaged item is a problem but still belongs on the shelf.
+            const int foundExpected = inv.counts().value("foundExpected").toInt();
+            QVERIFY(foundExpected == 1 || foundExpected == 2);
+            QCOMPARE(inv.missing()->total(), expected - foundExpected);
+            QCOMPARE(inv.counts().value("scans").toInt(), 4);
+
+            inv.setSearch(shelf);
+            QCOMPARE(inv.found()->count(), 1);
+            QCOMPARE(inv.missing()->count(), 0);
+            inv.setSearch({});
+
+            QVERIFY(inv.suggestedFileName("missing").endsWith("MAIN FIC missing.csv"));
+            csv = QDir(dir.path()).filePath("problems.csv");
+            QVERIFY(inv.exportList("problems", QUrl::fromLocalFile(csv)));
+            const QString all = QDir(dir.path()).filePath("all");
+            QVERIFY(QDir().mkpath(all));
+            QVERIFY(inv.exportAll(QUrl::fromLocalFile(all)));
+            QCOMPARE(QDir(all).entryList({"*.csv"}).size(), 4);
+        }
+        QFile file(csv);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray bytes = file.readAll();
+        QVERIFY(bytes.startsWith("\xEF\xBB\xBF" "problem,barcode,"));
+        QVERIFY(bytes.contains("\r\n"));
+        QVERIFY(bytes.contains("The tag is blank."));
+
+        // Reopening carries on where the scans left off.
+        {
+            Inventory inv(dir.path(), true);
+            QCOMPARE(inv.state(), QString("ready"));
+            QCOMPARE(inv.found()->total(), 1);
+            QCOMPARE(inv.problems()->total(), 2);
+            QCOMPARE(inv.unknown()->total(), 1);
+            QCOMPARE(inv.counts().value("scans").toInt(), 4);
+            QCOMPARE(inv.lastScope().value("library").toString(), QString("MAIN"));
+            inv.discard();
+            QCOMPARE(inv.state(), QString("empty"));
+            QCOMPARE(inv.missing()->total(), 0);
+        }
+        Inventory closed(dir.path(), true);
+        QCOMPARE(closed.state(), QString("empty"));
+        QVERIFY(QFile::exists(QDir(dir.path()).filePath("inventory-demo/report-previous.json")));
+        QVERIFY(QFile::exists(QDir(dir.path()).filePath("inventory-demo/scans-previous.csv")));
+    }
+
+    void stationScansForInventory() {
+        Station station;
+        station.configure(simulatorSettings({{"task", "inventory"}}));
+        station.simulateItem(Barcode);
+        const QVariantMap first = pollForResult(station);
+        QCOMPARE(first.value("outcome").toString(), QString("scanned"));
+        QCOMPARE(first.value("itemId").toString(), Barcode);
+        QVERIFY(!first.value("repeat").toBool());
+        station.simulate("blank");
+        const QVariantMap blank = pollForResult(station);
+        QCOMPARE(blank.value("outcome").toString(), QString("unreadable"));
+        station.forgetScans();
+        station.simulate("clear");
+        station.simulateItem(Barcode);
+        QCOMPARE(pollForResult(station).value("itemId").toString(), Barcode);
+    }
+
     void windowLoads() {
         QTemporaryDir dir;
         Backend backend(dir.path(), true);
@@ -568,6 +965,8 @@ private slots:
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
+        QVERIFY(window->findChild<QQuickItem *>("openInventory"));
+        backend.openPage("retagger");
         QSignalSpy finished(&backend, &Backend::tagFinished);
         backend.simulate("techlogic");
         QTRY_VERIFY_WITH_TIMEOUT(!finished.isEmpty(), 5000);
@@ -579,9 +978,49 @@ private slots:
         QVERIFY(settings);
         QMetaObject::invokeMethod(settings, "edit", Q_ARG(QVariant, 0));
         QTRY_VERIFY(settings->property("opened").toBool());
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("opened").toBool());
+
+        // Inventory: pull the demo report through the form and scan an item.
+        backend.openPage("inventory");
+        Inventory *inv = backend.inventory();
+        auto *pull = window->findChild<QObject *>("pullDialog");
+        QVERIFY(pull);
+        QMetaObject::invokeMethod(pull, "start");
+        QTRY_VERIFY(pull->property("opened").toBool());
+        QTRY_COMPARE(inv->optionsState(), QString("ready"));
+        pull->setProperty("library", "MAIN");
+        pull->setProperty("locationCodes", QVariantList{"FIC"});
+        inv->loadOptions("MAIN", true); // as when another library is chosen
+        auto *libraryBox = window->findChild<QQuickItem *>("libraryBox");
+        QVERIFY(libraryBox);
+        QTRY_COMPARE(libraryBox->property("currentText").toString(), QString("Main Library (demo)"));
+        auto *locationBox = findItem(window->contentItem(), "locationBox0");
+        QVERIFY(locationBox);
+        QTRY_COMPARE(locationBox->property("currentText").toString(), QString("FIC - Fiction"));
+        QVariant scope;
+        QMetaObject::invokeMethod(pull, "scope", Q_RETURN_ARG(QVariant, scope));
+        QCOMPARE(scope.toMap().value("locationNames").toStringList(), QStringList{"FIC - Fiction"});
+        QSignalSpy ready(inv, &Inventory::reportReady);
+        inv->pull(scope.toMap());
+        QTRY_VERIFY_WITH_TIMEOUT(!ready.isEmpty(), 5000);
+        QMetaObject::invokeMethod(pull, "close");
+        QTRY_VERIFY(backend.running());
+        QSignalSpy scanned(inv, &Inventory::scanned);
+        backend.simulateScan("shelf");
+        QTRY_VERIFY_WITH_TIMEOUT(!scanned.isEmpty(), 5000);
+        QCoreApplication::processEvents();
+        auto *headline = window->findChild<QQuickItem *>("scanHeadline");
+        QVERIFY(headline);
+        QCOMPARE(headline->property("text").toString(), QString("On the list"));
+        auto *list = window->findChild<QQuickItem *>("inventoryList");
+        QVERIFY(list);
+        QCOMPARE(list->property("count").toInt(), inv->missing()->count());
+        backend.openPage("home");
+        QTRY_VERIFY(!backend.running());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 };
 
-QTEST_MAIN(RetaggerTests)
-#include "retagger_tests.moc"
+QTEST_MAIN(WanddexTests)
+#include "wanddex_tests.moc"

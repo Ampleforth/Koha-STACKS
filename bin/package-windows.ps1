@@ -1,19 +1,19 @@
 param (
-    [string]$Executable = "build/Release/Retagger.exe",
+    [string]$Executable = "build/Release/Wanddex.exe",
     [string]$Output = "dist",
     # Optional: FEIG's 64-bit feusb.dll to include. It is FEIG's file, so it
-    # is never committed; without it, copy it next to Retagger.exe yourself.
+    # is never committed; without it, copy it next to Wanddex.exe yourself.
     [string]$FeusbDll = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(retagger VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(wanddex VERSION ([0-9.]+)').Matches[0].Groups[1].Value
 $outputPath = [IO.Path]::GetFullPath($Output)
-$package = Join-Path $outputPath "Retagger"
+$package = Join-Path $outputPath "Wanddex"
 if (Test-Path $package) { throw "Choose a fresh package output directory." }
 New-Item -ItemType Directory -Path $package | Out-Null
-$app = Join-Path $package "Retagger.exe"
+$app = Join-Path $package "Wanddex.exe"
 Copy-Item $Executable $app
 & windeployqt --release --no-compiler-runtime --qmldir "$root/src" $app
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed." }
@@ -21,7 +21,8 @@ if ($LASTEXITCODE -ne 0) { throw "windeployqt failed." }
 $qt = $env:QT_ROOT_DIR
 if (-not $qt) { $qt = Split-Path -Parent (Split-Path -Parent (Get-Command windeployqt).Source) }
 Copy-Item (Join-Path "$qt/bin" "Qt6Svg.dll") $package -Force
-foreach ($plugin in @("imageformats/qsvg.dll", "iconengines/qsvgicon.dll")) {
+# Koha is reached over HTTPS, through Windows' own TLS (Schannel).
+foreach ($plugin in @("imageformats/qsvg.dll", "iconengines/qsvgicon.dll", "tls/qschannelbackend.dll")) {
     $destination = Join-Path $package $plugin
     New-Item -Force -ItemType Directory (Split-Path -Parent $destination) | Out-Null
     Copy-Item (Join-Path "$qt/plugins" $plugin) $destination -Force
@@ -45,48 +46,61 @@ function Test-X64([string]$path) {
         return $reader.ReadUInt32() -eq 0x00004550 -and $reader.ReadUInt16() -eq 0x8664
     } finally { $reader.Dispose() }
 }
-if (-not (Test-X64 $app)) { throw "Retagger.exe is not a Windows x64 executable." }
+if (-not (Test-X64 $app)) { throw "Wanddex.exe is not a Windows x64 executable." }
 if ($FeusbDll) {
     if (-not (Test-X64 $FeusbDll)) { throw "$FeusbDll is not the 64-bit feusb.dll." }
     Copy-Item $FeusbDll (Join-Path $package "feusb.dll")
 }
 
-foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "Qt6Network.dll", "platforms/qwindows.dll", "imageformats/qsvg.dll",
+foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "Qt6Network.dll", "platforms/qwindows.dll", "imageformats/qsvg.dll", "tls/qschannelbackend.dll",
                     "msvcp140.dll", "qml/QtQuick/Controls/qmldir", "qml/QtQuick/Dialogs/qmldir")) {
     if (-not (Test-Path (Join-Path $package $file))) { throw "The package is missing $file." }
 }
 
-Copy-Item LICENSE (Join-Path $package "LICENSE-Retagger.txt")
+Copy-Item LICENSE (Join-Path $package "LICENSE-Wanddex.txt")
 Copy-Item THIRD-PARTY-NOTICES (Join-Path $package "THIRD-PARTY-NOTICES.txt")
 foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }
-"@echo off`r`nstart `"`" `"%~dp0Retagger.exe`" --demo`r`n" | Set-Content (Join-Path $package "Retagger demo (no reader).cmd") -Encoding ascii -NoNewline
+"@echo off`r`nstart `"`" `"%~dp0Wanddex.exe`" --demo`r`n" | Set-Content (Join-Path $package "Wanddex demo (no reader or Koha).cmd") -Encoding ascii -NoNewline
 @"
-Retagger $version for Windows x64
+Wanddex $version for Windows x64
 
-Rewrites ITG 16 and Tech Logic library RFID tags as ISO 28560-2 with a
-FEIG HF reader: USB readers (ID MR103, ID ISC.MR102 and similar) or network
-readers such as the ID ISC.PRH200 wand.
+Library RFID tools for FEIG HF readers: USB readers (ID MR103, ID ISC.MR102
+and similar) or network readers such as the ID ISC.PRH200 wand.
 
-Setup
+- Retagger rewrites ITG 16 and Tech Logic tags as ISO 28560-2.
+- Inventory pulls a shelf list from Koha once, then checks every scan against
+  it: what's missing, problem items (withdrawn, lost, checked out...), and
+  items that aren't in the report. Each list exports to CSV.
+
+Reader setup
 1. Install FEIG's USB driver for HF readers (setup_feigidusb, v3.26 or later).
 2. Copy the 64-bit feusb.dll (v6 or later) from that driver package into this
-   folder, next to Retagger.exe. Retagger also finds it on PATH.
+   folder, next to Wanddex.exe. Wanddex also finds it on PATH.
 3. Close other programs that use the reader (returns machine software,
-   ISOStart), then open Retagger.exe.
+   ISOStart), then open Wanddex.exe.
 
 For a PRH200 wand: put it in ISO Host Mode with ISOStart, then choose
 FEIG network reader in Settings > Reader and enter its IP address and port
 (usually 10001). FEIG's driver and feusb.dll are only needed for USB readers.
 
+Koha setup (Inventory)
+In Koha, create an API key for a staff user with the catalogue permission
+(the user's page > More > Manage API keys; the RESTOAuth2ClientCredentials
+system preference must be on). Enter the staff interface's address, the
+client ID and the secret in Settings > Koha. Wanddex only reads from Koha.
+
 Keep the DLLs and subfolders with the executable; the folder can live
-anywhere, including a USB drive. Settings and retag-log.csv are stored for the
-current user in %LOCALAPPDATA%\Retagger.
+anywhere, including a USB drive. Settings, retag-log.csv and the inventory in
+progress are stored for the current user in %LOCALAPPDATA%\Wanddex; the Koha
+secret is encrypted for that Windows user. Settings and the log from Retagger
+0.2 are copied over the first time Wanddex opens.
 
-To look around without a reader, open "Retagger demo (no reader).cmd".
+To look around without a reader or Koha, open
+"Wanddex demo (no reader or Koha).cmd".
 
-Retagger is licensed under GPLv3 (LICENSE-Retagger.txt).
+Wanddex is licensed under GPLv3 (LICENSE-Wanddex.txt).
 Qt 6.8.3 is dynamically linked under LGPL v3.
 Corresponding Qt source, including Qt Base, Declarative, and SVG:
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
@@ -106,7 +120,7 @@ try {
     $env:QT_QPA_PLATFORM = "offscreen"
     $env:QT_QUICK_BACKEND = "software"
     $env:OMARCHY_LOOK_SCREENSHOT = $smoke
-    $env:OMARCHY_LOOK_KEYS = "Ctrl+1"
+    $env:OMARCHY_LOOK_KEYS = "Alt+1 Ctrl+1"
     $process = Start-Process -FilePath $app -ArgumentList "--demo" -WorkingDirectory $package -PassThru
     if (-not $process.WaitForExit(30000)) {
         $process.Kill()
@@ -122,10 +136,10 @@ try {
 
 # Nothing local or FEIG's own (unless asked for) goes into the package.
 $unexpected = Get-ChildItem $package -Recurse -File | Where-Object {
-    $_.Name -match '^(settings\.json|retag-log\.csv|reader-communication\.log|NOTES\.md)$' -or $_.Extension -match '^\.(pdb|pem|key)$'
+    $_.Name -match '^(settings\.json|retag-log\.csv|reader-communication\.log|report(-previous)?\.json|scans(-previous)?\.csv|last-scope\.json|NOTES\.md)$' -or $_.Extension -match '^\.(pdb|pem|key)$'
 }
 if ($unexpected) { throw "Unexpected local data in the portable package." }
 if (-not $FeusbDll -and (Test-Path (Join-Path $package "feusb.dll"))) { throw "feusb.dll was not requested." }
-$archive = Join-Path $outputPath "Retagger-$version-Windows-x64.zip"
+$archive = Join-Path $outputPath "Wanddex-$version-Windows-x64.zip"
 Compress-Archive -Path $package -DestinationPath $archive
 Get-FileHash -Algorithm SHA256 $archive

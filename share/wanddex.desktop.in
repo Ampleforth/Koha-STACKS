@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Wanddex
+Comment=Convert library RFID tags to ISO 28560-2 and check shelves against Koha
+Exec=wanddex
+Icon=@WANDDEX_ICON_PATH@
+Terminal=false
+Categories=Utility;
+StartupWMClass=wanddex

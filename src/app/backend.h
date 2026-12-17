@@ -1,5 +1,7 @@
 #pragma once
 
+#include "inventory.h"
+
 #include <QObject>
 #include <QThread>
 #include <QUrl>
@@ -8,10 +10,14 @@
 class Sounds;
 class Station;
 
-// What the window sees: settings, the reader's state and the session's
-// results. The reader runs on a worker thread (Station).
+// What the window sees: settings, the page (the start screen, Retagger or
+// Inventory), the reader's state and Retagger's results. The reader runs on a
+// worker thread (Station) and works for whichever tool is open.
 class Backend : public QObject {
     Q_OBJECT
+    // "home", "retagger" or "inventory"
+    Q_PROPERTY(QString page READ page NOTIFY pageChanged)
+    Q_PROPERTY(Inventory *inventory READ inventory CONSTANT)
     Q_PROPERTY(QString themeId READ themeId NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList themes READ themes CONSTANT)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
@@ -44,13 +50,16 @@ public:
 
     QString themeId() const { return m_settings.value("theme").toString(); }
     QVariantList themes() const;
-    QVariantMap settings() const { return m_settings; }
+    // Everything but the Koha secret, which QML only needs to know is saved.
+    QVariantMap settings() const;
     bool simulator() const;
     bool demo() const { return m_demo; }
     bool writeTags() const { return m_settings.value("writeTags").toBool(); }
     QString readerState() const { return m_readerState; }
     QString readerText() const { return m_readerText; }
     bool running() const { return m_readerState != u"stopped"; }
+    QString page() const { return m_page; }
+    Inventory *inventory() const { return m_inventory; }
     QString phase() const { return m_phase; }
     int fieldCount() const { return m_fieldCount; }
     QVariantList results() const { return m_results; }
@@ -70,7 +79,10 @@ public:
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void testConnection();
+    Q_INVOKABLE void openPage(const QString &page);
     Q_INVOKABLE void simulate(const QString &kind);
+    // Simulated inventory scans: "shelf", "problem", "unknown" or "unreadable".
+    Q_INVOKABLE void simulateScan(const QString &kind);
     Q_INVOKABLE void clearResults();
     Q_INVOKABLE bool exportResults(const QUrl &url);
     Q_INVOKABLE void playSound(const QString &kind);
@@ -79,6 +91,7 @@ public:
 
 signals:
     void settingsChanged();
+    void pageChanged();
     void readerChanged();
     void phaseChanged();
     void fieldChanged();
@@ -89,6 +102,9 @@ signals:
 
 private:
     QVariantMap effectiveSettings() const;
+    void configureInventory();
+    void startForPage();
+    void inventoryScanned(const QString &list, bool repeat);
     bool writeSettings(const QVariantMap &settings);
     void configureStation();
     void report(const QString &message);
@@ -102,6 +118,8 @@ private:
     QThread m_thread;
     Station *m_station = nullptr;
     Sounds *m_sounds = nullptr;
+    Inventory *m_inventory = nullptr;
+    QString m_page = QStringLiteral("home");
     QString m_readerState = QStringLiteral("stopped");
     QString m_readerText;
     QString m_phase = QStringLiteral("idle");

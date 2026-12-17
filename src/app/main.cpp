@@ -1,4 +1,4 @@
-// Retagger desktop entry point.
+// Wanddex desktop entry point.
 
 #include <QApplication>
 #include <QIcon>
@@ -14,10 +14,10 @@
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    app.setApplicationName("Retagger");
-    app.setApplicationVersion(RETAGGER_VERSION);
-    app.setDesktopFileName("retagger");
-    app.setWindowIcon(QIcon(":/retagger.png"));
+    app.setApplicationName("Wanddex");
+    app.setApplicationVersion(WANDDEX_VERSION);
+    app.setDesktopFileName("wanddex");
+    app.setWindowIcon(QIcon(":/wanddex.png"));
     QQuickStyle::setStyle("Fusion");
 
     // --demo: use the simulated reader this session, whatever is saved.

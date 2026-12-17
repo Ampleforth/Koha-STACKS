@@ -1,9 +1,0 @@
-<RCC>
-    <qresource prefix="/">
-        <file alias="Main.qml">Main.qml</file>
-        <file alias="LICENSE">../LICENSE</file>
-        <file>gear.svg</file>
-        <file>help.svg</file>
-        <file alias="retagger.png">../share/retagger.png</file>
-    </qresource>
-</RCC>

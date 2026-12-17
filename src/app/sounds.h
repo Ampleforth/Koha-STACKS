@@ -5,15 +5,17 @@
 #include <QString>
 
 // Short built-in cues, synthesized rather than shipped: a rising chime when a
-// tag is converted, a single tone for tags that need nothing, and a low double
-// buzz for failures. A custom .wav file can replace the chime or the buzz.
+// tag is converted, a single tone for tags that need nothing (or items not in
+// an inventory's report), a short tick for each item found in an inventory,
+// and a low double buzz for failures and problem items. A custom .wav file can
+// replace the chime or the buzz.
 class Sounds : public QObject {
     Q_OBJECT
 
 public:
     explicit Sounds(QObject *parent = nullptr);
 
-    // kind: "success", "notice" or "error"
+    // kind: "success", "notice", "tick" or "error"
     void play(const QString &kind, const QString &file = {});
     static QByteArray wave(const QString &kind);
 

@@ -16,8 +16,8 @@
 
 namespace {
 
-// Blocks read for identification: 32 bytes cover ITG 16, Tech Logic and the
-// ISO 28560-2 data Retagger writes.
+// Blocks read for an inventory: 32 bytes cover ITG 16, Tech Logic and
+// ISO 28560-2 item IDs.
 constexpr int BlocksToRead = 8;
 // Failed attempts on a tag before its failure is reported.
 constexpr int Attempts = 3;
@@ -42,6 +42,7 @@ StationSettings StationSettings::fromMap(const QVariantMap &map) {
     s.address = hexByte(map.value("busAddress", "FF"), 0xFF);
     s.pollInterval = qBound(100, map.value("pollInterval", s.pollInterval).toInt(), 2000);
     s.reverseBlockBytes = map.value("reverseBlockBytes", s.reverseBlockBytes).toBool();
+    s.task = map.value("task", s.task).toString() == u"inventory" ? QStringLiteral("inventory") : QStringLiteral("retag");
     s.writeTags = map.value("writeTags", s.writeTags).toBool();
     s.decode.itg16 = map.value("itg16", true).toBool();
     QList<int> headers;
@@ -98,7 +99,7 @@ void Station::configure(const QVariantMap &map) {
         m_reader.reset();
         if (m_settings.reader == u"simulator") {
             auto simulated = std::make_unique<SimulatedTransport>();
-            simulated->setLatency(qEnvironmentVariableIsSet("RETAGGER_TEST") ? 0 : 12);
+            simulated->setLatency(qEnvironmentVariableIsSet("WANDDEX_TEST") ? 0 : 12);
             m_transport = std::move(simulated);
         } else if (m_settings.reader == u"tcp") {
             m_transport = std::make_unique<TcpTransport>(m_settings.networkHost, m_settings.networkPort);
@@ -115,6 +116,12 @@ void Station::configure(const QVariantMap &map) {
         m_nextOpenAttempt = 0;
         if (m_running)
             setReaderState(QStringLiteral("searching"), tr("Looking for the reader…"));
+    }
+    if (previous.task != m_settings.task) {
+        // Tags on the reader are handled again under the new task.
+        m_handled.clear();
+        m_attempts.clear();
+        m_scanned.clear();
     }
     if (auto *simulated = simulator())
         simulated->setReverseBlockBytes(true);
@@ -258,8 +265,8 @@ void Station::closeReader(const QString &state, const QString &text) {
 
 void Station::testConnection() {
     QStringList report;
-    report << tr("Retagger %1 connection test, %2")
-                  .arg(QStringLiteral(RETAGGER_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
+    report << tr("Wanddex %1 connection test, %2")
+                  .arg(QStringLiteral(WANDDEX_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
     report << tr("Reader: %1").arg(m_settings.reader == u"simulator" ? tr("simulated")
                                    : m_settings.reader == u"tcp"     ? tr("FEIG network reader (TCP)")
                                                                      : tr("FEIG USB (feusb.dll)"));
@@ -329,6 +336,22 @@ void Station::simulate(const QString &kind) {
         simulated->addTag(SimulatedTransport::makeTag(kind, ++m_simulatedSerial));
 }
 
+void Station::simulateItem(const QString &itemId) {
+    if (auto *simulated = simulator()) {
+        SimulatedTransport::Tag tag = SimulatedTransport::makeTag(QStringLiteral("iso"), ++m_simulatedSerial);
+        QByteArray memory = tags::encodeIso28560(itemId, {});
+        memory.resize(tag.memory.size(), '\0');
+        tag.memory = memory;
+        simulated->addTag(tag);
+    }
+}
+
+void Station::forgetScans() {
+    m_scanned.clear();
+    m_handled.clear();
+    m_attempts.clear();
+}
+
 void Station::logExchange(const QByteArray &request, const QByteArray &response, const QString &error) {
     m_lastRequest = request;
     m_lastResponse = response;
@@ -392,7 +415,10 @@ void Station::pollOnce() {
             m_handled[tag.uid] = 0;
             continue;
         }
-        QVariantMap result = process(tag);
+        QVariantMap result = m_settings.task == u"inventory"
+            ? scan(tag)
+            : m_converter.convert(*m_reader, tag, m_settings,
+                                  [this](const QString &phase, const QString &uid) { emit phaseChanged(phase, uid); });
         if (result.value("lost").toBool()) {
             closeReader(QStringLiteral("offline"), result.value("message").toString());
             break;
@@ -408,163 +434,40 @@ void Station::pollOnce() {
     schedule();
 }
 
-quint8 Station::targetAfi(std::optional<quint8> current) const {
-    if (m_settings.afiMode == u"loan")
-        return m_settings.afiLoan;
-    if (m_settings.afiMode == u"keep" && current) {
-        // Checked-out values of the legacy and ISO data models.
-        static const QList<quint8> onLoan{0x9D, 0xC2, 0x91, 0xD7};
-        if (onLoan.contains(*current) || *current == m_settings.afiLoan)
-            return m_settings.afiLoan;
+QVariantMap Station::scan(const FeigReader::InventoryTag &tag) {
+    const QString now = QDateTime::currentDateTime().toString(Qt::ISODate);
+    // A tag already read this session (the wand passing over it again).
+    if (const auto known = m_scanned.constFind(tag.uid); known != m_scanned.cend()) {
+        QVariantMap result = *known;
+        result.insert("time", now);
+        result.insert("repeat", true);
+        return result;
     }
-    return m_settings.afiSecured;
-}
-
-QVariantMap Station::process(const FeigReader::InventoryTag &tag) {
     const QString uidText = tags::hex(tag.uid, {});
-    QVariantMap result{{"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+    QVariantMap result{{"time", now},
                        {"uid", uidText},
                        {"from", tags::formatKey(tags::Format::Unknown)},
                        {"fromName", tags::formatName(tags::Format::Unknown)},
                        {"itemId", QString()},
                        {"detail", QString()}};
-    auto finish = [&](const QString &outcome, const QString &message) {
-        result.insert("outcome", outcome);
-        result.insert("message", message);
-        return result;
-    };
-    auto readerFailure = [&](const FeigReader::Error &error, const QString &message) {
-        if (error.lost) {
-            result.insert("lost", true);
-            return finish(QStringLiteral("failed"), error.text);
-        }
-        result.insert("retry", true);
-        return finish(QStringLiteral("failed"), message.arg(error.text));
-    };
-
     emit phaseChanged(QStringLiteral("reading"), uidText);
     FeigReader::Error error;
-    auto blocks = m_reader->readBlocks(tag.uid, 0, BlocksToRead, &error);
-    if (!blocks)
-        return readerFailure(error, tr("Couldn't read the tag: %1."));
-    FeigReader::Error infoError;
-    const auto info = m_reader->systemInfo(tag.uid, &infoError);
-    if (!info && infoError.lost)
-        return readerFailure(infoError, QStringLiteral("%1"));
-    const quint8 dsfid = info ? info->dsfid : tag.dsfid;
-    const std::optional<quint8> afi = info ? std::optional<quint8>(info->afi) : std::nullopt;
-    if (afi)
-        result.insert("oldAfi", hexText(*afi));
-
+    const auto blocks = m_reader->readBlocks(tag.uid, 0, BlocksToRead, &error);
+    if (!blocks) {
+        result.insert(error.lost ? "lost" : "retry", true);
+        result.insert("outcome", QStringLiteral("failed"));
+        result.insert("message", error.lost ? error.text : tr("Couldn't read the tag: %1.").arg(error.text));
+        return result;
+    }
     const tags::Reading reading = tags::identify(blocks->data, m_settings.decode);
     result.insert("from", tags::formatKey(reading.format));
     result.insert("fromName", tags::formatName(reading.format));
     result.insert("itemId", reading.itemId);
     result.insert("detail", reading.detail);
-
-    QString itemId = reading.itemId;
-    bool dataDone = false;
-    const bool remembered = m_interrupted.contains(tag.uid);
-    const QString rememberedId = m_interrupted.value(tag.uid);
-    if (reading.format == tags::Format::Iso28560 && (!remembered || reading.itemId == rememberedId)) {
-        // DSFID 06 is written last, so it marks a finished conversion.
-        if (dsfid == tags::IsoDsfid) {
-            m_interrupted.remove(tag.uid);
-            const bool afiExpected = !afi || *afi == m_settings.afiSecured || *afi == m_settings.afiLoan;
-            return finish(QStringLiteral("already"),
-                          afiExpected ? tr("Already ISO 28560-2.")
-                                      : tr("Already ISO 28560-2, but its AFI is %1 rather than %2 or %3.")
-                                            .arg(hexText(*afi), hexText(m_settings.afiSecured), hexText(m_settings.afiLoan)));
-        }
-        // ISO data without DSFID 06: block 0 is written last, so the data is
-        // complete and only the AFI and DSFID remain.
-        dataDone = true;
-        result.insert("detail", tr("%1; DSFID %2 and AFI %3 still to update")
-                                    .arg(reading.detail, hexText(dsfid), afi ? hexText(*afi) : tr("unknown")));
-    } else if (remembered && reading.itemId != rememberedId) {
-        // A write this session started stopped part way; the tag now holds a
-        // mix of old and new data.
-        itemId = rememberedId;
-        result.insert("from", QStringLiteral("interrupted"));
-        result.insert("fromName", tr("Interrupted"));
-        result.insert("itemId", itemId);
-        result.insert("detail", tr("Resuming a conversion that stopped part way."));
-    } else if (!reading.problem.isEmpty()) {
-        return finish(QStringLiteral("skipped"), reading.problem);
-    }
-
-    const quint8 afiTarget = targetAfi(afi);
-    result.insert("afi", hexText(afiTarget));
-    if (!m_settings.writeTags)
-        return finish(QStringLiteral("readonly"),
-                      tr("Read only: item %1 would be written as ISO 28560-2 with AFI %2.").arg(itemId, hexText(afiTarget)));
-
-    emit phaseChanged(QStringLiteral("writing"), uidText);
-    const int blockSize = blocks->blockSize;
-    QByteArray target;
-    if (!dataDone) {
-        QString encodeError;
-        const QByteArray encoded = tags::encodeIso28560(itemId, m_settings.ownerInstitution, &encodeError);
-        if (encoded.isEmpty())
-            return finish(QStringLiteral("failed"), encodeError);
-        // Keep a zero byte after the data, and clear at least the blocks the
-        // legacy formats used.
-        const int needed = int((encoded.size() + blockSize) / blockSize);
-        const int count = qMax(needed, int(blocks->locked.size()));
-        if (count > blocks->locked.size()) {
-            const auto more = m_reader->readBlocks(tag.uid, int(blocks->locked.size()),
-                                                   count - int(blocks->locked.size()), &error);
-            if (!more)
-                return readerFailure(error, tr("Couldn't read the rest of the tag: %1."));
-            blocks->data += more->data;
-            blocks->locked += more->locked;
-        }
-        target = encoded;
-        target.resize(count * blockSize, '\0');
-        QList<int> changed;
-        for (int block = 0; block < count; ++block) {
-            if (target.mid(block * blockSize, blockSize) == blocks->data.mid(block * blockSize, blockSize))
-                continue;
-            if (blocks->locked.value(block))
-                return finish(QStringLiteral("failed"),
-                              tr("Block %1 of this tag is locked, so it can't be rewritten. Replace the tag.").arg(block));
-            changed.append(block);
-        }
-        // Highest block first and block 0 last: until block 0 is written the
-        // tag can't pass as ISO, and once it is, all the data is there.
-        m_interrupted.insert(tag.uid, itemId);
-        std::reverse(changed.begin(), changed.end());
-        for (const int block : std::as_const(changed)) {
-            if (!m_reader->writeBlocks(tag.uid, block, blockSize, target.mid(block * blockSize, blockSize), &error)) {
-                if (error.isoError == 0x12)
-                    return finish(QStringLiteral("failed"),
-                                  tr("Block %1 of this tag is locked, so it can't be rewritten. Replace the tag.").arg(block));
-                return readerFailure(error, tr("Writing stopped part way (%1). Keep the item on the reader to finish."));
-            }
-        }
-    }
-    if ((!afi || *afi != afiTarget) && !m_reader->writeAfi(tag.uid, afiTarget, &error)) {
-        if (error.isoError == 0x12)
-            return finish(QStringLiteral("failed"), tr("The tag's AFI is locked, so security gates may not read it. Replace the tag."));
-        return readerFailure(error, tr("Couldn't write the AFI (%1). Keep the item on the reader to finish."));
-    }
-    if (dsfid != tags::IsoDsfid && !m_reader->writeDsfid(tag.uid, tags::IsoDsfid, &error)) {
-        if (error.isoError == 0x12)
-            return finish(QStringLiteral("failed"), tr("The tag's DSFID is locked, so it can't be marked as ISO 28560-2. Replace the tag."));
-        return readerFailure(error, tr("Couldn't write the DSFID (%1). Keep the item on the reader to finish."));
-    }
-
-    // Read it back: the data must be what was written and decode to the item.
-    const int verifyBlocks = dataDone ? BlocksToRead : int(target.size() / blockSize);
-    const auto check = m_reader->readBlocks(tag.uid, 0, verifyBlocks, &error);
-    if (!check)
-        return readerFailure(error, tr("Couldn't read the tag back to check it: %1."));
-    const auto written = tags::decodeIso28560(check->data);
-    if ((!dataDone && check->data != target) || !written || written->itemId != itemId) {
-        result.insert("retry", true);
-        return finish(QStringLiteral("failed"), tr("The tag didn't read back as item %1 after writing.").arg(itemId));
-    }
-    m_interrupted.remove(tag.uid);
-    return finish(QStringLiteral("converted"),
-                  dataDone ? tr("Finished an earlier conversion (AFI and DSFID).") : tr("Converted to ISO 28560-2."));
+    // An item ID that breaks the barcode rules is still looked up: the
+    // report decides whether it is a real item.
+    result.insert("outcome", reading.itemId.isEmpty() ? QStringLiteral("unreadable") : QStringLiteral("scanned"));
+    result.insert("message", reading.itemId.isEmpty() ? reading.problem : QString());
+    m_scanned.insert(tag.uid, result);
+    return result;
 }

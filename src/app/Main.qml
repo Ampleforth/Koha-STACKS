@@ -1,0 +1,2538 @@
+import QtCore
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import QtQuick.Dialogs
+
+ApplicationWindow {
+    id: win
+    width: 1120
+    height: 760
+    minimumWidth: 900
+    minimumHeight: 640
+    visible: true
+    title: backend.page === "retagger" ? qsTr("Retagger · Wanddex")
+         : backend.page === "inventory" ? qsTr("Inventory · Wanddex") : qsTr("Wanddex")
+    readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
+    readonly property color backgroundColor: colors.background
+    readonly property color surfaceColor: colors.surface
+    readonly property color alternateColor: colors.background
+    readonly property color tableHeaderColor: colors.header
+    readonly property color activeColor: Qt.tint(colors.header, Qt.alpha(colors.accent, colors.light ? 0.12 : 0.16))
+    readonly property color gridColor: colors.grid
+    readonly property color foregroundColor: colors.text
+    readonly property color secondaryColor: colors.secondary
+    readonly property color selectionColor: colors.accent
+    readonly property color dangerColor: colors.remove
+    readonly property color successColor: colors.fields[2]
+    readonly property color warningColor: colors.fields[4]
+    readonly property color infoColor: colors.copy
+    color: backgroundColor
+    palette.window: backgroundColor
+    palette.windowText: foregroundColor
+    palette.base: surfaceColor
+    palette.alternateBase: alternateColor
+    palette.button: tableHeaderColor
+    palette.buttonText: foregroundColor
+    palette.text: foregroundColor
+    palette.placeholderText: secondaryColor
+    palette.highlight: selectionColor
+    palette.highlightedText: colors.highlightText
+    palette.mid: colors.outline
+    palette.toolTipBase: tableHeaderColor
+    palette.toolTipText: foregroundColor
+    Overlay.modal: Rectangle { color: "#a014151c" }
+
+    readonly property var last: backend.lastResult
+    readonly property bool hasResult: last.outcome !== undefined
+    readonly property bool tagPresent: backend.fieldCount > 0
+    readonly property var inv: backend.inventory
+    readonly property bool onTool: backend.page !== "home"
+    readonly property bool dialogOpen: settingsEditor.opened || helpDialog.opened || pullDialog.opened
+                                       || clearDialog.opened || quitDialog.opened || endDialog.opened
+
+    function outcomeColor(outcome) {
+        switch (outcome) {
+        case "converted": return successColor
+        case "readonly": return infoColor
+        case "already": return selectionColor
+        case "skipped": return warningColor
+        default: return dangerColor
+        }
+    }
+
+    function outcomeLabel(outcome) {
+        switch (outcome) {
+        case "converted": return qsTr("Converted")
+        case "readonly": return qsTr("Read only")
+        case "already": return qsTr("Already ISO")
+        case "skipped": return qsTr("Skipped")
+        default: return qsTr("Failed")
+        }
+    }
+
+    function formatColor(key) {
+        switch (key) {
+        case "itg16": return colors.fields[1]
+        case "techlogic": return colors.edit
+        case "iso": return selectionColor
+        case "interrupted": return warningColor
+        default: return secondaryColor
+        }
+    }
+
+    function listColor(list) {
+        switch (list) {
+        case "found": return successColor
+        case "unknown": return warningColor
+        case "missing": return secondaryColor
+        default: return dangerColor
+        }
+    }
+
+    function listLabel(list) {
+        switch (list) {
+        case "missing": return qsTr("Missing")
+        case "problems": return qsTr("Problems")
+        case "unknown": return qsTr("Not in report")
+        default: return qsTr("Found")
+        }
+    }
+
+    function readerHeadline() {
+        switch (backend.readerState) {
+        case "ready": return backend.simulator ? qsTr("Simulated reader connected") : qsTr("Reader connected")
+        case "searching": return qsTr("Looking for the reader…")
+        case "offline": return qsTr("Reader not connected")
+        case "trouble": return qsTr("Reader problem")
+        default: return qsTr("Reading paused")
+        }
+    }
+
+    function readerColor() {
+        switch (backend.readerState) {
+        case "ready": return successColor
+        case "searching": return warningColor
+        case "offline": return dangerColor
+        case "trouble": return warningColor
+        default: return secondaryColor
+        }
+    }
+
+    function readerSummary() {
+        const s = backend.settings
+        if (backend.simulator)
+            return qsTr("simulated (no hardware)")
+        if (s.reader === "tcp")
+            return qsTr("FEIG network reader at %1, port %2").arg(s.networkHost || qsTr("(no address)")).arg(s.networkPort)
+        return qsTr("FEIG USB reader")
+    }
+
+    function cardHeadline() {
+        if (backend.phase === "reading")
+            return qsTr("Reading tag…")
+        if (backend.phase === "writing")
+            return qsTr("Writing ISO data…")
+        if (backend.readerState === "trouble")
+            return qsTr("The reader can't look for tags")
+        if (backend.readerState !== "ready")
+            return backend.running ? qsTr("Waiting for the reader") : qsTr("Reading is paused")
+        if (hasResult && tagPresent) {
+            switch (last.outcome) {
+            case "converted": return qsTr("Converted to ISO")
+            case "readonly": return qsTr("Read (no changes made)")
+            case "already": return qsTr("Already ISO 28560-2")
+            case "skipped": return qsTr("Not converted")
+            default: return qsTr("Conversion failed")
+            }
+        }
+        return hasResult ? qsTr("Ready for the next item") : qsTr("Place an item on the reader")
+    }
+
+    function scanHeadline() {
+        const scan = inv.lastScan
+        if (inv.state !== "ready")
+            return qsTr("No report yet")
+        if (scan.list === undefined) {
+            if (backend.readerState === "trouble")
+                return qsTr("The reader can't look for tags")
+            if (backend.readerState !== "ready")
+                return backend.running ? qsTr("Waiting for the reader") : qsTr("Reading is paused")
+            return qsTr("Scan the first item")
+        }
+        const again = scan.repeat ? qsTr(" (scanned before)") : ""
+        switch (scan.list) {
+        case "found": return qsTr("On the list") + again
+        case "unknown": return qsTr("Not in the report") + again
+        case "failed": return qsTr("Couldn't read the tag")
+        default: return (scan.barcode ? qsTr("Problem item") : qsTr("No item ID on the tag")) + again
+        }
+    }
+
+    function timeOf(iso) {
+        const date = new Date(iso)
+        return isNaN(date) ? "" : date.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+    }
+
+    function number(value) {
+        return Number(value || 0).toLocaleString(Qt.locale(), "f", 0)
+    }
+
+    function simulate(kind) {
+        if (backend.simulator)
+            backend.simulate(kind)
+    }
+
+    function simulateScan(kind) {
+        if (backend.simulator && inv.state === "ready")
+            backend.simulateScan(kind)
+    }
+
+    function goHome() {
+        if (backend.phase !== "writing")
+            backend.openPage("home")
+    }
+
+    onClosing: function(event) {
+        if (backend.phase === "writing") {
+            event.accepted = false
+            quitDialog.open()
+        }
+    }
+
+    Shortcut { sequence: "F1"; onActivated: helpDialog.open() }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
+    Shortcut { sequence: "Alt+Left"; enabled: win.onTool && !win.dialogOpen; onActivated: win.goHome() }
+    Shortcut { sequence: "Alt+1"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("retagger") }
+    Shortcut { sequence: "Alt+2"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inventory") }
+    Shortcut { sequence: "Ctrl+R"; enabled: win.onTool; onActivated: backend.running ? backend.stop() : backend.start() }
+    Shortcut { sequence: "Ctrl+,"; onActivated: settingsEditor.edit(backend.page === "inventory" ? 2 : 0) }
+    Shortcut { sequence: "Ctrl+PgDown"; enabled: settingsEditor.opened; onActivated: settingsTabs.currentIndex = (settingsTabs.currentIndex + 1) % settingsTabs.count }
+    Shortcut { sequence: "Ctrl+PgUp"; enabled: settingsEditor.opened; onActivated: settingsTabs.currentIndex = (settingsTabs.currentIndex + settingsTabs.count - 1) % settingsTabs.count }
+    readonly property bool retagSimulator: backend.simulator && backend.page === "retagger"
+    Shortcut { sequence: "Ctrl+1"; enabled: win.retagSimulator; onActivated: win.simulate("itg16") }
+    Shortcut { sequence: "Ctrl+2"; enabled: win.retagSimulator; onActivated: win.simulate("techlogic") }
+    Shortcut { sequence: "Ctrl+3"; enabled: win.retagSimulator; onActivated: win.simulate("iso") }
+    Shortcut { sequence: "Ctrl+4"; enabled: win.retagSimulator; onActivated: win.simulate("blank") }
+    Shortcut { sequence: "Ctrl+5"; enabled: win.retagSimulator; onActivated: win.simulate("locked") }
+    Shortcut { sequence: "Ctrl+6"; enabled: win.retagSimulator; onActivated: win.simulate("unknown") }
+    readonly property bool scanSimulator: backend.simulator && backend.page === "inventory" && inv.state === "ready"
+    Shortcut { sequence: "Ctrl+1"; enabled: win.scanSimulator; onActivated: win.simulateScan("shelf") }
+    Shortcut { sequence: "Ctrl+2"; enabled: win.scanSimulator; onActivated: win.simulateScan("problem") }
+    Shortcut { sequence: "Ctrl+3"; enabled: win.scanSimulator; onActivated: win.simulateScan("unknown") }
+    Shortcut { sequence: "Ctrl+4"; enabled: win.scanSimulator; onActivated: win.simulateScan("unreadable") }
+    Shortcut { sequence: "Ctrl+0"; enabled: backend.simulator && win.onTool; onActivated: win.simulate("clear") }
+    readonly property bool inventoryKeys: backend.page === "inventory" && !win.dialogOpen
+    Shortcut { sequence: "Ctrl+N"; enabled: win.inventoryKeys && inv.state !== "pulling" && inv.kohaConfigured; onActivated: pullDialog.start() }
+    Shortcut { sequence: "Ctrl+F"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: listFilter.forceActiveFocus() }
+    Shortcut { sequence: "Ctrl+B"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: barcodeEntry.forceActiveFocus() }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: exportListDialog.start(inventoryPage.list) }
+
+    component Caption: Label {
+        color: win.secondaryColor
+        wrapMode: Text.Wrap
+    }
+
+    component Heading: Label {
+        font.pixelSize: 22
+        font.bold: true
+    }
+
+    component Panel: Rectangle {
+        color: win.surfaceColor
+        border.color: win.gridColor
+        radius: 4
+    }
+
+    component ActionIcon: ToolButton {
+        id: action
+        property string hint
+        icon.width: 20
+        icon.height: 20
+        implicitWidth: 40
+        implicitHeight: 36
+        ToolTip.visible: hovered
+        ToolTip.text: hint
+        background: Rectangle {
+            anchors.centerIn: parent
+            width: Math.min(parent.width, 38)
+            height: Math.min(parent.height, 38)
+            radius: 3
+            color: action.down ? win.gridColor : action.hovered ? win.activeColor : "transparent"
+            border.color: action.activeFocus ? action.icon.color : "transparent"
+        }
+    }
+
+    component GridDivider: Rectangle {
+        Layout.preferredWidth: 1
+        Layout.fillHeight: true
+        color: win.gridColor
+    }
+
+    component GridRow: Rectangle {
+        property bool heading: false
+        property bool alternate: false
+        color: heading ? win.tableHeaderColor : alternate ? win.alternateColor : win.surfaceColor
+        border.color: win.gridColor
+    }
+
+    component NavigationButton: Button {
+        id: tab
+        property bool outlineOnly: false
+        implicitHeight: 34
+        leftPadding: 15
+        rightPadding: 15
+        contentItem: Label {
+            text: tab.text
+            color: tab.checked ? win.selectionColor : win.secondaryColor
+            font.bold: tab.checked
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            radius: 3
+            color: tab.outlineOnly && tab.checked ? "transparent"
+                   : tab.checked ? win.activeColor : tab.hovered ? win.alternateColor : "transparent"
+            border.color: tab.activeFocus || (tab.outlineOnly && tab.checked) ? win.selectionColor
+                          : tab.checked ? win.gridColor : "transparent"
+        }
+    }
+
+    component PrimaryButton: Button {
+        id: primary
+        leftPadding: 12
+        rightPadding: 12
+        highlighted: true
+        contentItem: Label {
+            text: primary.text
+            color: primary.enabled ? win.foregroundColor : win.secondaryColor
+            font.bold: true
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+        }
+        background: Rectangle {
+            implicitHeight: 34
+            radius: 3
+            color: !primary.enabled ? win.alternateColor
+                : primary.down ? win.gridColor : primary.hovered ? win.activeColor : win.tableHeaderColor
+            border.color: primary.enabled ? win.selectionColor : win.gridColor
+            border.width: primary.activeFocus ? 2 : 1
+        }
+    }
+
+    component FieldOutline: Rectangle {
+        property bool focused: false
+        anchors.fill: parent
+        radius: 2
+        color: "transparent"
+        border.width: focused ? 2 : 1
+        border.color: focused ? win.selectionColor : win.colors.outline
+    }
+
+    component OutlinedTextField: TextField {
+        id: field
+        FieldOutline { focused: field.activeFocus }
+    }
+
+    component OutlinedComboBox: ComboBox {
+        id: field
+        FieldOutline { focused: field.activeFocus }
+    }
+
+    component OutlinedSpinBox: SpinBox {
+        id: field
+        FieldOutline { focused: field.activeFocus }
+    }
+
+    component OutlinedCheckBox: CheckBox {
+        id: field
+        FieldOutline {
+            parent: field.indicator
+            focused: field.activeFocus
+        }
+    }
+
+    component Chip: Rectangle {
+        property alias text: chipLabel.text
+        property color tint: win.selectionColor
+        implicitWidth: chipLabel.implicitWidth + 16
+        implicitHeight: chipLabel.implicitHeight + 6
+        radius: 3
+        color: Qt.alpha(tint, win.colors.light ? 0.12 : 0.16)
+        border.color: Qt.alpha(tint, 0.55)
+        Label {
+            id: chipLabel
+            anchors.centerIn: parent
+            color: parent.tint
+            font.bold: true
+        }
+    }
+
+    component SettingsGroup: Rectangle {
+        id: group
+        default property alias content: groupContent.data
+        property string title
+        Layout.fillWidth: true
+        implicitHeight: groupContent.implicitHeight + 24
+        color: "transparent"
+        radius: 4
+        border.color: win.colors.outline
+        ColumnLayout {
+            id: groupContent
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 6
+            Label { text: group.title; font.bold: true; visible: text.length > 0 }
+        }
+    }
+
+    component SimulateButton: Button {
+        property string kind
+        property bool scan: false
+        Layout.fillWidth: true
+        onClicked: scan ? win.simulateScan(kind) : win.simulate(kind)
+    }
+
+    component EditorDialog: Dialog {
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        closePolicy: Popup.NoAutoClose
+        background: Panel {}
+    }
+
+    // The reader's state, at the top of both tools.
+    component ReaderStatus: ColumnLayout {
+        spacing: 8
+        Heading { text: qsTr("Reader") }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+            Rectangle {
+                Layout.preferredWidth: 10
+                Layout.preferredHeight: 10
+                radius: 5
+                color: win.readerColor()
+            }
+            Label {
+                Layout.fillWidth: true
+                text: win.readerHeadline()
+                font.bold: true
+                elide: Text.ElideRight
+            }
+        }
+        Caption {
+            Layout.fillWidth: true
+            text: backend.readerText
+            visible: text.length > 0
+            maximumLineCount: 3
+            elide: Text.ElideRight
+        }
+    }
+
+    // A tool on the start screen.
+    component ToolTile: AbstractButton {
+        id: tile
+        property string iconSource
+        property string description
+        property string note
+        property color noteColor: win.secondaryColor
+        Layout.preferredWidth: 360
+        Layout.preferredHeight: 250
+        padding: 22
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        Accessible.description: description
+        background: Rectangle {
+            radius: 6
+            color: tile.down ? win.gridColor : tile.hovered ? win.activeColor : win.surfaceColor
+            border.width: tile.activeFocus ? 2 : 1
+            border.color: tile.activeFocus || tile.hovered ? win.selectionColor : win.gridColor
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Image {
+                Layout.preferredWidth: 64
+                Layout.preferredHeight: 64
+                sourceSize: Qt.size(128, 128)
+                source: tile.iconSource
+                fillMode: Image.PreserveAspectFit
+            }
+            Label { text: tile.text; font.pixelSize: 24; font.bold: true }
+            Caption { Layout.fillWidth: true; text: tile.description }
+            Item { Layout.fillHeight: true }
+            Label {
+                Layout.fillWidth: true
+                text: tile.note
+                visible: text.length > 0
+                color: tile.noteColor
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    // One fixed-width column of a list row.
+    component CellColumn: ColumnLayout {
+        property real columnWidth: 100
+        Layout.preferredWidth: columnWidth - 24
+        Layout.minimumWidth: columnWidth - 24
+        Layout.maximumWidth: columnWidth - 24
+        Layout.leftMargin: 12
+        Layout.rightMargin: 12
+        spacing: 2
+    }
+
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 26
+        spacing: 14
+
+        Panel {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 56
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: win.onTool ? 6 : 14
+                anchors.rightMargin: 12
+                spacing: 7
+                ActionIcon {
+                    objectName: "goHome"
+                    visible: win.onTool
+                    enabled: backend.phase !== "writing"
+                    icon.source: "qrc:/back.svg"
+                    icon.color: win.selectionColor
+                    Accessible.name: qsTr("Back to the start screen")
+                    hint: qsTr("Back to the start screen (Alt+Left)")
+                    onClicked: win.goHome()
+                }
+                Image {
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
+                    sourceSize: Qt.size(64, 64)
+                    source: backend.page === "retagger" ? "qrc:/retagger.svg"
+                          : backend.page === "inventory" ? "qrc:/inventory.svg" : "qrc:/wanddex.svg"
+                    fillMode: Image.PreserveAspectFit
+                }
+                Label {
+                    text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory") : qsTr("Wanddex")
+                    font.pixelSize: 24
+                    font.bold: true
+                }
+                Item { Layout.fillWidth: true }
+                Chip {
+                    objectName: "modeChip"
+                    visible: backend.page === "retagger"
+                    tint: backend.writeTags ? win.successColor : win.infoColor
+                    text: backend.writeTags ? qsTr("Writing ISO tags") : qsTr("Read only")
+                }
+                Chip {
+                    visible: backend.simulator
+                    tint: win.warningColor
+                    text: qsTr("Simulated reader")
+                }
+                Item { Layout.preferredWidth: 6 }
+                ActionIcon {
+                    objectName: "openSettings"
+                    icon.source: "qrc:/gear.svg"
+                    icon.color: win.selectionColor
+                    Accessible.name: qsTr("Settings")
+                    hint: qsTr("Settings")
+                    onClicked: settingsEditor.edit(backend.page === "inventory" ? 2 : 0)
+                }
+                ActionIcon {
+                    objectName: "openHelp"
+                    icon.source: "qrc:/help.svg"
+                    icon.color: win.selectionColor
+                    Accessible.name: qsTr("Help")
+                    hint: qsTr("Help")
+                    onClicked: helpDialog.open()
+                }
+            }
+        }
+
+        StackLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : 0
+
+            // ---- Start screen -------------------------------------------------
+            Item {
+                objectName: "homePage"
+                ColumnLayout {
+                    anchors.centerIn: parent
+                    width: Math.min(parent.width, 780)
+                    spacing: 18
+                    Heading {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: qsTr("Choose a tool")
+                    }
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 22
+                        ToolTile {
+                            objectName: "openRetagger"
+                            text: qsTr("Retagger")
+                            iconSource: "qrc:/retagger.svg"
+                            description: qsTr("Rewrite ITG 16 and Tech Logic item tags as ISO 28560-2, one item at a time.")
+                            note: qsTr("Alt+1")
+                            onClicked: backend.openPage("retagger")
+                        }
+                        ToolTile {
+                            objectName: "openInventory"
+                            text: qsTr("Inventory")
+                            iconSource: "qrc:/inventory.svg"
+                            description: qsTr("Pull a shelf list from Koha, scan the shelves with the wand, and see what's missing and what needs attention.")
+                            note: win.inv.state === "ready"
+                                ? qsTr("In progress: %1 of %2 expected items found").arg(win.number(win.inv.counts.foundExpected)).arg(win.number(win.inv.counts.expected))
+                                : qsTr("Alt+2")
+                            noteColor: win.inv.state === "ready" ? win.selectionColor : win.secondaryColor
+                            onClicked: backend.openPage("inventory")
+                        }
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: qsTr("Reader: %1. It connects when a tool opens, and is free for other programs while this screen is showing.").arg(win.readerSummary())
+                    }
+                }
+            }
+
+            // ---- Retagger -----------------------------------------------------
+            RowLayout {
+                spacing: 18
+
+                Panel {
+                    Layout.preferredWidth: 360
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        ReaderStatus { Layout.fillWidth: true }
+
+                        Rectangle {
+                            id: statusCard
+                            objectName: "statusCard"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: card.implicitHeight + 32
+                            radius: 4
+                            readonly property bool showResult: win.hasResult && backend.phase === "idle"
+                            readonly property color tint: showResult && win.tagPresent ? win.outcomeColor(win.last.outcome) : win.gridColor
+                            color: showResult && win.tagPresent ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                            border.color: tint
+                            border.width: showResult && win.tagPresent ? 2 : 1
+                            ColumnLayout {
+                                id: card
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 16
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    BusyIndicator {
+                                        visible: backend.phase !== "idle"
+                                        running: visible
+                                        Layout.preferredWidth: 28
+                                        Layout.preferredHeight: 28
+                                    }
+                                    Label {
+                                        objectName: "cardHeadline"
+                                        Layout.fillWidth: true
+                                        text: win.cardHeadline()
+                                        font.pixelSize: 19
+                                        font.bold: true
+                                        wrapMode: Text.Wrap
+                                        color: statusCard.showResult && win.tagPresent ? statusCard.tint : win.foregroundColor
+                                    }
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: !win.hasResult
+                                    text: backend.writeTags
+                                        ? qsTr("ITG 16 and Tech Logic tags are rewritten as ISO 28560-2. A chime plays when the tag is done.")
+                                        : qsTr("Read-only mode: tags are read and checked, but nothing is written.")
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: win.hasResult && !win.tagPresent && backend.phase === "idle"
+                                    text: qsTr("Last item")
+                                }
+                                Label {
+                                    objectName: "cardItemId"
+                                    Layout.fillWidth: true
+                                    visible: win.hasResult
+                                    text: win.last.itemId || qsTr("No item ID")
+                                    font.pixelSize: 26
+                                    font.bold: true
+                                    font.family: "monospace"
+                                    elide: Text.ElideRight
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    visible: win.hasResult
+                                    spacing: 6
+                                    Chip {
+                                        text: win.last.fromName || ""
+                                        tint: win.formatColor(win.last.from)
+                                    }
+                                    Label {
+                                        visible: win.last.outcome === "converted"
+                                        text: "→"
+                                        color: win.secondaryColor
+                                        topPadding: 2
+                                    }
+                                    Chip {
+                                        visible: win.last.outcome === "converted"
+                                        text: qsTr("ISO 28560-2")
+                                        tint: win.selectionColor
+                                    }
+                                    Chip {
+                                        visible: win.last.outcome !== "converted"
+                                        text: win.outcomeLabel(win.last.outcome)
+                                        tint: win.outcomeColor(win.last.outcome)
+                                    }
+                                }
+                                Label {
+                                    objectName: "cardMessage"
+                                    Layout.fillWidth: true
+                                    visible: win.hasResult
+                                    text: win.last.message || ""
+                                    wrapMode: Text.Wrap
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: win.hasResult
+                                    text: qsTr("UID %1").arg(win.last.uid || "")
+                                    font.family: "monospace"
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillHeight: true }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            OutlinedCheckBox {
+                                objectName: "writeTags"
+                                Layout.fillWidth: true
+                                text: qsTr("Write ISO data to tags")
+                                checked: backend.writeTags
+                                onToggled: backend.setWriteTags(checked)
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Turn this off to read tags and see what would be written without changing them.")
+                            }
+                            Button {
+                                objectName: "toggleReading"
+                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                onClicked: backend.running ? backend.stop() : backend.start()
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "simulatorPanel"
+                            visible: backend.simulator
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: simulatorContent.implicitHeight + 24
+                            radius: 4
+                            color: "transparent"
+                            border.color: Qt.alpha(win.warningColor, 0.6)
+                            ColumnLayout {
+                                id: simulatorContent
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 6
+                                Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Fictional tags (Ctrl+1 to Ctrl+6):")
+                                }
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: 3
+                                    columnSpacing: 6
+                                    rowSpacing: 6
+                                    SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
+                                    SimulateButton { kind: "techlogic"; text: qsTr("Tech Logic") }
+                                    SimulateButton { kind: "iso"; text: qsTr("ISO") }
+                                    SimulateButton { kind: "blank"; text: qsTr("Blank tag") }
+                                    SimulateButton { kind: "locked"; text: qsTr("Locked tag") }
+                                    SimulateButton { kind: "unknown"; text: qsTr("Other data") }
+                                }
+                                Button {
+                                    objectName: "removeSimulatedTags"
+                                    Layout.fillWidth: true
+                                    text: qsTr("Take the tags off the reader (Ctrl+0)")
+                                    enabled: win.tagPresent
+                                    onClicked: win.simulate("clear")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Panel {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Heading { text: qsTr("Session") }
+                            Item { Layout.fillWidth: true }
+                            Repeater {
+                                model: [
+                                    {key: "converted", label: qsTr("Converted")},
+                                    {key: "already", label: qsTr("Already ISO")},
+                                    {key: "readonly", label: qsTr("Read only")},
+                                    {key: "skipped", label: qsTr("Skipped")},
+                                    {key: "failed", label: qsTr("Failed")}
+                                ]
+                                delegate: Chip {
+                                    required property var modelData
+                                    objectName: "count-" + modelData.key
+                                    visible: modelData.key !== "readonly" || backend.counts.readonly > 0
+                                    tint: win.outcomeColor(modelData.key)
+                                    text: modelData.label + "  " + (backend.counts[modelData.key] || 0)
+                                }
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Every result is also saved to retag-log.csv in the data folder.")
+                            ToolTip.visible: logHover.hovered
+                            ToolTip.text: backend.logFile
+                            HoverHandler { id: logHover }
+                        }
+
+                        ListView {
+                            id: resultList
+                            objectName: "resultList"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: backend.results
+                            readonly property real formatWidth: 130
+                            readonly property real resultWidth: Math.max(220, (width - 12) * 0.46)
+                            ScrollBar.vertical: ScrollBar {}
+                            headerPositioning: ListView.OverlayHeader
+                            header: GridRow {
+                                z: 2
+                                heading: true
+                                width: resultList.width - 12
+                                implicitHeight: 36
+                                visible: resultList.count > 0
+                                height: visible ? implicitHeight : 0
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.leftMargin: 12
+                                        text: qsTr("Item")
+                                        color: win.secondaryColor
+                                        font.bold: true
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: resultList.formatWidth
+                                        Label { text: qsTr("Was"); color: win.secondaryColor; font.bold: true }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: resultList.resultWidth
+                                        Label { text: qsTr("Result"); color: win.secondaryColor; font.bold: true }
+                                    }
+                                }
+                            }
+                            delegate: GridRow {
+                                id: row
+                                required property var modelData
+                                required property int index
+                                alternate: index % 2 !== 0
+                                width: ListView.view.width - 12
+                                height: Math.max(56, Math.max(itemColumn.implicitHeight, resultColumn.implicitHeight) + 16)
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    ColumnLayout {
+                                        id: itemColumn
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.leftMargin: 12
+                                        Layout.rightMargin: 12
+                                        spacing: 2
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: row.modelData.itemId || qsTr("No item ID")
+                                            font.bold: true
+                                            font.family: "monospace"
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: qsTr("%1 · UID %2").arg(win.timeOf(row.modelData.time)).arg(row.modelData.uid)
+                                            elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                        }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: resultList.formatWidth
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: row.modelData.fromName
+                                            color: win.formatColor(row.modelData.from)
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        id: resultColumn
+                                        columnWidth: resultList.resultWidth
+                                        Label {
+                                            text: win.outcomeLabel(row.modelData.outcome)
+                                            color: win.outcomeColor(row.modelData.outcome)
+                                            font.bold: true
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: row.modelData.message
+                                            maximumLineCount: 3
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+                            Caption {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 40, 360)
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: resultList.count === 0
+                                text: qsTr("Each tag you place on the reader is listed here with what it was and what Retagger did.")
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                objectName: "saveResults"
+                                text: qsTr("Save results…")
+                                enabled: resultList.count > 0
+                                onClicked: saveResultsDialog.open()
+                            }
+                            Button {
+                                text: qsTr("Clear")
+                                enabled: resultList.count > 0
+                                onClicked: clearDialog.open()
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                text: backend.status
+                                elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                            }
+                            Button {
+                                text: qsTr("Open data folder")
+                                onClicked: backend.openDataFolder()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---- Inventory ----------------------------------------------------
+            RowLayout {
+                id: inventoryPage
+                objectName: "inventoryPage"
+                property string list: "missing"
+                readonly property var model: list === "problems" ? win.inv.problems
+                                           : list === "unknown" ? win.inv.unknown
+                                           : list === "found" ? win.inv.found : win.inv.missing
+                spacing: 18
+
+                Panel {
+                    Layout.preferredWidth: 360
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        ReaderStatus { Layout.fillWidth: true }
+
+                        Rectangle {
+                            id: scanCard
+                            objectName: "scanCard"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: scanContent.implicitHeight + 32
+                            radius: 4
+                            readonly property var scan: win.inv.lastScan
+                            readonly property bool showScan: win.inv.state === "ready" && scan.list !== undefined
+                            readonly property color tint: showScan ? win.listColor(scan.list) : win.gridColor
+                            color: showScan ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                            border.color: tint
+                            border.width: showScan ? 2 : 1
+                            ColumnLayout {
+                                id: scanContent
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 16
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    BusyIndicator {
+                                        visible: backend.phase !== "idle"
+                                        running: visible
+                                        Layout.preferredWidth: 28
+                                        Layout.preferredHeight: 28
+                                    }
+                                    Label {
+                                        objectName: "scanHeadline"
+                                        Layout.fillWidth: true
+                                        text: win.scanHeadline()
+                                        font.pixelSize: 19
+                                        font.bold: true
+                                        wrapMode: Text.Wrap
+                                        color: scanCard.showScan ? scanCard.tint : win.foregroundColor
+                                    }
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: !scanCard.showScan
+                                    text: win.inv.state === "ready"
+                                        ? qsTr("Hold the wand over each item's tag, or type or scan its barcode below. Items on the list tick; problem items buzz.")
+                                        : qsTr("Pull a report from Koha for the shelves you're checking, then scan them.")
+                                }
+                                Label {
+                                    objectName: "scanBarcode"
+                                    Layout.fillWidth: true
+                                    visible: scanCard.showScan && !!scanCard.scan.barcode
+                                    text: scanCard.scan.barcode || ""
+                                    font.pixelSize: 24
+                                    font.bold: true
+                                    font.family: "monospace"
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: scanCard.showScan && scanCard.scan.list !== "failed"
+                                    text: scanCard.scan.title || ""
+                                    font.bold: true
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: text.length > 0 && scanCard.showScan
+                                    text: [scanCard.scan.author, scanCard.scan.callNumber, scanCard.scan.location].filter(part => !!part).join(" · ")
+                                    elide: Text.ElideRight
+                                    wrapMode: Text.NoWrap
+                                }
+                                Label {
+                                    objectName: "scanStatus"
+                                    Layout.fillWidth: true
+                                    visible: scanCard.showScan && scanCard.scan.list !== "found"
+                                    text: scanCard.scan.status || ""
+                                    color: scanCard.tint
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            enabled: win.inv.state === "ready"
+                            OutlinedTextField {
+                                id: barcodeEntry
+                                objectName: "barcodeEntry"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Barcode (Ctrl+B)")
+                                Accessible.name: qsTr("Barcode")
+                                onAccepted: {
+                                    win.inv.addBarcode(text)
+                                    clear()
+                                }
+                            }
+                            Button {
+                                text: qsTr("Add")
+                                enabled: barcodeEntry.text.trim().length > 0
+                                onClicked: barcodeEntry.accepted()
+                            }
+                        }
+
+                        Item { Layout.fillHeight: true }
+
+                        Button {
+                            Layout.alignment: Qt.AlignRight
+                            enabled: win.inv.state === "ready"
+                            text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                            onClicked: backend.running ? backend.stop() : backend.start()
+                        }
+
+                        Rectangle {
+                            objectName: "scanSimulatorPanel"
+                            visible: backend.simulator && win.inv.state === "ready"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: scanSimulatorContent.implicitHeight + 24
+                            radius: 4
+                            color: "transparent"
+                            border.color: Qt.alpha(win.warningColor, 0.6)
+                            ColumnLayout {
+                                id: scanSimulatorContent
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 6
+                                Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Fictional items (Ctrl+1 to Ctrl+4):")
+                                }
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: 2
+                                    columnSpacing: 6
+                                    rowSpacing: 6
+                                    SimulateButton { scan: true; kind: "shelf"; text: qsTr("On the list") }
+                                    SimulateButton { scan: true; kind: "problem"; text: qsTr("Problem item") }
+                                    SimulateButton { scan: true; kind: "unknown"; text: qsTr("Not in report") }
+                                    SimulateButton { scan: true; kind: "unreadable"; text: qsTr("Blank tag") }
+                                }
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Take the tags away (Ctrl+0)")
+                                    enabled: win.tagPresent
+                                    onClicked: win.simulate("clear")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Panel {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    // No report yet.
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width - 60, 460)
+                        visible: win.inv.state === "empty"
+                        spacing: 12
+                        Image {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredWidth: 72
+                            Layout.preferredHeight: 72
+                            sourceSize: Qt.size(144, 144)
+                            source: "qrc:/inventory.svg"
+                        }
+                        Heading {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: qsTr("No inventory in progress")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: win.inv.kohaConfigured
+                                ? qsTr("Choose the library and shelving location you're checking. Wanddex pulls those items from Koha once, then checks every scan against that list without asking Koha again.")
+                                : qsTr("Wanddex needs a Koha API key to pull the list of items. Add it in Settings → Koha.")
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            visible: text.length > 0
+                            text: win.inv.message
+                            wrapMode: Text.Wrap
+                            color: win.warningColor
+                        }
+                        PrimaryButton {
+                            objectName: "newInventory"
+                            Layout.alignment: Qt.AlignHCenter
+                            text: win.inv.kohaConfigured ? qsTr("New inventory…") : qsTr("Set up Koha…")
+                            onClicked: win.inv.kohaConfigured ? pullDialog.start() : settingsEditor.edit(1)
+                        }
+                    }
+
+                    // Pulling.
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width - 60, 460)
+                        visible: win.inv.state === "pulling"
+                        spacing: 12
+                        Heading {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: qsTr("Pulling the report from Koha…")
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            from: 0
+                            to: Math.max(1, win.inv.pullTotal)
+                            value: win.inv.pullDone
+                            indeterminate: win.inv.pullTotal === 0
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: win.inv.pullTotal > 0
+                                ? qsTr("%1 of %2 items. Large reports take a few minutes: Koha is asked in small steps so it isn't overloaded.").arg(win.number(win.inv.pullDone)).arg(win.number(win.inv.pullTotal))
+                                : qsTr("Asking Koha…")
+                        }
+                        Button {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: qsTr("Cancel")
+                            onClicked: win.inv.cancelPull()
+                        }
+                    }
+
+                    // The lists.
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+                        visible: win.inv.state === "ready"
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Heading { text: qsTr("Inventory") }
+                            Item { Layout.fillWidth: true }
+                            Button {
+                                text: qsTr("New inventory…")
+                                enabled: win.inv.kohaConfigured
+                                onClicked: pullDialog.start()
+                            }
+                            Button {
+                                objectName: "endInventory"
+                                text: qsTr("End inventory…")
+                                onClicked: endDialog.open()
+                            }
+                        }
+                        Caption {
+                            objectName: "inventoryScope"
+                            Layout.fillWidth: true
+                            text: (win.inv.scope.description || "") + (win.inv.scope.pulledAt
+                                  ? qsTr(" · pulled %1").arg(new Date(win.inv.scope.pulledAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : "")
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            from: 0
+                            to: Math.max(1, win.inv.counts.expected || 0)
+                            value: win.inv.counts.foundExpected || 0
+                        }
+                        Label {
+                            objectName: "inventoryProgress"
+                            Layout.fillWidth: true
+                            text: qsTr("%1 of %2 expected items found").arg(win.number(win.inv.counts.foundExpected)).arg(win.number(win.inv.counts.expected))
+                                  + ((win.inv.counts.away || 0) > 0
+                                     ? qsTr(" · %1 more aren't expected on the shelf (checked out, lost, withdrawn or elsewhere)").arg(win.number(win.inv.counts.away)) : "")
+                            wrapMode: Text.Wrap
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: ["missing", "problems", "unknown", "found"]
+                                    delegate: NavigationButton {
+                                        required property string modelData
+                                        objectName: "list-" + modelData
+                                        readonly property var listModel: modelData === "problems" ? win.inv.problems
+                                                                       : modelData === "unknown" ? win.inv.unknown
+                                                                       : modelData === "found" ? win.inv.found : win.inv.missing
+                                        text: win.listLabel(modelData) + "  " + win.number(listModel.total)
+                                        checked: inventoryPage.list === modelData
+                                        onClicked: inventoryPage.list = modelData
+                                    }
+                                }
+                            }
+                            OutlinedTextField {
+                                id: listFilter
+                                objectName: "listFilter"
+                                Layout.alignment: Qt.AlignTop
+                                Layout.preferredWidth: 160
+                                placeholderText: qsTr("Filter (Ctrl+F)")
+                                Accessible.name: qsTr("Filter the lists")
+                                text: win.inv.search
+                                onTextEdited: win.inv.search = text
+                            }
+                        }
+
+                        ListView {
+                            id: inventoryList
+                            objectName: "inventoryList"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: inventoryPage.model
+                            readonly property real callWidth: Math.max(110, Math.min(200, (width - 12) * 0.26))
+                            readonly property real statusWidth: Math.max(130, Math.min(320, (width - 12) * 0.32))
+                            ScrollBar.vertical: ScrollBar {}
+                            headerPositioning: ListView.OverlayHeader
+                            header: GridRow {
+                                z: 2
+                                heading: true
+                                width: inventoryList.width - 12
+                                implicitHeight: 36
+                                visible: inventoryList.count > 0
+                                height: visible ? implicitHeight : 0
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.leftMargin: 12
+                                        text: qsTr("Item")
+                                        color: win.secondaryColor
+                                        font.bold: true
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: inventoryList.callWidth
+                                        Label { text: qsTr("Call number"); color: win.secondaryColor; font.bold: true }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: inventoryList.statusWidth
+                                        Label {
+                                            text: inventoryPage.list === "missing" ? qsTr("Last seen") : qsTr("Status")
+                                            color: win.secondaryColor
+                                            font.bold: true
+                                        }
+                                    }
+                                }
+                            }
+                            delegate: GridRow {
+                                id: entry
+                                required property int index
+                                required property string barcode
+                                required property string title
+                                required property string author
+                                required property string callNumber
+                                required property string location
+                                required property string status
+                                required property string time
+                                alternate: index % 2 !== 0
+                                width: ListView.view.width - 12
+                                height: Math.max(56, Math.max(entryItem.implicitHeight, entryStatus.implicitHeight) + 16)
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    ColumnLayout {
+                                        id: entryItem
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.leftMargin: 12
+                                        Layout.rightMargin: 12
+                                        spacing: 2
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: entry.title
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: [entry.barcode, entry.author].filter(part => !!part).join(" · ")
+                                            elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                        }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: inventoryList.callWidth
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: entry.callNumber
+                                            font.family: "monospace"
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: entry.location
+                                            elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                        }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        id: entryStatus
+                                        columnWidth: inventoryList.statusWidth
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: entry.status
+                                            color: win.listColor(inventoryPage.list)
+                                            font.bold: inventoryPage.list !== "missing"
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 3
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            visible: entry.time.length > 0
+                                            text: qsTr("Scanned %1").arg(win.timeOf(entry.time))
+                                        }
+                                    }
+                                }
+                            }
+                            Caption {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 40, 380)
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: inventoryList.count === 0
+                                text: inventoryPage.model.total > 0 ? qsTr("Nothing here matches the filter.")
+                                    : inventoryPage.list === "missing" ? qsTr("Every item expected on these shelves has been found.")
+                                    : inventoryPage.list === "problems" ? qsTr("No problem items so far. Scanned items whose Koha status needs attention are listed here.")
+                                    : inventoryPage.list === "unknown" ? qsTr("Every item scanned so far is in the report.")
+                                    : qsTr("Items you scan that are in the report and in order are listed here.")
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                objectName: "exportList"
+                                text: qsTr("Export %1…").arg(win.listLabel(inventoryPage.list).toLowerCase())
+                                onClicked: exportListDialog.start(inventoryPage.list)
+                            }
+                            Button {
+                                objectName: "exportAll"
+                                text: qsTr("Export all lists…")
+                                onClicked: exportAllDialog.open()
+                            }
+                            Caption {
+                                objectName: "inventoryMessage"
+                                Layout.fillWidth: true
+                                text: win.inv.message
+                                elide: Text.ElideMiddle
+                                wrapMode: Text.NoWrap
+                                ToolTip.visible: messageHover.hovered && truncated
+                                ToolTip.text: text
+                                HoverHandler { id: messageHover }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    FileDialog {
+        id: saveResultsDialog
+        title: qsTr("Save results")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "csv"
+        nameFilters: [qsTr("CSV files (*.csv)")]
+        onAccepted: backend.exportResults(selectedFile)
+    }
+
+    FileDialog {
+        id: exportListDialog
+        property string list
+        function start(name) {
+            list = name
+            title = qsTr("Export the %1 list").arg(win.listLabel(name).toLowerCase())
+            selectedFile = currentFolder + "/" + win.inv.suggestedFileName(name)
+            open()
+        }
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "csv"
+        nameFilters: [qsTr("CSV files (*.csv)")]
+        currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+        onAccepted: win.inv.exportList(list, selectedFile)
+    }
+
+    FolderDialog {
+        id: exportAllDialog
+        title: qsTr("Choose a folder for the four lists")
+        currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
+        onAccepted: win.inv.exportAll(selectedFolder)
+    }
+
+    FileDialog {
+        id: soundDialog
+        property string key
+        title: qsTr("Choose a WAV sound")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("WAV sounds (*.wav)")]
+        onAccepted: soundEditor[key] = backend.urlToPath(selectedFile)
+    }
+
+    // ---- New inventory ------------------------------------------------------
+    EditorDialog {
+        id: pullDialog
+        objectName: "pullDialog"
+        title: qsTr("New inventory")
+        width: Math.min(win.width - 36, 620)
+        height: Math.min(win.height - 36, 660)
+        property string library: ""
+        property var locationCodes: [""]
+        readonly property var options: win.inv.options
+        readonly property bool loading: win.inv.optionsState === "loading"
+
+        function start() {
+            const last = win.inv.lastScope
+            library = last.library || ""
+            locationCodes = last.locations && last.locations.length > 0 ? last.locations.slice() : [""]
+            matchBox.currentIndex = last.byHoldingLibrary ? 1 : 0
+            callFrom.text = last.callNumberFrom || ""
+            callTo.text = last.callNumberTo || ""
+            pullForm.pendingCollection = last.collection || ""
+            pullForm.pendingItemType = last.itemType || ""
+            pullForm.reselect()
+            win.inv.loadOptions(library, win.inv.optionsState === "ready")
+            open()
+        }
+
+        function withAny(list, label) {
+            return [{id: "", name: label}].concat(list || [])
+        }
+
+        function nameOf(list, id) {
+            const found = (list || []).find(entry => entry.id === id)
+            return found ? found.name : id
+        }
+
+        function scope() {
+            const codes = locationCodes.filter((code, i) => code !== "" && locationCodes.indexOf(code) === i)
+            return {
+                library: library,
+                libraryName: nameOf(options.libraries, library),
+                byHoldingLibrary: matchBox.currentIndex === 1,
+                locations: codes,
+                locationNames: codes.map(code => nameOf(options.locations, code)),
+                collection: collectionBox.currentValue || "",
+                collectionName: collectionBox.currentValue ? collectionBox.currentText : "",
+                itemType: itemTypeBox.currentValue || "",
+                itemTypeName: itemTypeBox.currentValue ? itemTypeBox.currentText : "",
+                callNumberFrom: callFrom.text,
+                callNumberTo: callTo.text
+            }
+        }
+
+        contentItem: ScrollView {
+            contentWidth: availableWidth
+            clip: true
+            ColumnLayout {
+                id: pullForm
+                width: parent.width
+                spacing: 10
+                property string pendingCollection
+                property string pendingItemType
+
+                function reselect() {
+                    libraryBox.currentIndex = libraryBox.indexOfValue(pullDialog.library)
+                    collectionBox.currentIndex = Math.max(0, collectionBox.indexOfValue(pendingCollection))
+                    itemTypeBox.currentIndex = Math.max(0, itemTypeBox.indexOfValue(pendingItemType))
+                }
+
+                Connections {
+                    target: win.inv
+                    // After the boxes have their new lists.
+                    function onOptionsChanged() { Qt.callLater(pullForm.reselect) }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    visible: win.inv.state === "ready"
+                    text: qsTr("This ends the current inventory (%1 scanned). Export its lists first if you need them; Wanddex keeps its files as the previous inventory.").arg(win.number(win.inv.counts.scans))
+                    color: win.warningColor
+                    wrapMode: Text.Wrap
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    text: qsTr("Choose what you're checking. Wanddex pulls those items from Koha once, with their status, and checks every scan against that list.")
+                }
+                RowLayout {
+                    visible: pullDialog.loading
+                    BusyIndicator { running: visible; Layout.preferredWidth: 24; Layout.preferredHeight: 24 }
+                    Caption { text: qsTr("Getting libraries and shelving locations from Koha…") }
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: win.inv.optionsState === "failed"
+                    Label {
+                        Layout.fillWidth: true
+                        text: win.inv.optionsMessage
+                        color: win.dangerColor
+                        wrapMode: Text.Wrap
+                    }
+                    Button { text: qsTr("Try again"); onClicked: win.inv.loadOptions(pullDialog.library) }
+                }
+                GridLayout {
+                    columns: 2
+                    columnSpacing: 12
+                    rowSpacing: 8
+                    Layout.fillWidth: true
+
+                    Label { text: qsTr("Library") }
+                    OutlinedComboBox {
+                        id: libraryBox
+                        objectName: "libraryBox"
+                        Layout.fillWidth: true
+                        textRole: "name"
+                        valueRole: "id"
+                        model: pullDialog.options.libraries || []
+                        displayText: currentIndex < 0 ? qsTr("Choose a library") : currentText
+                        onActivated: {
+                            pullDialog.library = currentValue
+                            win.inv.loadOptions(currentValue, true)
+                        }
+                    }
+
+                    Label { text: qsTr("Items") }
+                    OutlinedComboBox {
+                        id: matchBox
+                        Layout.fillWidth: true
+                        model: [qsTr("Owned by this library (home library)"), qsTr("At this library now (current library)")]
+                    }
+
+                    Label {
+                        Layout.alignment: Qt.AlignTop
+                        Layout.topMargin: 8
+                        text: qsTr("Shelving location")
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        Repeater {
+                            model: pullDialog.locationCodes.length
+                            delegate: RowLayout {
+                                id: locationRow
+                                required property int index
+                                Layout.fillWidth: true
+                                OutlinedComboBox {
+                                    id: locationBox
+                                    objectName: "locationBox" + locationRow.index
+                                    Layout.fillWidth: true
+                                    textRole: "name"
+                                    valueRole: "id"
+                                    model: pullDialog.withAny(pullDialog.options.locations, qsTr("Any shelving location"))
+                                    function select() { currentIndex = Math.max(0, indexOfValue(pullDialog.locationCodes[locationRow.index])) }
+                                    Component.onCompleted: select()
+                                    // Once the box has its new list.
+                                    onModelChanged: Qt.callLater(select)
+                                    Connections {
+                                        target: pullDialog
+                                        function onLocationCodesChanged() { Qt.callLater(locationBox.select) }
+                                    }
+                                    onActivated: {
+                                        const codes = pullDialog.locationCodes.slice()
+                                        codes[locationRow.index] = currentValue
+                                        pullDialog.locationCodes = codes
+                                    }
+                                }
+                                ToolButton {
+                                    visible: pullDialog.locationCodes.length > 1
+                                    text: "✕"
+                                    Accessible.name: qsTr("Remove this location")
+                                    ToolTip.visible: hovered
+                                    ToolTip.text: qsTr("Remove this location")
+                                    onClicked: {
+                                        const codes = pullDialog.locationCodes.slice()
+                                        codes.splice(locationRow.index, 1)
+                                        pullDialog.locationCodes = codes
+                                    }
+                                }
+                            }
+                        }
+                        Button {
+                            text: qsTr("Add another location")
+                            enabled: pullDialog.locationCodes[pullDialog.locationCodes.length - 1] !== ""
+                            onClicked: pullDialog.locationCodes = pullDialog.locationCodes.concat([""])
+                        }
+                    }
+
+                    Label { text: qsTr("Collection") }
+                    OutlinedComboBox {
+                        id: collectionBox
+                        Layout.fillWidth: true
+                        textRole: "name"
+                        valueRole: "id"
+                        model: pullDialog.withAny(pullDialog.options.collections, qsTr("Any collection"))
+                        onActivated: pullForm.pendingCollection = currentValue
+                    }
+
+                    Label { text: qsTr("Item type") }
+                    OutlinedComboBox {
+                        id: itemTypeBox
+                        Layout.fillWidth: true
+                        textRole: "name"
+                        valueRole: "id"
+                        model: pullDialog.withAny(pullDialog.options.itemTypes, qsTr("Any item type"))
+                        onActivated: pullForm.pendingItemType = currentValue
+                    }
+
+                    Label { text: qsTr("Call numbers") }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        OutlinedTextField {
+                            id: callFrom
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("From (optional)")
+                            Accessible.name: qsTr("Call numbers from")
+                        }
+                        Label { text: qsTr("to") }
+                        OutlinedTextField {
+                            id: callTo
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("To (optional)")
+                            Accessible.name: qsTr("Call numbers to")
+                        }
+                    }
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    text: qsTr("For a section of the shelves, such as FIC A to FIC C. A call number that starts with the \"to\" value counts as inside it. Items outside the range aren't expected; if one turns up on these shelves it's listed as a problem.")
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Item { Layout.fillWidth: true }
+                    Button { text: qsTr("Cancel"); onClicked: pullDialog.close() }
+                    PrimaryButton {
+                        objectName: "pullReport"
+                        text: qsTr("Pull report")
+                        enabled: pullDialog.library.length > 0 && !pullDialog.loading
+                        onClicked: {
+                            win.inv.pull(pullDialog.scope())
+                            pullDialog.close()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Settings -----------------------------------------------------------
+    EditorDialog {
+        id: settingsEditor
+        objectName: "settingsEditor"
+        title: qsTr("Settings")
+        width: Math.min(win.width - 36, 800)
+        height: Math.min(win.height - 36, 660)
+        function edit(page) {
+            readerEditor.load()
+            kohaEditor.load()
+            inventoryEditor.load()
+            formatsEditor.load()
+            isoEditor.load()
+            soundEditor.load()
+            settingsTabs.currentIndex = page
+            open()
+        }
+        contentItem: RowLayout {
+            spacing: 14
+            ListView {
+                id: settingsTabs
+                objectName: "settingsTabs"
+                Layout.preferredWidth: 150
+                Layout.preferredHeight: contentHeight
+                Layout.alignment: Qt.AlignTop
+                model: [qsTr("Reader"), qsTr("Koha"), qsTr("Inventory"), qsTr("Tag formats"), qsTr("ISO output"),
+                        qsTr("Sound"), qsTr("Appearance"), qsTr("About")]
+                delegate: NavigationButton {
+                    required property int index
+                    required property string modelData
+                    width: ListView.view.width
+                    text: modelData
+                    checked: settingsTabs.currentIndex === index
+                    onClicked: settingsTabs.currentIndex = index
+                }
+            }
+            GridDivider {}
+            StackLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                currentIndex: settingsTabs.currentIndex
+
+                ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        id: readerEditor
+                        width: parent.width
+                        spacing: 10
+                        function load() {
+                            const s = backend.settings
+                            readerType.currentIndex = Math.max(0, readerType.indexOfValue(s.reader))
+                            networkHost.text = s.networkHost
+                            networkPort.value = s.networkPort
+                            busAddress.text = s.busAddress
+                            pollInterval.value = s.pollInterval
+                            byteOrder.currentIndex = s.reverseBlockBytes ? 0 : 1
+                            autoStart.checked = s.autoStart
+                            logCommunication.checked = s.logCommunication
+                        }
+                        function save() {
+                            backend.saveSettings({reader: readerType.currentValue, networkHost: networkHost.text,
+                                                  networkPort: networkPort.value, busAddress: busAddress.text,
+                                                  pollInterval: pollInterval.value, reverseBlockBytes: byteOrder.currentIndex === 0,
+                                                  autoStart: autoStart.checked, logCommunication: logCommunication.checked})
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: readerType.currentValue === "tcp"
+                                ? qsTr("Network readers such as the ID ISC.PRH200 wand must be in ISO Host Mode and reachable from this PC. FEIG's Reader Discovery Tool or ISOStart shows a reader's address. Only one program can be connected to it at a time.")
+                                : qsTr("Wanddex works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
+                        }
+                        GridLayout {
+                            columns: 2
+                            columnSpacing: 12
+                            rowSpacing: 8
+                            Layout.fillWidth: true
+                            Label { text: qsTr("Reader") }
+                            OutlinedComboBox {
+                                id: readerType
+                                objectName: "readerType"
+                                Layout.fillWidth: true
+                                textRole: "text"
+                                valueRole: "value"
+                                model: [{text: qsTr("FEIG USB reader"), value: "feusb"},
+                                        {text: qsTr("FEIG network reader (PRH200 wand, Wi-Fi or LAN)"), value: "tcp"},
+                                        {text: qsTr("Simulated reader (no hardware)"), value: "simulator"}]
+                            }
+                            Label { text: qsTr("IP address"); visible: readerType.currentValue === "tcp" }
+                            OutlinedTextField {
+                                id: networkHost
+                                objectName: "networkHost"
+                                visible: readerType.currentValue === "tcp"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("The wand's IP address or host name")
+                                Accessible.name: qsTr("Network reader IP address")
+                            }
+                            Label { text: qsTr("Port"); visible: readerType.currentValue === "tcp" }
+                            RowLayout {
+                                visible: readerType.currentValue === "tcp"
+                                OutlinedSpinBox {
+                                    id: networkPort
+                                    from: 1
+                                    to: 65535
+                                    editable: true
+                                    textFromValue: function(value) { return String(value) }
+                                    valueFromText: function(text) { return parseInt(text) || 10001 }
+                                }
+                                Caption { Layout.fillWidth: true; text: qsTr("FEIG readers usually use 10001.") }
+                            }
+                            Label { text: qsTr("feusb.dll"); visible: readerType.currentValue === "feusb" }
+                            Label {
+                                visible: readerType.currentValue === "feusb"
+                                objectName: "libraryLocation"
+                                Layout.fillWidth: true
+                                wrapMode: backend.libraryLocation ? Text.WrapAnywhere : Text.Wrap
+                                text: backend.libraryLocation || qsTr("Not found. Copy the 64-bit feusb.dll from FEIG's USB driver package next to Wanddex.exe.")
+                                color: backend.libraryLocation ? win.secondaryColor : win.warningColor
+                            }
+                            Label { text: qsTr("Bus address") }
+                            RowLayout {
+                                OutlinedTextField {
+                                    id: busAddress
+                                    Layout.preferredWidth: 70
+                                    maximumLength: 4
+                                    Accessible.name: qsTr("Bus address")
+                                }
+                                Caption { Layout.fillWidth: true; text: qsTr("Hexadecimal. FF reaches a single reader at any address.") }
+                            }
+                            Label { text: qsTr("Poll interval") }
+                            RowLayout {
+                                OutlinedSpinBox {
+                                    id: pollInterval
+                                    from: 100
+                                    to: 2000
+                                    stepSize: 50
+                                    editable: true
+                                }
+                                Caption { text: qsTr("milliseconds between checks for new tags") }
+                            }
+                            Label { text: qsTr("Block byte order") }
+                            OutlinedComboBox {
+                                id: byteOrder
+                                Layout.fillWidth: true
+                                model: [qsTr("Reversed (FEIG reader default)"), qsTr("As stored on the tag")]
+                            }
+                        }
+                        OutlinedCheckBox { id: autoStart; text: qsTr("Start reading when a tool opens") }
+                        OutlinedCheckBox { id: logCommunication; text: qsTr("Log reader communication to reader-communication.log") }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: backend.demo
+                            text: qsTr("This session was started with --demo and uses the simulated reader whatever is chosen here.")
+                            color: win.warningColor
+                        }
+                        TextEdit {
+                            objectName: "testResult"
+                            Layout.fillWidth: true
+                            text: backend.testResult
+                            visible: text.length > 0
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            color: win.secondaryColor
+                            selectionColor: win.selectionColor
+                            selectedTextColor: win.colors.highlightText
+                            font: win.font
+                        }
+                        Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button { text: qsTr("Test connection"); onClicked: backend.testConnection() }
+                            Button { text: qsTr("Open data folder"); onClicked: backend.openDataFolder() }
+                            Item { Layout.fillWidth: true }
+                            Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
+                            PrimaryButton { objectName: "saveReader"; text: qsTr("Save"); onClicked: readerEditor.save() }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        id: kohaEditor
+                        width: parent.width
+                        spacing: 10
+                        function load() {
+                            const s = backend.settings
+                            kohaUrl.text = s.kohaUrl
+                            kohaClientId.text = s.kohaClientId
+                            kohaSecret.text = ""
+                        }
+                        function save() {
+                            const saved = backend.saveSettings({kohaUrl: kohaUrl.text, kohaClientId: kohaClientId.text,
+                                                                kohaClientSecret: kohaSecret.text})
+                            if (saved) {
+                                kohaUrl.text = backend.settings.kohaUrl
+                                kohaSecret.text = ""
+                            }
+                            return saved
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Inventory reads items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. Wanddex only reads from Koha.")
+                        }
+                        GridLayout {
+                            columns: 2
+                            columnSpacing: 12
+                            rowSpacing: 8
+                            Layout.fillWidth: true
+                            Label { text: qsTr("Koha staff address") }
+                            OutlinedTextField {
+                                id: kohaUrl
+                                objectName: "kohaUrl"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("https://koha-staff.example.org")
+                                Accessible.name: qsTr("Koha staff interface address")
+                            }
+                            Label { text: qsTr("Client ID") }
+                            OutlinedTextField {
+                                id: kohaClientId
+                                Layout.fillWidth: true
+                                Accessible.name: qsTr("Koha API client ID")
+                            }
+                            Label { text: qsTr("Client secret") }
+                            OutlinedTextField {
+                                id: kohaSecret
+                                Layout.fillWidth: true
+                                echoMode: TextInput.Password
+                                placeholderText: backend.settings.kohaSecretSaved ? qsTr("Saved; leave empty to keep it") : ""
+                                Accessible.name: qsTr("Koha API client secret")
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: Qt.platform.os === "windows"
+                                ? qsTr("The secret is stored encrypted for your Windows user account.")
+                                : qsTr("On this system the secret is stored as plain text in settings.json.")
+                        }
+                        Label {
+                            objectName: "kohaTestResult"
+                            Layout.fillWidth: true
+                            visible: text.length > 0
+                            text: win.inv.testResult
+                            wrapMode: Text.Wrap
+                            color: win.secondaryColor
+                        }
+                        Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                text: qsTr("Save and test")
+                                onClicked: {
+                                    if (kohaEditor.save())
+                                        win.inv.testConnection()
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                            Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
+                            PrimaryButton { objectName: "saveKoha"; text: qsTr("Save"); onClicked: kohaEditor.save() }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        id: inventoryEditor
+                        width: parent.width
+                        spacing: 10
+                        readonly property var rules: [
+                            {key: "problemWithdrawn", text: qsTr("Withdrawn")},
+                            {key: "problemLost", text: qsTr("Lost (any lost status, including Missing)")},
+                            {key: "problemCheckedOut", text: qsTr("Checked out")},
+                            {key: "problemDamaged", text: qsTr("Damaged")},
+                            {key: "problemNotForLoan", text: qsTr("Not for loan (any status, such as Reference or Ordered)")},
+                            {key: "problemRestricted", text: qsTr("Restricted")},
+                            {key: "problemOtherLibrary", text: qsTr("Koha shows the item at another library")},
+                            {key: "problemOutOfRange", text: qsTr("Call number outside the inventory's range")},
+                            {key: "problemTemporaryLocation", text: qsTr("Shelving location isn't its permanent one (such as a shelving cart)")}
+                        ]
+                        property var checks: ({})
+                        function load() {
+                            const s = backend.settings
+                            const values = {}
+                            for (const rule of rules)
+                                values[rule.key] = s[rule.key]
+                            checks = values
+                            inventoryTick.checked = s.inventoryTick
+                        }
+                        function save() {
+                            const changes = {inventoryTick: inventoryTick.checked}
+                            for (const rule of rules)
+                                changes[rule.key] = !!checks[rule.key]
+                            backend.saveSettings(changes)
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Items you scan are listed as problems when Koha says:")
+                        }
+                        Repeater {
+                            model: inventoryEditor.rules
+                            delegate: OutlinedCheckBox {
+                                required property var modelData
+                                text: modelData.text
+                                checked: !!inventoryEditor.checks[modelData.key]
+                                onToggled: {
+                                    const values = Object.assign({}, inventoryEditor.checks)
+                                    values[modelData.key] = checked
+                                    inventoryEditor.checks = values
+                                }
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing.")
+                        }
+                        OutlinedCheckBox {
+                            id: inventoryTick
+                            text: qsTr("Tick for each item found (problems always buzz when sounds are on)")
+                        }
+                        Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
+                            PrimaryButton { objectName: "saveInventory"; text: qsTr("Save"); onClicked: inventoryEditor.save() }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        id: formatsEditor
+                        width: parent.width
+                        spacing: 10
+                        function load() {
+                            const s = backend.settings
+                            itg16.checked = s.itg16
+                            itgHeaders.text = s.itgHeaders
+                            techLogic.checked = s.techLogic
+                            tlLayout.currentIndex = Math.max(0, tlLayout.indexOfValue(s.techLogicLayout))
+                            finalCharacter.currentIndex = Math.max(0, finalCharacter.indexOfValue(s.finalCharacter))
+                            barcodeLength.value = s.barcodeLength
+                            barcodePrefix.text = s.barcodePrefix
+                            checkDigit.checked = s.checkDigit
+                        }
+                        function save() {
+                            backend.saveSettings({itg16: itg16.checked, itgHeaders: itgHeaders.text, techLogic: techLogic.checked,
+                                                  techLogicLayout: tlLayout.currentValue, finalCharacter: finalCharacter.currentValue,
+                                                  barcodeLength: barcodeLength.value, barcodePrefix: barcodePrefix.text,
+                                                  checkDigit: checkDigit.checked})
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Barcode rules decide which decoded item IDs Retagger writes, and pick the Tech Logic layout when the bytes can be read more than one way. Inventory reads the same formats.")
+                        }
+                        SettingsGroup {
+                            title: qsTr("ITG 16")
+                            OutlinedCheckBox { id: itg16; text: qsTr("Read ITG 16 tags") }
+                            RowLayout {
+                                Label { text: qsTr("Header byte values") }
+                                OutlinedTextField { id: itgHeaders; Layout.preferredWidth: 140; Accessible.name: qsTr("ITG 16 header byte values") }
+                            }
+                            Caption { Layout.fillWidth: true; text: qsTr("Hexadecimal values allowed in byte 0, separated by commas. The item ID is ASCII in bytes 4 to 19.") }
+                        }
+                        SettingsGroup {
+                            title: qsTr("Tech Logic Item")
+                            OutlinedCheckBox { id: techLogic; text: qsTr("Read Tech Logic tags") }
+                            GridLayout {
+                                columns: 2
+                                columnSpacing: 12
+                                Label { text: qsTr("Layout") }
+                                OutlinedComboBox {
+                                    id: tlLayout
+                                    Layout.preferredWidth: 280
+                                    textRole: "text"
+                                    valueRole: "value"
+                                    model: [{text: qsTr("Automatic (use barcode rules)"), value: "auto"},
+                                            {text: qsTr("6.5 bytes"), value: "6.5"},
+                                            {text: qsTr("7 bytes"), value: "7"}]
+                                }
+                                Label { text: qsTr("Final character") }
+                                OutlinedComboBox {
+                                    id: finalCharacter
+                                    Layout.preferredWidth: 280
+                                    textRole: "text"
+                                    valueRole: "value"
+                                    model: [{text: qsTr("Automatic (use barcode rules)"), value: "auto"},
+                                            {text: qsTr("Yes, last character in 6 bits"), value: "on"},
+                                            {text: qsTr("No, plain number"), value: "off"}]
+                                }
+                            }
+                            Caption { Layout.fillWidth: true; text: qsTr("Tech Logic stores the barcode as a number in bytes 12 to 19, so leading zeros are restored to the barcode length below.") }
+                        }
+                        SettingsGroup {
+                            title: qsTr("Barcode rules")
+                            GridLayout {
+                                columns: 2
+                                columnSpacing: 12
+                                Label { text: qsTr("Length") }
+                                RowLayout {
+                                    OutlinedSpinBox { id: barcodeLength; from: 0; to: 32; editable: true }
+                                    Caption { text: qsTr("characters (0 accepts any length)") }
+                                }
+                                Label { text: qsTr("Starts with") }
+                                OutlinedTextField {
+                                    id: barcodePrefix
+                                    Layout.preferredWidth: 140
+                                    placeholderText: qsTr("Any")
+                                    Accessible.name: qsTr("Barcode prefix")
+                                }
+                            }
+                            OutlinedCheckBox { id: checkDigit; text: qsTr("Last digit is a mod-10 library check digit") }
+                        }
+                        Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
+                            PrimaryButton { objectName: "saveFormats"; text: qsTr("Save"); onClicked: formatsEditor.save() }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        id: isoEditor
+                        width: parent.width
+                        spacing: 10
+                        function load() {
+                            const s = backend.settings
+                            ownerInstitution.text = s.ownerInstitution
+                            afiMode.currentIndex = Math.max(0, afiMode.indexOfValue(s.afiMode))
+                            afiSecured.text = s.afiSecured
+                            afiLoan.text = s.afiLoan
+                        }
+                        function save() {
+                            backend.saveSettings({ownerInstitution: ownerInstitution.text, afiMode: afiMode.currentValue,
+                                                  afiSecured: afiSecured.text, afiLoan: afiLoan.text})
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Retagger writes ISO 28560-2 data with DSFID 06: the item ID as the primary item identifier, followed by the owner institution when you enter one. It never locks tag memory.")
+                        }
+                        GridLayout {
+                            columns: 2
+                            columnSpacing: 12
+                            rowSpacing: 8
+                            Layout.fillWidth: true
+                            Label { text: qsTr("Owner institution (ISIL)") }
+                            OutlinedTextField {
+                                id: ownerInstitution
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Optional")
+                                Accessible.name: qsTr("Owner institution ISIL")
+                            }
+                            Label { text: qsTr("Security (AFI) after conversion") }
+                            OutlinedComboBox {
+                                id: afiMode
+                                Layout.fillWidth: true
+                                textRole: "text"
+                                valueRole: "value"
+                                model: [{text: qsTr("In the library (secured)"), value: "secured"},
+                                        {text: qsTr("On loan (unsecured)"), value: "loan"},
+                                        {text: qsTr("Keep the tag's current state"), value: "keep"}]
+                            }
+                            Label { text: qsTr("AFI in the library") }
+                            OutlinedTextField { id: afiSecured; Layout.preferredWidth: 70; maximumLength: 4; Accessible.name: qsTr("AFI in the library") }
+                            Label { text: qsTr("AFI on loan") }
+                            OutlinedTextField { id: afiLoan; Layout.preferredWidth: 70; maximumLength: 4; Accessible.name: qsTr("AFI on loan") }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("07 and C2 are the ISO 28560 values. Match what your security gates and returns machine expect. \"Keep\" treats the legacy on-loan values 9D, C2, 91 and D7 as on loan.")
+                        }
+                        Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
+                            PrimaryButton { objectName: "saveIso"; text: qsTr("Save"); onClicked: isoEditor.save() }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        id: soundEditor
+                        width: parent.width
+                        spacing: 10
+                        property string successSound
+                        property string errorSound
+                        function load() {
+                            const s = backend.settings
+                            sounds.checked = s.sounds
+                            noticeSound.checked = s.noticeSound
+                            successSound = s.successSound
+                            errorSound = s.errorSound
+                        }
+                        function save() {
+                            backend.saveSettings({sounds: sounds.checked, noticeSound: noticeSound.checked,
+                                                  successSound: successSound, errorSound: errorSound})
+                        }
+                        function fileName(path) {
+                            return path ? path.replace(/^.*[\\/]/, "") : qsTr("Built-in")
+                        }
+                        OutlinedCheckBox { id: sounds; text: qsTr("Play sounds") }
+                        OutlinedCheckBox {
+                            id: noticeSound
+                            enabled: sounds.checked
+                            text: qsTr("Retagger: play a short tone for tags that are already ISO or only read")
+                        }
+                        GridLayout {
+                            columns: 4
+                            columnSpacing: 10
+                            rowSpacing: 8
+                            enabled: sounds.checked
+                            Label { text: qsTr("Converted") }
+                            Label { Layout.fillWidth: true; text: soundEditor.fileName(soundEditor.successSound); elide: Text.ElideMiddle }
+                            Button { text: qsTr("Choose…"); onClicked: { soundDialog.key = "successSound"; soundDialog.open() } }
+                            Button { text: qsTr("Built-in"); enabled: soundEditor.successSound.length > 0; onClicked: soundEditor.successSound = "" }
+                            Label { text: qsTr("Problem") }
+                            Label { Layout.fillWidth: true; text: soundEditor.fileName(soundEditor.errorSound); elide: Text.ElideMiddle }
+                            Button { text: qsTr("Choose…"); onClicked: { soundDialog.key = "errorSound"; soundDialog.open() } }
+                            Button { text: qsTr("Built-in"); enabled: soundEditor.errorSound.length > 0; onClicked: soundEditor.errorSound = "" }
+                        }
+                        Caption { Layout.fillWidth: true; text: qsTr("Save, then try the saved sounds:") }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Button { text: qsTr("Play converted"); onClicked: backend.playSound("success") }
+                            Button { text: qsTr("Play already ISO"); onClicked: backend.playSound("notice") }
+                            Button { text: qsTr("Play found"); onClicked: backend.playSound("tick") }
+                            Button { text: qsTr("Play problem"); onClicked: backend.playSound("error") }
+                        }
+                        Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Item { Layout.fillWidth: true }
+                            Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
+                            PrimaryButton { objectName: "saveSound"; text: qsTr("Save"); onClicked: soundEditor.save() }
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Label { text: qsTr("Theme"); font.bold: true }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: 10
+                        rowSpacing: 6
+                        Repeater {
+                            model: backend.themes
+                            delegate: AbstractButton {
+                                id: tile
+                                required property var modelData
+                                readonly property bool selected: backend.themeId === modelData.id
+                                objectName: "theme-" + modelData.id
+                                Layout.fillWidth: true
+                                Layout.preferredWidth: 240
+                                implicitHeight: Math.max(70, contentItem.implicitHeight + 2 * padding)
+                                padding: 6
+                                text: modelData.name
+                                Accessible.role: Accessible.RadioButton
+                                Accessible.checked: selected
+                                onClicked: backend.saveTheme(modelData.id)
+                                background: Rectangle {
+                                    radius: 5
+                                    color: tile.modelData.background
+                                    border.width: tile.selected || tile.activeFocus ? 2 : 1
+                                    border.color: tile.selected || tile.hovered || tile.activeFocus
+                                                  ? win.selectionColor : win.colors.outline
+                                }
+                                contentItem: Column {
+                                    spacing: 4
+                                    Label {
+                                        width: parent.width
+                                        text: tile.text
+                                        color: tile.modelData.text
+                                        font.bold: tile.selected
+                                        elide: Text.ElideRight
+                                        rightPadding: 22
+                                        Label {
+                                            anchors.right: parent.right
+                                            text: "✓"
+                                            color: tile.modelData.accent
+                                            visible: tile.selected
+                                        }
+                                    }
+                                    Rectangle {
+                                        width: parent.width
+                                        height: 35
+                                        radius: 2
+                                        color: tile.modelData.surface
+                                        border.color: tile.modelData.grid
+                                        Rectangle {
+                                            x: 1; y: 1
+                                            width: parent.width - 2
+                                            height: 11
+                                            color: tile.modelData.header
+                                        }
+                                        Repeater {
+                                            model: 3
+                                            delegate: Row {
+                                                required property int index
+                                                x: 7
+                                                y: 5 + 11 * index
+                                                spacing: 10
+                                                Rectangle {
+                                                    width: 34; height: 3
+                                                    color: index === 0 ? tile.modelData.accent : tile.modelData.secondary
+                                                }
+                                                Rectangle {
+                                                    width: [46, 88, 66][index]; height: 3
+                                                    color: index === 0 ? tile.modelData.accent : tile.modelData.text
+                                                }
+                                            }
+                                        }
+                                        Rectangle {
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 7
+                                            y: 16
+                                            width: 32; height: 14
+                                            radius: 2
+                                            color: tile.modelData.accent
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Item { Layout.fillHeight: true }
+                    Button {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Close")
+                        onClicked: settingsEditor.close()
+                    }
+                }
+
+                ColumnLayout {
+                    id: aboutPage
+                    readonly property var licenseLines: backend.licenseText.trim().split("\n")
+                    Layout.fillWidth: true
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 8
+                        Image {
+                            Layout.preferredWidth: 36
+                            Layout.preferredHeight: 36
+                            sourceSize: Qt.size(72, 72)
+                            fillMode: Image.PreserveAspectFit
+                            source: "qrc:/wanddex.svg"
+                        }
+                        Label { text: qsTr("Wanddex"); font.pixelSize: 24; font.bold: true }
+                    }
+                    Label {
+                        objectName: "aboutVersion"
+                        Layout.alignment: Qt.AlignHCenter
+                        text: qsTr("Version %1").arg(backend.version)
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 6
+                        horizontalAlignment: Text.AlignHCenter
+                        text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites ITG 16 and Tech Logic tags as ISO 28560-2, and Inventory checks shelves against a report from Koha.")
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Wanddex is licensed under the GNU General Public License version 3 (GPLv3).")
+                        wrapMode: Text.Wrap
+                    }
+                    ScrollView {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredHeight: 240
+                        contentWidth: availableWidth
+                        clip: true
+                        TextArea {
+                            text: aboutPage.licenseLines.join("\n").trim()
+                            topPadding: 10
+                            bottomPadding: 10
+                            leftPadding: 12
+                            rightPadding: 12
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.Wrap
+                            Accessible.name: qsTr("GPLv3 license text")
+                        }
+                    }
+                    Button {
+                        Layout.alignment: Qt.AlignRight
+                        text: qsTr("Close")
+                        onClicked: settingsEditor.close()
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: clearDialog
+        title: qsTr("Clear the session results?")
+        width: 430
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        contentItem: Caption { text: qsTr("The list and counts are cleared. %1 keeps every result.").arg("retag-log.csv") }
+        onAccepted: backend.clearResults()
+    }
+
+    Dialog {
+        id: endDialog
+        objectName: "endDialog"
+        title: qsTr("End this inventory?")
+        width: 460
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        contentItem: Caption {
+            text: qsTr("The lists are cleared and the reader stops. Export the lists first if you need them. Wanddex keeps this inventory's report and scans in the data folder as the previous inventory.")
+        }
+        onAccepted: win.inv.discard()
+    }
+
+    Dialog {
+        id: quitDialog
+        width: 430
+        title: qsTr("A tag is being written")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        contentItem: Caption { text: qsTr("Quitting now can leave the tag half written. Retagger finishes it the next time the tag is placed on the reader in this session only. Quit anyway?") }
+        onAccepted: Qt.quit()
+    }
+
+    Dialog {
+        id: helpDialog
+        objectName: "help"
+        title: qsTr("Wanddex Help")
+        width: Math.min(740, win.width - 40)
+        height: Math.min(680, win.height - 40)
+        focus: true
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Close
+
+        contentItem: ScrollView {
+            id: helpScroll
+            leftPadding: 14
+            rightPadding: 18
+            topPadding: 8
+            bottomPadding: 8
+            ScrollBar.vertical.policy: ScrollBar.AlwaysOn
+            contentWidth: availableWidth
+            clip: true
+
+            ColumnLayout {
+                width: helpScroll.availableWidth
+                spacing: 12
+
+                Repeater {
+                    model: [
+                        {heading: qsTr("Wanddex"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, and Inventory checks shelves against a list from Koha. Both use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
+                        {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the Wanddex folder, next to Wanddex.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to Wanddex.exe.")},
+                        {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
+                        {heading: qsTr("Retagger"), title: true, body: qsTr("Settings → Tag formats sets the barcode rules: length, an optional prefix and the check digit; Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
+                        {heading: qsTr("Convert tags"), body: qsTr("Place one item on the reader (or hold the wand still on its tag) and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Every result is saved in retag-log.csv in the data folder.")},
+                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory needs a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission; Wanddex only reads.")},
+                        {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. Wanddex pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
+                        {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). Wanddex saves every scan as it happens, so you can close it and carry on later.")},
+                        {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
+                        {heading: qsTr("Export"), body: qsTr("Export saves the list you're looking at as a CSV file; Export all lists saves all four into a folder, named after the date, library and location. Filters don't affect exports.")},
+                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1, Alt+2   Open Retagger or Inventory\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory\nCtrl+B   Type a barcode (Inventory)\nCtrl+F   Filter the lists (Inventory)\nCtrl+E   Export the list you're looking at (Inventory)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+6   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
+                    ]
+                    delegate: ColumnLayout {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.topMargin: modelData.title ? 8 : 0
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.heading
+                            font.bold: true
+                            font.pixelSize: modelData.title ? 18 : win.font.pixelSize
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: modelData.body
+                            wrapMode: Text.Wrap
+                            color: win.secondaryColor
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

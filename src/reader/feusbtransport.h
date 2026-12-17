@@ -14,7 +14,7 @@
 
 // FEIG USB readers through FEIG's feusb.dll (libfeusb.so on Linux), loaded at
 // run time so the app starts without it. The DLL ships with FEIG's USB driver
-// package; the 64-bit copy goes next to Retagger.exe.
+// package; the 64-bit copy goes next to Wanddex.exe.
 class FeusbTransport final : public Transport {
 public:
     FeusbTransport();

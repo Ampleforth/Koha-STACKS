@@ -1,6 +1,8 @@
 #pragma once
 
+#include "converter.h"
 #include "feigreader.h"
+#include "stationsettings.h"
 #include "tagformats.h"
 
 #include <QFile>
@@ -12,25 +14,10 @@
 
 class SimulatedTransport;
 
-struct StationSettings {
-    QString reader = QStringLiteral("feusb"); // "feusb", "tcp" or "simulator"
-    QString networkHost;
-    quint16 networkPort = 10001;
-    quint8 address = 0xFF;
-    int pollInterval = 250;
-    bool reverseBlockBytes = true;
-    bool writeTags = true;
-    tags::DecodeSettings decode;
-    QString ownerInstitution;
-    QString afiMode = QStringLiteral("secured"); // "secured", "loan" or "keep"
-    quint8 afiSecured = 0x07;
-    quint8 afiLoan = 0xC2;
-    QString communicationLog; // file path, empty when off
 
-    static StationSettings fromMap(const QVariantMap &map);
-};
 
-// Watches the reader and converts each tag placed on it. Runs on its own
+// Watches the reader and handles each tag placed on it: converts it (task
+// "retag") or only reads its item ID (task "inventory"). Runs on its own
 // thread; every slot and signal crosses threads as a queued call.
 class Station : public QObject {
     Q_OBJECT
@@ -50,6 +37,10 @@ public slots:
     void stop();
     void testConnection();
     void simulate(const QString &kind);
+    // Puts a fictional ISO 28560-2 tag for this item ID on the simulated reader.
+    void simulateItem(const QString &itemId);
+    // Forget the item IDs read this session, so every tag is read again.
+    void forgetScans();
     void shutdown();
 
 signals:
@@ -79,8 +70,7 @@ private:
     bool ensureOpen(bool force = false);
     void closeReader(const QString &state, const QString &text);
     void schedule();
-    QVariantMap process(const FeigReader::InventoryTag &tag);
-    quint8 targetAfi(std::optional<quint8> current) const;
+    QVariantMap scan(const FeigReader::InventoryTag &tag);
     void setReaderState(const QString &state, const QString &text);
     void logExchange(const QByteArray &request, const QByteArray &response, const QString &error);
 
@@ -98,7 +88,8 @@ private:
     QByteArray m_lastResponse;
     QHash<QByteArray, int> m_handled;         // UID -> polls since last seen
     QHash<QByteArray, int> m_attempts;        // UID -> failed attempts so far
-    QHash<QByteArray, QString> m_interrupted; // UID -> item ID of a write that didn't finish
+    Converter m_converter;
+    QHash<QByteArray, QVariantMap> m_scanned; // UID -> what an inventory read found
     int m_simulatedSerial = 0;
     qint64 m_nextOpenAttempt = 0;
 };

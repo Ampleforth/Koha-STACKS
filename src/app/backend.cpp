@@ -2,6 +2,8 @@
 
 #include "appearance.h"
 #include "feusbtransport.h"
+#include "inventory.h"
+#include "secrets.h"
 #include "sounds.h"
 #include "station.h"
 #include "tagformats.h"
@@ -46,6 +48,18 @@ bool isHexByte(const QString &text) {
     return pattern.match(text.trimmed()).hasMatch();
 }
 
+// Wanddex was called Retagger: bring its settings and log across once, from
+// the Retagger folder next to the default data folder.
+void migrateFromRetagger(const QString &dataFolder) {
+    const QDir folder(dataFolder);
+    const QDir old(folder.absoluteFilePath(QStringLiteral("../Retagger")));
+    if (QFileInfo::exists(folder.filePath("settings.json")) || !QFileInfo::exists(old.filePath("settings.json")))
+        return;
+    QDir().mkpath(dataFolder);
+    for (const char *name : {"settings.json", "retag-log.csv"})
+        QFile::copy(old.filePath(QLatin1String(name)), folder.filePath(QLatin1String(name)));
+}
+
 } // namespace
 
 QVariantMap Backend::defaultSettings() {
@@ -56,7 +70,7 @@ QVariantMap Backend::defaultSettings() {
     // with the simulated one.
     const QString reader = FeusbTransport::libraryLocation().isEmpty() ? QStringLiteral("simulator") : QStringLiteral("feusb");
 #endif
-    return {
+    QVariantMap settings{
         {"reader", reader},
         {"busAddress", "FF"},
         {"networkHost", ""},
@@ -83,7 +97,13 @@ QVariantMap Backend::defaultSettings() {
         {"errorSound", ""},
         {"logCommunication", false},
         {"theme", "dracula"},
+        {"kohaUrl", ""},
+        {"kohaClientId", ""},
+        {"kohaClientSecret", ""},
+        {"inventoryTick", true},
     };
+    settings.insert(inventory::Rules::defaults());
+    return settings;
 }
 
 Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
@@ -91,6 +111,8 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
       m_dataFolder(dataFolder.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
                                         : dataFolder),
       m_demo(demo), m_settings(defaultSettings()), m_sounds(new Sounds(this)) {
+    if (dataFolder.isEmpty())
+        migrateFromRetagger(m_dataFolder);
     QFile file(QDir(m_dataFolder).filePath("settings.json"));
     if (file.open(QIODevice::ReadOnly)) {
         const QVariantMap saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
@@ -121,7 +143,12 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
             emit fieldChanged();
         }
     });
-    connect(m_station, &Station::tagFinished, this, &Backend::record);
+    connect(m_station, &Station::tagFinished, this, [this](const QVariantMap &result) {
+        if (m_page == u"inventory")
+            m_inventory->handleTag(result);
+        else if (m_page == u"retagger")
+            record(result);
+    });
     connect(m_station, &Station::connectionTested, this,
             [this](bool, const QString &summary, const QString &report) {
         m_testResult = summary;
@@ -132,8 +159,20 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
     m_thread.setObjectName("reader");
     m_thread.start();
     configureStation();
-    if (m_settings.value("autoStart").toBool())
-        start();
+
+    m_inventory = new Inventory(m_dataFolder, m_demo, this);
+    configureInventory();
+    connect(m_inventory, &Inventory::scanned, this, &Backend::inventoryScanned);
+    // A new report: every tag counts again, and reading can start.
+    connect(m_inventory, &Inventory::reportReady, this, [this] {
+        QMetaObject::invokeMethod(m_station, &Station::forgetScans, Qt::QueuedConnection);
+        if (m_page == u"inventory")
+            startForPage();
+    });
+    connect(m_inventory, &Inventory::stateChanged, this, [this] {
+        if (m_page == u"inventory" && m_inventory->state() == u"empty")
+            stop();
+    });
 }
 
 Backend::~Backend() {
@@ -146,8 +185,17 @@ QVariantList Backend::themes() const { return appThemes(); }
 
 bool Backend::simulator() const { return effectiveSettings().value("reader").toString() == u"simulator"; }
 
+QVariantMap Backend::settings() const {
+    QVariantMap settings = m_settings;
+    settings.insert("kohaSecretSaved", !m_settings.value("kohaClientSecret").toString().isEmpty());
+    settings.remove("kohaClientSecret");
+    return settings;
+}
+
 QVariantMap Backend::effectiveSettings() const {
     QVariantMap settings = m_settings;
+    settings.insert("task", m_page == u"inventory" ? "inventory" : "retag");
+    settings.remove("kohaClientSecret");
     if (m_demo)
         settings.insert("reader", "simulator");
     if (settings.value("logCommunication").toBool())
@@ -162,8 +210,8 @@ QString Backend::libraryLocation() const { return FeusbTransport::libraryLocatio
 QString Backend::logFile() const { return QDir::toNativeSeparators(QDir(m_dataFolder).filePath("retag-log.csv")); }
 
 QString Backend::version() const {
-#ifdef RETAGGER_VERSION
-    return QStringLiteral(RETAGGER_VERSION);
+#ifdef WANDDEX_VERSION
+    return QStringLiteral(WANDDEX_VERSION);
 #else
     return QStringLiteral("dev");
 #endif
@@ -176,10 +224,10 @@ QString Backend::licenseText() const {
     return QString::fromUtf8(license.readAll());
 }
 
-// Next to Retagger.exe when that folder is writable (the portable folder on a
+// Next to Wanddex.exe when that folder is writable (the portable folder on a
 // USB drive), so the report travels with the app; otherwise the data folder.
 QString Backend::saveReport(const QString &report) const {
-    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("RETAGGER_TEST")
+    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("WANDDEX_TEST")
         ? QStringList{m_dataFolder}
         : QStringList{QCoreApplication::applicationDirPath(), m_dataFolder};
     for (const QString &folder : folders) {
@@ -214,11 +262,64 @@ void Backend::configureStation() {
     QMetaObject::invokeMethod(m_station, "configure", Qt::QueuedConnection, Q_ARG(QVariantMap, effectiveSettings()));
 }
 
+void Backend::configureInventory() {
+    QVariantMap settings = m_settings;
+    settings.insert("kohaClientSecret", secrets::unprotect(m_settings.value("kohaClientSecret").toString()));
+    m_inventory->configure(settings);
+}
+
+void Backend::openPage(const QString &page) {
+    if (page != u"home" && page != u"retagger" && page != u"inventory")
+        return;
+    if (page == m_page)
+        return;
+    m_page = page;
+    emit pageChanged();
+    // The reader is only in use while a tool is open, so other programs can
+    // have it the rest of the time.
+    stop();
+    configureStation();
+    if (page != u"home")
+        startForPage();
+}
+
+void Backend::startForPage() {
+    if (!m_settings.value("autoStart").toBool())
+        return;
+    if (m_page == u"retagger" || (m_page == u"inventory" && m_inventory->state() == u"ready"))
+        start();
+}
+
+void Backend::inventoryScanned(const QString &list, bool repeat) {
+    if (repeat || !m_settings.value("sounds").toBool())
+        return;
+    if (list == u"found") {
+        if (m_settings.value("inventoryTick").toBool())
+            playSound(QStringLiteral("tick"));
+    } else if (list == u"unknown") {
+        playSound(QStringLiteral("notice"));
+    } else {
+        playSound(QStringLiteral("error"));
+    }
+}
+
 bool Backend::saveSettings(const QVariantMap &changes) {
     QVariantMap next = m_settings;
     for (auto it = changes.begin(); it != changes.end(); ++it)
         if (next.contains(it.key()))
             next.insert(it.key(), it.value());
+    // An empty secret field keeps the saved secret; "forgetKohaSecret" clears it.
+    const QString secret = changes.value("kohaClientSecret").toString().trimmed();
+    next.insert("kohaClientSecret", changes.value("forgetKohaSecret").toBool() ? QString()
+                                    : secret.isEmpty()                         ? m_settings.value("kohaClientSecret").toString()
+                                                                               : secrets::protect(secret));
+    const QString kohaUrl = next.value("kohaUrl").toString().trimmed();
+    if (!kohaUrl.isEmpty() && KohaClient::normalizeBaseUrl(kohaUrl).isEmpty()) {
+        report(tr("%1 isn't a web address. Enter the address of Koha's staff interface.").arg(kohaUrl));
+        return false;
+    }
+    next.insert("kohaUrl", KohaClient::normalizeBaseUrl(kohaUrl));
+    next.insert("kohaClientId", next.value("kohaClientId").toString().trimmed());
 
     for (const char *key : {"busAddress", "afiSecured", "afiLoan"}) {
         if (!isHexByte(next.value(key).toString())) {
@@ -264,6 +365,7 @@ bool Backend::saveSettings(const QVariantMap &changes) {
     m_settings = next;
     emit settingsChanged();
     configureStation();
+    configureInventory();
     if (readerChanged) {
         m_testResult.clear();
         emit testResultChanged();
@@ -312,6 +414,20 @@ void Backend::testConnection() {
 
 void Backend::simulate(const QString &kind) {
     QMetaObject::invokeMethod(m_station, "simulate", Qt::QueuedConnection, Q_ARG(QString, kind));
+}
+
+void Backend::simulateScan(const QString &kind) {
+    if (kind == u"unreadable") {
+        simulate(QStringLiteral("blank"));
+        return;
+    }
+    const QString barcode = m_inventory->sampleBarcode(kind);
+    if (barcode.isEmpty()) {
+        report(kind == u"problem" ? tr("Every problem item in this report has been scanned.")
+                                  : tr("Every item expected on the shelf has been scanned."));
+        return;
+    }
+    QMetaObject::invokeMethod(m_station, "simulateItem", Qt::QueuedConnection, Q_ARG(QString, barcode));
 }
 
 void Backend::playSound(const QString &kind) {

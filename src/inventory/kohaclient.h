@@ -1,0 +1,114 @@
+#pragma once
+
+#include "inventorydata.h"
+
+#include <QElapsedTimer>
+#include <QHash>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QObject>
+#include <QUrlQuery>
+#include <functional>
+#include <memory>
+
+class QNetworkReply;
+
+// Koha's REST API, read only: an OAuth2 client-credentials key, the lists the
+// inventory form offers, and one paged pull of items. Requests go one at a
+// time with a pause between them, and are retried when Koha or a firewall in
+// front of it asks the client to slow down (HTTP 429). Every operation ends
+// with exactly one of its result signals or failed(), unless it is cancelled.
+class KohaClient : public QObject {
+    Q_OBJECT
+
+public:
+    struct Config {
+        QString baseUrl; // the staff interface, e.g. https://staff.example.org
+        QString clientId;
+        QString clientSecret;
+    };
+
+    explicit KohaClient(QObject *parent = nullptr);
+
+    // The scheme, host and port of whatever was pasted: a staff page's
+    // address works too. Empty when it isn't a web address.
+    static QString normalizeBaseUrl(const QString &text);
+
+    void setConfig(const Config &config);
+    Config config() const { return m_config; }
+    bool configured() const;
+    bool busy() const { return m_busy; }
+    // Tests shorten the waits between requests and before retries.
+    void setPacing(int gapMs, int retryDelayMs) {
+        m_gapMs = gapMs;
+        m_retryDelayMs = retryDelayMs;
+    }
+    void setPageSize(int size) { m_pageSize = size; }
+
+    void test();
+    // Libraries, shelving locations (as `library` sees them), collections and
+    // item types for the inventory form; with `locationsOnly` just the
+    // locations, after another library is chosen.
+    void fetchOptions(const QString &library, bool locationsOnly = false);
+    void pullItems(const inventory::Scope &scope);
+    void cancel();
+
+signals:
+    void tested(bool ok, const QString &message);
+    void optionsReady(const QVariantMap &options);
+    void progress(int done, int total);
+    void itemsReady(const QList<inventory::Item> &items);
+    void failed(const QString &message);
+
+private:
+    struct Request {
+        QString path; // under /api/v1/
+        QUrlQuery query;
+        QHash<QByteArray, QByteArray> headers;
+    };
+    struct Reply {
+        QJsonDocument json;
+        qint64 total = -1; // X-Total-Count
+    };
+    using Callback = std::function<void(const Reply &)>;
+    using Finished = std::function<void(int status, const QByteArray &body, QNetworkReply *reply)>;
+    enum class Operation { None, Test, Options, Pull };
+
+    void begin(Operation operation);
+    void finish();
+    void fail(const QString &message);
+    // One request at a time, at least the gap apart, with retries.
+    void perform(const std::function<QNetworkReply *()> &start, const Finished &done, int attempt = 1);
+    // `refused`, when set, handles HTTP 401, 403 and 404 instead of failing
+    // the operation.
+    void get(const Request &request, const Callback &done, const std::function<void()> &refused = {},
+             bool tokenRefreshed = false);
+    void requestToken(const std::function<void()> &next);
+    QNetworkRequest networkRequest(const QUrl &url) const;
+    QString describeError(QNetworkReply *reply, int status, const QByteArray &body) const;
+    // Asks again without the headers if Koha refuses them.
+    void fetchList(const QString &path, const QHash<QByteArray, QByteArray> &headers,
+                   const std::function<void(const QJsonArray &)> &done);
+    // Like fetchList, but an empty list when Koha refuses or lacks it.
+    void fetchOptional(const QString &path, const QHash<QByteArray, QByteArray> &headers,
+                       const std::function<void(const QJsonArray &)> &done);
+    void fetchLabels(const QString &library, int source, const std::shared_ptr<inventory::Labels> &labels,
+                     const std::function<void()> &done);
+    void pullPage(const QJsonObject &filter, qint64 after, int done, qint64 total,
+                  const std::shared_ptr<inventory::Labels> &labels,
+                  const std::shared_ptr<QList<inventory::Item>> &items);
+
+    QNetworkAccessManager m_network;
+    Config m_config;
+    QString m_token;
+    QElapsedTimer m_tokenAge;
+    int m_tokenLifetime = 0;
+    QElapsedTimer m_lastRequest;
+    QNetworkReply *m_reply = nullptr;
+    Operation m_operation = Operation::None;
+    int m_generation = 0;
+    bool m_busy = false;
+    int m_gapMs = 1000;
+    int m_retryDelayMs = 3000;
+    int m_pageSize = 500;
+};

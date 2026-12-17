@@ -71,13 +71,15 @@ QByteArray synthesize(const QList<Note> &notes) {
 } // namespace
 
 Sounds::Sounds(QObject *parent)
-    : QObject(parent), m_muted(qEnvironmentVariableIsSet("RETAGGER_MUTE") || qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT")) {}
+    : QObject(parent), m_muted(qEnvironmentVariableIsSet("WANDDEX_MUTE") || qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT")) {}
 
 QByteArray Sounds::wave(const QString &kind) {
     if (kind == u"success")
         return synthesize({{880.0, 0.11, 0}, {0, 0.02, 0}, {1318.5, 0.26, 0}});
     if (kind == u"notice")
         return synthesize({{659.3, 0.16, 0}});
+    if (kind == u"tick")
+        return synthesize({{1568.0, 0.045, 0}});
     return synthesize({{196.0, 0.17, 0.8}, {0, 0.07, 0}, {196.0, 0.26, 0.8}});
 }
 
