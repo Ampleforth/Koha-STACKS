@@ -303,7 +303,7 @@ void Inventory::pull(const QVariantMap &scopeMap) {
     setMessage({});
     setState(QStringLiteral("pulling"));
     if (m_demo) {
-        QTimer::singleShot(qEnvironmentVariableIsSet("WANDDEX_TEST") ? 0 : 600, this,
+        QTimer::singleShot(qEnvironmentVariableIsSet("TAGMAGIC_TEST") ? 0 : 600, this,
                            [this, scope] { useItems(demoItems(scope)); });
         return;
     }
@@ -342,7 +342,7 @@ void Inventory::useItems(const QList<Item> &items) {
     m_scans.clear();
     m_lastScan.clear();
     if (!saveReport())
-        setMessage(tr("The report couldn't be saved in %1, so it will be lost when Wanddex closes.")
+        setMessage(tr("The report couldn't be saved in %1, so it will be lost when Tag Magic closes.")
                        .arg(QDir::toNativeSeparators(folder())));
     else
         setMessage(tr("Pulled %n item(s) from Koha.", nullptr, int(m_items.size())));

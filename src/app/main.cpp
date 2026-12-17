@@ -1,4 +1,4 @@
-// Wanddex desktop entry point.
+// Tag Magic desktop entry point.
 
 #include <QApplication>
 #include <QIcon>
@@ -11,23 +11,28 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "releaseupdates.h"
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    app.setApplicationName("Wanddex");
-    app.setApplicationVersion(WANDDEX_VERSION);
-    app.setDesktopFileName("wanddex");
-    app.setWindowIcon(QIcon(":/wanddex.png"));
+    app.setApplicationName("TagMagic");
+    app.setApplicationVersion(TAGMAGIC_VERSION);
+    app.setDesktopFileName("tagmagic");
+    app.setWindowIcon(QIcon(":/tagmagic.png"));
     QQuickStyle::setStyle("Fusion");
 
     // --demo: use the simulated reader this session, whatever is saved.
     Backend backend({}, app.arguments().contains("--demo"));
 
+    ReleaseUpdates updates;
+
     QQmlApplicationEngine engine;
     engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("updates", &updates);
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
+    QTimer::singleShot(0, &updates, &ReleaseUpdates::check);
 
     // `omarchy agent look app` and the Windows package check run the app
     // offscreen with these set: size the window to OMARCHY_LOOK_SIZE, press

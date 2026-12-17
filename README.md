@@ -1,6 +1,6 @@
-# Wanddex
+# Tag Magic
 
-Wanddex puts library RFID tools behind one FEIG reader or wand:
+Tag Magic puts library RFID tools behind one FEIG reader or wand:
 
 - **Retagger** rewrites legacy ITG 16 and Tech Logic item tags as ISO 28560-2, one item at a time, and plays a chime when each tag is done.
 - **Inventory** pulls a shelf list from Koha once, then checks every scan against it. It shows what's missing, which items on the shelf need attention (withdrawn, lost, checked out, damaged and so on), and which scanned items aren't in the report. Each list exports to CSV.
@@ -11,7 +11,7 @@ It is a portable Windows x64 app built with Qt Quick, in the same style as [Chir
 
 ## Inventory
 
-**New inventory** asks what you're checking: a library, then one or more shelving locations from drop-downs filled from Koha's LOC list for that library, and optionally a collection, an item type and a call number range. Wanddex pulls those items from Koha's REST API in one go, with their status, and keeps the report on disk. From then on every scan is checked against that report without asking Koha again, so scanning is instant and works offline.
+**New inventory** asks what you're checking: a library, then one or more shelving locations from drop-downs filled from Koha's LOC list for that library, and optionally a collection, an item type and a call number range. Tag Magic pulls those items from Koha's REST API in one go, with their status, and keeps the report on disk. From then on every scan is checked against that report without asking Koha again, so scanning is instant and works offline.
 
 ![Inventory with a problem item just scanned](docs/screenshots/inventory.png)
 
@@ -22,7 +22,7 @@ It is a portable Windows x64 app built with Qt Quick, in the same style as [Chir
 | Not in report | Scanned items that aren't in this report, such as items from another location or library |
 | Found | Scanned items that are in the report and in order |
 
-Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing. **Settings → Inventory** chooses which statuses count as problems. Scans are saved as they happen, so Wanddex can be closed and the inventory picked up later; ending an inventory keeps its files as the previous one.
+Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing. **Settings → Inventory** chooses which statuses count as problems. Scans are saved as they happen, so Tag Magic can be closed and the inventory picked up later; ending an inventory keeps its files as the previous one.
 
 ![The New inventory form](docs/screenshots/new-inventory.png)
 
@@ -30,11 +30,11 @@ Items that are checked out, lost, withdrawn, on order or at another library aren
 
 Inventory needs a Koha API key for a staff user with the `catalogue` permission. Create one on the staff user's page under **More → Manage API keys**; Koha's `RESTOAuth2ClientCredentials` system preference must be on. In **Settings → Koha**, enter the staff interface's address (for example `https://koha-staff.example.org`), the client ID and the secret, then use **Save and test**. On Windows the secret is encrypted for the current Windows user.
 
-Wanddex only reads from Koha. It sends one request at a time, at least a second apart, pages through items by item number rather than by page offsets, and waits and retries when Koha or a firewall in front of it (such as Cloudflare) asks it to slow down. Code and status names come from a few short lists fetched before the pull rather than from Koha's `+strings` embed, which halves the time each page takes. A pull runs at roughly 500 items every 5 to 6 seconds, so a 25,000-item collection takes about 5 minutes.
+Tag Magic only reads from Koha. It sends one request at a time, at least a second apart, pages through items by item number rather than by page offsets, and waits and retries when Koha or a firewall in front of it (such as Cloudflare) asks it to slow down. Code and status names come from a few short lists fetched before the pull rather than from Koha's `+strings` embed, which halves the time each page takes. A pull runs at roughly 500 items every 5 to 6 seconds, so a 25,000-item collection takes about 5 minutes.
 
 ## Retagger
 
-Place an item on the reader and Retagger reads the tag, decodes the item ID from its ITG 16 or Tech Logic Item layout, writes the same ID back in ISO 28560-2 format, reads the tag again to check it, and plays a chime. Tags that are already ISO, blank, locked or unreadable are listed with what went wrong and a different sound.
+Place an item on the reader and Retagger reads the tag, decodes the item ID from its ITG 16 or Tech Logic Item layout, writes the same ID back in ISO 28560-2 format, reads the tag again to check it, and plays a chime. Tags that are already ISO, blank, locked or unreadable are listed with what went wrong and a different sound. Each tag is listed once: passing the wand over it again does nothing until you clear the list, though a tag that failed is tried again.
 
 ![Retagger session with converted, skipped and failed tags](docs/screenshots/session.png)
 
@@ -53,19 +53,23 @@ Writes are ordered so a tag lifted part way through never passes as finished: da
 ## Windows
 
 1. Install FEIG's USB driver for HF readers (`setup_feigidusb`, version 3.26 or later).
-2. Extract the Wanddex ZIP anywhere, a USB drive included.
-3. Copy the 64-bit `feusb.dll` (version 6 or later) from FEIG's driver package next to `Wanddex.exe`. It is FEIG's file and is not included.
-4. Close other software that uses the reader, then open `Wanddex.exe`. **Settings → Reader → Test connection** shows the reader's firmware.
+2. Extract the Tag Magic ZIP anywhere, a USB drive included.
+3. Copy the 64-bit `feusb.dll` (version 6 or later) from FEIG's driver package next to `TagMagic.exe`. It is FEIG's file and is not included.
+4. Close other software that uses the reader, then open `TagMagic.exe`. **Settings → Reader → Test connection** shows the reader's firmware.
 
-The reader connects when a tool opens and is released on the start screen, so other programs can use it in between. Try a few known items in Retagger with **Write ISO data to tags** turned off first: each tag is listed with the ID Retagger would write, and nothing changes. `Wanddex demo (no reader or Koha).cmd` opens the simulated reader and a made-up Koha report.
+The reader connects when a tool opens and is released on the start screen, so other programs can use it in between. Try a few known items in Retagger with **Write ISO data to tags** turned off first: each tag is listed with the ID Retagger would write, and nothing changes. `Tag Magic demo (no reader or Koha).cmd` opens the simulated reader and a made-up Koha report.
 
-Settings, `retag-log.csv` (every tag Retagger handled) and the inventory in progress live in `%LOCALAPPDATA%\Wanddex`; settings and the log from Retagger 0.2 are copied over the first time Wanddex opens. **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
+Settings, `retag-log.csv` (every tag Retagger handled) and the inventory in progress live in `%LOCALAPPDATA%\TagMagic`; the first time Tag Magic opens, it copies the settings, log and inventory in progress from Wanddex 0.3 (or the settings and log from Retagger 0.2). **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
 
-Supported readers are FEIG HF readers that speak the ISO host protocol: USB readers such as the ID MR103 and ID ISC.MR102 through FEIG's driver, and network readers such as the ID ISC.PRH200 wand over Wi-Fi or LAN. Wanddex tries bus addresses FF and 00 and both FEIG frame styles, and uses the one the reader answers; **Test connection** saves every attempt in `connection-test.txt` next to `Wanddex.exe`.
+Supported readers are FEIG HF readers that speak the ISO host protocol: USB readers such as the ID MR103 and ID ISC.MR102 through FEIG's driver, and network readers such as the ID ISC.PRH200 wand over Wi-Fi or LAN. Tag Magic tries bus addresses FF and 00 and both FEIG frame styles, and uses the one the reader answers; **Test connection** saves every attempt in `connection-test.txt` next to `TagMagic.exe`.
+
+### About and updates
+
+**Settings → About** shows the version and the full GPLv3 license, with a **Check for updates** button. On launch, Tag Magic also checks the latest public GitHub release and offers a link when it is newer; it sends nothing but the request itself. The **More Info** link opens the project on GitHub.
 
 ### PRH200 wands
 
-1. Put the wand in ISO Host Mode with FEIG's ISOStart. In Scan, Buffered Read or Notification mode it collects tags on its own and refuses Wanddex's commands; the Reader panel says so.
+1. Put the wand in ISO Host Mode with FEIG's ISOStart. In Scan, Buffered Read or Notification mode it collects tags on its own and refuses Tag Magic's commands; the Reader panel says so.
 2. Find its IP address, for example with FEIG's Reader Discovery Tool, and make sure no other software is connected to it.
 3. In **Settings → Reader**, choose **FEIG network reader**, enter the address and port (usually 10001), save, and use **Test connection**.
 
@@ -77,7 +81,7 @@ Linux, with Qt 6.5 or later (`qt6-base qt6-declarative qt6-svg`):
 
 ```bash
 bin/test     # build and run the tests
-bin/demo     # open Wanddex with the simulated reader and a made-up Koha report
+bin/demo     # open Tag Magic with the simulated reader and a made-up Koha report
 ```
 
 The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger, **Ctrl+1** to **Ctrl+6** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+4** scan an item on the list, a problem item, an item not in the report and a blank tag. **Ctrl+0** takes them away. The demo keeps its inventory in `inventory-demo`, apart from a real one. The tests run the Koha client against a small fake Koha server on a local port.
@@ -91,8 +95,8 @@ ctest --test-dir build -C Release --output-on-failure
 ./bin/package-windows.ps1
 ```
 
-The packaging script bundles the Qt and MSVC runtimes and Qt's Schannel TLS plugin for HTTPS, checks the executable is x64, smoke-tests the portable folder and writes `dist/Wanddex-<version>-Windows-x64.zip`. Add `-FeusbDll path\to\feusb.dll` to include FEIG's DLL in a package for your own use. The GitHub Actions workflow builds and tests on Linux and Windows and uploads the ZIP.
+The packaging script bundles the Qt and MSVC runtimes and Qt's Schannel TLS plugin for HTTPS, checks the executable is x64, smoke-tests the portable folder and writes `dist/TagMagic-<version>-Windows-x64.zip`. Add `-FeusbDll path\to\feusb.dll` to include FEIG's DLL in a package for your own use. The GitHub Actions workflow builds and tests on Linux and Windows and uploads the ZIP.
 
 ## License
 
-Wanddex is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
+Tag Magic is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).

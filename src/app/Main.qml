@@ -11,8 +11,8 @@ ApplicationWindow {
     minimumWidth: 900
     minimumHeight: 640
     visible: true
-    title: backend.page === "retagger" ? qsTr("Retagger · Wanddex")
-         : backend.page === "inventory" ? qsTr("Inventory · Wanddex") : qsTr("Wanddex")
+    title: backend.page === "retagger" ? qsTr("Retagger · Tag Magic")
+         : backend.page === "inventory" ? qsTr("Inventory · Tag Magic") : qsTr("Tag Magic")
     readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
     readonly property color backgroundColor: colors.background
     readonly property color surfaceColor: colors.surface
@@ -48,6 +48,7 @@ ApplicationWindow {
     readonly property bool tagPresent: backend.fieldCount > 0
     readonly property var inv: backend.inventory
     readonly property bool onTool: backend.page !== "home"
+    property string dismissedUpdate: ""
     readonly property bool dialogOpen: settingsEditor.opened || helpDialog.opened || pullDialog.opened
                                        || clearDialog.opened || quitDialog.opened || endDialog.opened
 
@@ -511,11 +512,11 @@ ApplicationWindow {
                     Layout.preferredHeight: 32
                     sourceSize: Qt.size(64, 64)
                     source: backend.page === "retagger" ? "qrc:/retagger.svg"
-                          : backend.page === "inventory" ? "qrc:/inventory.svg" : "qrc:/wanddex.svg"
+                          : backend.page === "inventory" ? "qrc:/inventory.svg" : "qrc:/tagmagic.svg"
                     fillMode: Image.PreserveAspectFit
                 }
                 Label {
-                    text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory") : qsTr("Wanddex")
+                    text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory") : qsTr("Tag Magic")
                     font.pixelSize: 24
                     font.bold: true
                 }
@@ -547,6 +548,31 @@ ApplicationWindow {
                     Accessible.name: qsTr("Help")
                     hint: qsTr("Help")
                     onClicked: helpDialog.open()
+                }
+            }
+        }
+
+        Panel {
+            objectName: "releaseNotice"
+            visible: updates.latestVersion.length > 0 && updates.latestVersion !== win.dismissedUpdate
+            Layout.fillWidth: true
+            implicitHeight: releaseNoticeContent.implicitHeight + 16
+            RowLayout {
+                id: releaseNoticeContent
+                anchors.fill: parent
+                anchors.margins: 8
+                Label {
+                    Layout.fillWidth: true
+                    text: qsTr("Tag Magic %1 is available.").arg(updates.latestVersion)
+                }
+                PrimaryButton {
+                    text: qsTr("View release")
+                    onClicked: Qt.openUrlExternally(updates.releaseUrl)
+                }
+                Button {
+                    objectName: "dismissReleaseNotice"
+                    text: qsTr("Dismiss")
+                    onClicked: win.dismissedUpdate = updates.latestVersion
                 }
             }
         }
@@ -1150,8 +1176,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             text: win.inv.kohaConfigured
-                                ? qsTr("Choose the library and shelving location you're checking. Wanddex pulls those items from Koha once, then checks every scan against that list without asking Koha again.")
-                                : qsTr("Wanddex needs a Koha API key to pull the list of items. Add it in Settings → Koha.")
+                                ? qsTr("Choose the library and shelving location you're checking. Tag Magic pulls those items from Koha once, then checks every scan against that list without asking Koha again.")
+                                : qsTr("Tag Magic needs a Koha API key to pull the list of items. Add it in Settings → Koha.")
                         }
                         Label {
                             Layout.fillWidth: true
@@ -1556,13 +1582,13 @@ ApplicationWindow {
                 Label {
                     Layout.fillWidth: true
                     visible: win.inv.state === "ready"
-                    text: qsTr("This ends the current inventory (%1 scanned). Export its lists first if you need them; Wanddex keeps its files as the previous inventory.").arg(win.number(win.inv.counts.scans))
+                    text: qsTr("This ends the current inventory (%1 scanned). Export its lists first if you need them; Tag Magic keeps its files as the previous inventory.").arg(win.number(win.inv.counts.scans))
                     color: win.warningColor
                     wrapMode: Text.Wrap
                 }
                 Caption {
                     Layout.fillWidth: true
-                    text: qsTr("Choose what you're checking. Wanddex pulls those items from Koha once, with their status, and checks every scan against that list.")
+                    text: qsTr("Choose what you're checking. Tag Magic pulls those items from Koha once, with their status, and checks every scan against that list.")
                 }
                 RowLayout {
                     visible: pullDialog.loading
@@ -1794,7 +1820,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: readerType.currentValue === "tcp"
                                 ? qsTr("Network readers such as the ID ISC.PRH200 wand must be in ISO Host Mode and reachable from this PC. FEIG's Reader Discovery Tool or ISOStart shows a reader's address. Only one program can be connected to it at a time.")
-                                : qsTr("Wanddex works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
+                                : qsTr("Tag Magic works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
                         }
                         GridLayout {
                             columns: 2
@@ -1840,7 +1866,7 @@ ApplicationWindow {
                                 objectName: "libraryLocation"
                                 Layout.fillWidth: true
                                 wrapMode: backend.libraryLocation ? Text.WrapAnywhere : Text.Wrap
-                                text: backend.libraryLocation || qsTr("Not found. Copy the 64-bit feusb.dll from FEIG's USB driver package next to Wanddex.exe.")
+                                text: backend.libraryLocation || qsTr("Not found. Copy the 64-bit feusb.dll from FEIG's USB driver package next to TagMagic.exe.")
                                 color: backend.libraryLocation ? win.secondaryColor : win.warningColor
                             }
                             Label { text: qsTr("Bus address") }
@@ -1928,7 +1954,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Inventory reads items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. Wanddex only reads from Koha.")
+                            text: qsTr("Inventory reads items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. Tag Magic only reads from Koha.")
                         }
                         GridLayout {
                             columns: 2
@@ -2382,38 +2408,60 @@ ApplicationWindow {
                         Layout.alignment: Qt.AlignHCenter
                         spacing: 8
                         Image {
+                            objectName: "aboutLogo"
                             Layout.preferredWidth: 36
                             Layout.preferredHeight: 36
                             sourceSize: Qt.size(72, 72)
                             fillMode: Image.PreserveAspectFit
-                            source: "qrc:/wanddex.svg"
+                            source: "qrc:/tagmagic.svg"
                         }
-                        Label { text: qsTr("Wanddex"); font.pixelSize: 24; font.bold: true }
+                        Label {
+                            objectName: "aboutAppName"
+                            text: qsTr("Tag Magic")
+                            font.pixelSize: 24
+                            font.bold: true
+                        }
                     }
                     Label {
                         objectName: "aboutVersion"
                         Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("Version %1").arg(backend.version)
+                        text: qsTr("Version %1").arg(updates.version)
                     }
                     Caption {
                         Layout.fillWidth: true
-                        Layout.bottomMargin: 6
+                        Layout.bottomMargin: 8
                         horizontalAlignment: Text.AlignHCenter
                         text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites ITG 16 and Tech Logic tags as ISO 28560-2, and Inventory checks shelves against a report from Koha.")
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Wanddex is licensed under the GNU General Public License version 3 (GPLv3).")
+                        text: qsTr("Tag Magic is licensed under the GNU General Public License version 3 (GPLv3).")
+                        wrapMode: Text.Wrap
+                    }
+                    Label {
+                        objectName: "gplLicenseHeading"
+                        Layout.fillWidth: true
+                        text: (aboutPage.licenseLines[0] || "").trim()
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        font.bold: true
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: (aboutPage.licenseLines[1] || "").trim()
+                        horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
                     }
                     ScrollView {
+                        objectName: "gplLicenseScroll"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         Layout.preferredHeight: 240
                         contentWidth: availableWidth
                         clip: true
                         TextArea {
-                            text: aboutPage.licenseLines.join("\n").trim()
+                            objectName: "gplLicenseText"
+                            text: aboutPage.licenseLines.slice(2).join("\n").trim()
                             topPadding: 10
                             bottomPadding: 10
                             leftPadding: 12
@@ -2422,6 +2470,55 @@ ApplicationWindow {
                             selectByMouse: true
                             wrapMode: TextEdit.Wrap
                             Accessible.name: qsTr("GPLv3 license text")
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Button {
+                            objectName: "checkForUpdates"
+                            text: qsTr("Check for updates")
+                            enabled: !updates.checking
+                            onClicked: updates.check()
+                        }
+                        Caption {
+                            objectName: "updateStatus"
+                            Layout.fillWidth: true
+                            text: updates.status
+                        }
+                        Button {
+                            visible: updates.latestVersion.length > 0
+                            text: qsTr("View release")
+                            onClicked: Qt.openUrlExternally(updates.releaseUrl)
+                        }
+                    }
+                    RowLayout {
+                        objectName: "aboutMoreInfo"
+                        Layout.alignment: Qt.AlignHCenter
+                        Layout.topMargin: 8
+                        spacing: 4
+                        Image {
+                            Layout.preferredWidth: 20
+                            Layout.preferredHeight: 20
+                            sourceSize: Qt.size(40, 40)
+                            fillMode: Image.PreserveAspectFit
+                            source: "qrc:/tagmagic.svg"
+                        }
+                        Label { text: qsTr("More Info:") }
+                        Button {
+                            id: projectLink
+                            objectName: "projectLink"
+                            readonly property url repository: "https://www.github.com/Ampleforth/TagMagic"
+                            text: "www.github.com/Ampleforth/TagMagic"
+                            Accessible.name: qsTr("Open Tag Magic on GitHub")
+                            flat: true
+                            onClicked: Qt.openUrlExternally(repository)
+                            contentItem: Label {
+                                text: projectLink.text
+                                color: win.selectionColor
+                                font.underline: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
                         }
                     }
                     Button {
@@ -2442,7 +2539,7 @@ ApplicationWindow {
         modal: true
         background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
-        contentItem: Caption { text: qsTr("The list and counts are cleared. %1 keeps every result.").arg("retag-log.csv") }
+        contentItem: Caption { text: qsTr("The list and counts are cleared, and tags read again after this are listed again. %1 keeps every result.").arg("retag-log.csv") }
         onAccepted: backend.clearResults()
     }
 
@@ -2456,7 +2553,7 @@ ApplicationWindow {
         background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
         contentItem: Caption {
-            text: qsTr("The lists are cleared and the reader stops. Export the lists first if you need them. Wanddex keeps this inventory's report and scans in the data folder as the previous inventory.")
+            text: qsTr("The lists are cleared and the reader stops. Export the lists first if you need them. Tag Magic keeps this inventory's report and scans in the data folder as the previous inventory.")
         }
         onAccepted: win.inv.discard()
     }
@@ -2476,7 +2573,7 @@ ApplicationWindow {
     Dialog {
         id: helpDialog
         objectName: "help"
-        title: qsTr("Wanddex Help")
+        title: qsTr("Tag Magic Help")
         width: Math.min(740, win.width - 40)
         height: Math.min(680, win.height - 40)
         focus: true
@@ -2501,14 +2598,14 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        {heading: qsTr("Wanddex"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, and Inventory checks shelves against a list from Koha. Both use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
-                        {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the Wanddex folder, next to Wanddex.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to Wanddex.exe.")},
+                        {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, and Inventory checks shelves against a list from Koha. Both use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
+                        {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the TagMagic folder, next to TagMagic.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to TagMagic.exe.")},
                         {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
                         {heading: qsTr("Retagger"), title: true, body: qsTr("Settings → Tag formats sets the barcode rules: length, an optional prefix and the check digit; Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
-                        {heading: qsTr("Convert tags"), body: qsTr("Place one item on the reader (or hold the wand still on its tag) and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Every result is saved in retag-log.csv in the data folder.")},
-                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory needs a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission; Wanddex only reads.")},
-                        {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. Wanddex pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
-                        {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). Wanddex saves every scan as it happens, so you can close it and carry on later.")},
+                        {heading: qsTr("Convert tags"), body: qsTr("Place one item on the reader (or hold the wand still on its tag) and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. Each tag is listed once: reading it again does nothing until you clear the list, except after a failure, which is tried again. If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Every result is saved in retag-log.csv in the data folder.")},
+                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory needs a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission; Tag Magic only reads.")},
+                        {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. Tag Magic pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
+                        {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). Tag Magic saves every scan as it happens, so you can close it and carry on later.")},
                         {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
                         {heading: qsTr("Export"), body: qsTr("Export saves the list you're looking at as a CSV file; Export all lists saves all four into a folder, named after the date, library and location. Filters don't affect exports.")},
                         {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1, Alt+2   Open Retagger or Inventory\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory\nCtrl+B   Type a barcode (Inventory)\nCtrl+F   Filter the lists (Inventory)\nCtrl+E   Export the list you're looking at (Inventory)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+6   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}

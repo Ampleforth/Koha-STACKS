@@ -5,8 +5,8 @@
         <file>gear.svg</file>
         <file>help.svg</file>
         <file>back.svg</file>
-        <file alias="wanddex.png">../../share/wanddex.png</file>
-        <file alias="wanddex.svg">../../share/wanddex.svg</file>
+        <file alias="tagmagic.png">../../share/tagmagic.png</file>
+        <file alias="tagmagic.svg">../../share/tagmagic.svg</file>
         <file alias="retagger.svg">../../share/retagger.svg</file>
         <file alias="inventory.svg">../../share/inventory.svg</file>
     </qresource>

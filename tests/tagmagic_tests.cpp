@@ -19,6 +19,7 @@
 #include "inventory.h"
 #include "inventorydata.h"
 #include "kohaclient.h"
+#include "releaseupdates.h"
 #include "simulatedtransport.h"
 #include "sounds.h"
 #include "station.h"
@@ -62,6 +63,22 @@ QQuickItem *findItem(QQuickItem *root, const QString &name) {
 }
 
 // Runs polls until a tag result arrives.
+// Answer one release check on the fake GitHub API.
+void respondToReleaseCheck(QTcpServer &server, const QByteArray &body, const QByteArray &status = "200 OK") {
+    QTRY_VERIFY(server.hasPendingConnections());
+    auto *socket = server.nextPendingConnection();
+    QByteArray request;
+    QTRY_VERIFY(([&] {
+        request += socket->readAll();
+        return request.endsWith("\r\n\r\n");
+    })());
+    QVERIFY(request.startsWith("GET /repos/Ampleforth/TagMagic/releases/latest "));
+    QVERIFY(!request.toLower().contains("\r\nauthorization:"));
+    socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "
+                  + QByteArray::number(body.size()) + "\r\n\r\n" + body);
+    socket->disconnectFromHost();
+}
+
 QVariantMap pollForResult(Station &station) {
     QSignalSpy finished(&station, &Station::tagFinished);
     for (int i = 0; i < 6 && finished.isEmpty(); ++i)
@@ -123,7 +140,7 @@ private:
     quint16 m_port = 0;
 };
 
-// Koha's REST API, as much of it as Wanddex uses, on a local port.
+// Koha's REST API, as much of it as Tag Magic uses, on a local port.
 class FakeKoha : public QObject {
     Q_OBJECT
 public:
@@ -250,7 +267,7 @@ private:
     QHash<QTcpSocket *, QByteArray> m_buffers;
 };
 
-class WanddexTests : public QObject {
+class TagMagicTests : public QObject {
     Q_OBJECT
 
 private slots:
@@ -468,12 +485,26 @@ private slots:
             QSignalSpy again(&station, &Station::tagFinished);
             station.pollOnce();
             QCOMPARE(again.size(), 0);
-            // Lifted and placed again, it reads as ISO.
+            // Lifted and placed again, it isn't read or listed again.
+            sim->clearTags();
+            station.pollOnce();
+            station.pollOnce();
+            sim->addTag(tag);
+            QCOMPARE(pollForResult(station), QVariantMap());
+            // Clearing the list leaves it quiet while it's on the reader...
+            station.forgetFinished();
+            QCOMPARE(pollForResult(station), QVariantMap());
+            // ...and lifted and placed again, it reads as ISO.
             sim->clearTags();
             station.pollOnce();
             station.pollOnce();
             sim->addTag(tag);
             QCOMPARE(pollForResult(station).value("outcome").toString(), QString("already"));
+            sim->clearTags();
+            station.pollOnce();
+            station.pollOnce();
+            sim->addTag(tag);
+            QCOMPARE(pollForResult(station), QVariantMap());
         }
     }
 
@@ -498,6 +529,13 @@ private slots:
         QCOMPARE(result.value("outcome").toString(), QString("failed"));
         QVERIFY(result.value("message").toString().contains("locked"));
         QCOMPARE(decodeItg16(sim->tags().first().memory, {0x00, 0x10}).has_value(), true);
+        // A failed tag is tried again when it comes back.
+        const auto locked = sim->tags().first();
+        sim->clearTags();
+        station.pollOnce();
+        station.pollOnce();
+        sim->addTag(locked);
+        QCOMPARE(pollForResult(station).value("outcome").toString(), QString("failed"));
         sim->clearTags();
         station.pollOnce();
         station.pollOnce();
@@ -524,6 +562,23 @@ private slots:
         QCOMPARE(result.value("outcome").toString(), QString("readonly"));
         QCOMPARE(sim->tags().first().memory, original.memory);
         QCOMPARE(sim->tags().first().afi, original.afi);
+        sim->clearTags();
+        station.pollOnce();
+        station.pollOnce();
+        sim->addTag(original);
+        QCOMPARE(pollForResult(station), QVariantMap());
+        // Other settings (here the sound) leave finished tags alone...
+        QVariantMap quiet = simulatorSettings({{"writeTags", false}});
+        quiet.insert("sounds", false);
+        station.configure(quiet);
+        QCOMPARE(pollForResult(station), QVariantMap());
+        // ...but after switching writing on, they're handled again the next time they're read.
+        station.configure(simulatorSettings({{"writeTags", true}}));
+        sim->clearTags();
+        station.pollOnce();
+        station.pollOnce();
+        sim->addTag(original);
+        QCOMPARE(pollForResult(station).value("outcome").toString(), QString("converted"));
     }
 
     void stationFinishesInterruptedConversion() {
@@ -669,6 +724,87 @@ private slots:
         QCOMPARE(reloaded.settings().value("busAddress").toString(), QString("01"));
     }
 
+    void migratesOldData() {
+        const auto write = [](const QString &path, const QByteArray &data) {
+            QDir().mkpath(QFileInfo(path).absolutePath());
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(data);
+        };
+        const auto read = [](const QString &path) {
+            QFile file(path);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        // Wanddex wins over Retagger, and brings its inventory along.
+        QTemporaryDir dir;
+        const QDir root(dir.path());
+        write(root.filePath("Wanddex/settings.json"), "{\"from\":\"wanddex\"}");
+        write(root.filePath("Wanddex/retag-log.csv"), "log");
+        write(root.filePath("Wanddex/inventory/report.json"), "report");
+        write(root.filePath("Wanddex/inventory/scans.csv"), "scans");
+        write(root.filePath("Retagger/settings.json"), "{\"from\":\"retagger\"}");
+        const QString folder = root.filePath("TagMagic");
+        Backend::migrateOldData(folder);
+        QCOMPARE(read(folder + "/settings.json"), QByteArray("{\"from\":\"wanddex\"}"));
+        QCOMPARE(read(folder + "/retag-log.csv"), QByteArray("log"));
+        QCOMPARE(read(folder + "/inventory/report.json"), QByteArray("report"));
+        QCOMPARE(read(folder + "/inventory/scans.csv"), QByteArray("scans"));
+        QVERIFY(QFile::exists(root.filePath("Wanddex/settings.json")));
+        // Only once: Tag Magic's own settings are never replaced.
+        write(root.filePath("Wanddex/settings.json"), "{\"from\":\"later\"}");
+        Backend::migrateOldData(folder);
+        QCOMPARE(read(folder + "/settings.json"), QByteArray("{\"from\":\"wanddex\"}"));
+
+        // Without Wanddex, Retagger's settings come across.
+        QTemporaryDir older;
+        write(QDir(older.path()).filePath("Retagger/settings.json"), "{\"from\":\"retagger\"}");
+        const QString fresh = QDir(older.path()).filePath("TagMagic");
+        Backend::migrateOldData(fresh);
+        QCOMPARE(read(fresh + "/settings.json"), QByteArray("{\"from\":\"retagger\"}"));
+        QVERIFY(!QFile::exists(fresh + "/inventory"));
+    }
+
+    void checksForNewReleases() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        ReleaseUpdates updates(QUrl(QString("http://127.0.0.1:%1/repos/Ampleforth/TagMagic/releases/latest")
+                                        .arg(server.serverPort())));
+        QCOMPARE(updates.version(), QString(TAGMAGIC_VERSION));
+        updates.check();
+        QVERIFY(updates.checking());
+        respondToReleaseCheck(server, "{\"tag_name\":\"v999.10.0\",\"html_url\":\"https://example.invalid/other-project\"}");
+        QTRY_VERIFY(!updates.checking());
+        QCOMPARE(updates.latestVersion(), QString("999.10.0"));
+        QCOMPARE(updates.releaseUrl(), QUrl("https://github.com/Ampleforth/TagMagic/releases/tag/v999.10.0"));
+        QCOMPARE(updates.status(), QString("Tag Magic 999.10.0 is available."));
+
+        for (const QByteArray &tag : {updates.version().toUtf8(), QByteArray("v0.0.0")}) {
+            updates.check();
+            respondToReleaseCheck(server, "{\"tag_name\":\"" + tag + "\"}");
+            QTRY_VERIFY(!updates.checking());
+            QVERIFY(updates.releaseUrl().isEmpty());
+            QCOMPARE(updates.status(), QString("Tag Magic is up to date."));
+        }
+
+        updates.check();
+        respondToReleaseCheck(server, "{\"tag_name\":\"v999.10.0-beta.1\",\"prerelease\":true}");
+        QTRY_VERIFY(!updates.checking());
+        QVERIFY(updates.releaseUrl().isEmpty());
+
+        // A private repository (or one with no releases yet) answers 404.
+        updates.check();
+        respondToReleaseCheck(server, "{}", "404 Not Found");
+        QTRY_VERIFY(!updates.checking());
+        QVERIFY(updates.releaseUrl().isEmpty());
+        QCOMPARE(updates.status(), QString("No public release was found on GitHub."));
+
+        updates.check();
+        respondToReleaseCheck(server, "{}");
+        QTRY_VERIFY(!updates.checking());
+        QVERIFY(updates.releaseUrl().isEmpty());
+        QCOMPARE(updates.status(), QString("GitHub returned an unrecognized release version."));
+    }
+
     void backendSavesConnectionReport() {
         QTemporaryDir dir;
         Backend backend(dir.path(), true);
@@ -782,7 +918,7 @@ private slots:
         KohaClient client;
         client.setPacing(0, 10);
         client.setPageSize(2);
-        client.setConfig({koha.url() + "/cgi-bin/koha/mainpage.pl", "wanddex-test", "s3cret+/= &x"});
+        client.setConfig({koha.url() + "/cgi-bin/koha/mainpage.pl", "tagmagic-test", "s3cret+/= &x"});
         QCOMPARE(client.config().baseUrl, koha.url());
 
         QList<inventory::Item> items;
@@ -840,7 +976,7 @@ private slots:
         QVERIFY(tested.first().at(1).toString().contains("2 libraries"));
         KohaClient wrong;
         wrong.setPacing(0, 10);
-        wrong.setConfig({koha.url(), "wanddex-test", "s3cret"});
+        wrong.setConfig({koha.url(), "tagmagic-test", "s3cret"});
         QSignalSpy refused(&wrong, &KohaClient::tested);
         wrong.test();
         QTRY_VERIFY_WITH_TIMEOUT(!refused.isEmpty(), 10000);
@@ -955,12 +1091,16 @@ private slots:
         QTemporaryDir dir;
         Backend backend(dir.path(), true);
         QStringList warnings;
+        // Never asked to check here, so it never goes online. Made before the
+        // engine, so it outlives the window's bindings.
+        ReleaseUpdates updates(QUrl("http://127.0.0.1:9/repos/Ampleforth/TagMagic/releases/latest"));
         QQmlApplicationEngine engine;
         connect(&engine, &QQmlApplicationEngine::warnings, this, [&](const QList<QQmlError> &list) {
             for (const auto &error : list)
                 warnings.append(error.toString());
         });
         engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("updates", &updates);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -978,10 +1118,22 @@ private slots:
         QVERIFY(settings);
         QMetaObject::invokeMethod(settings, "edit", Q_ARG(QVariant, 0));
         QTRY_VERIFY(settings->property("opened").toBool());
+        // About: the license heading is centered, and the repository is linked.
+        QMetaObject::invokeMethod(settings, "edit", Q_ARG(QVariant, 7));
+        auto *heading = findItem(window->contentItem(), "gplLicenseHeading");
+        QVERIFY(heading);
+        QCOMPARE(heading->property("text").toString(), QString("GNU GENERAL PUBLIC LICENSE"));
+        QCOMPARE(heading->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
+        auto *link = findItem(window->contentItem(), "projectLink");
+        QVERIFY(link);
+        QCOMPARE(link->property("repository").toUrl(), QUrl("https://www.github.com/Ampleforth/TagMagic"));
+        QVERIFY(!findItem(window->contentItem(), "releaseNotice")->isVisible());
         QMetaObject::invokeMethod(settings, "close");
         QTRY_VERIFY(!settings->property("opened").toBool());
 
         // Inventory: pull the demo report through the form and scan an item.
+        // The converted tag leaves the reader first, so it isn't scanned too.
+        backend.simulate("clear");
         backend.openPage("inventory");
         Inventory *inv = backend.inventory();
         auto *pull = window->findChild<QObject *>("pullDialog");
@@ -1022,5 +1174,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(WanddexTests)
-#include "wanddex_tests.moc"
+QTEST_MAIN(TagMagicTests)
+#include "tagmagic_tests.moc"

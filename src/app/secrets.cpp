@@ -23,7 +23,7 @@ QString protect(const QString &secret) {
     QByteArray plain = secret.toUtf8();
     DATA_BLOB in{DWORD(plain.size()), reinterpret_cast<BYTE *>(plain.data())};
     DATA_BLOB out{};
-    if (CryptProtectData(&in, L"Wanddex", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) {
+    if (CryptProtectData(&in, L"Tag Magic", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)) {
         const QByteArray sealed(reinterpret_cast<const char *>(out.pbData), int(out.cbData));
         LocalFree(out.pbData);
         return Prefix + QString::fromLatin1(sealed.toBase64());

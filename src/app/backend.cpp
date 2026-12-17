@@ -48,19 +48,32 @@ bool isHexByte(const QString &text) {
     return pattern.match(text.trimmed()).hasMatch();
 }
 
-// Wanddex was called Retagger: bring its settings and log across once, from
-// the Retagger folder next to the default data folder.
-void migrateFromRetagger(const QString &dataFolder) {
-    const QDir folder(dataFolder);
-    const QDir old(folder.absoluteFilePath(QStringLiteral("../Retagger")));
-    if (QFileInfo::exists(folder.filePath("settings.json")) || !QFileInfo::exists(old.filePath("settings.json")))
-        return;
-    QDir().mkpath(dataFolder);
-    for (const char *name : {"settings.json", "retag-log.csv"})
-        QFile::copy(old.filePath(QLatin1String(name)), folder.filePath(QLatin1String(name)));
-}
-
 } // namespace
+
+// Tag Magic was called Wanddex, and before that Retagger: the first time it
+// opens, bring the newest one's settings, log and inventory in progress
+// across from the folder next to its own. The old folder is left as it was.
+void Backend::migrateOldData(const QString &dataFolder) {
+    const QDir folder(dataFolder);
+    if (QFileInfo::exists(folder.filePath("settings.json")))
+        return;
+    for (const char *name : {"Wanddex", "Retagger"}) {
+        // Cleaned, because "TagMagic/.." doesn't resolve before TagMagic exists.
+        const QDir old(QDir::cleanPath(folder.absoluteFilePath(QStringLiteral("../") + QLatin1String(name))));
+        if (!QFileInfo::exists(old.filePath("settings.json")))
+            continue;
+        QDir().mkpath(dataFolder);
+        for (const char *file : {"settings.json", "retag-log.csv"})
+            QFile::copy(old.filePath(QLatin1String(file)), folder.filePath(QLatin1String(file)));
+        const QDir inventory(old.filePath("inventory"));
+        if (inventory.exists()) {
+            QDir().mkpath(folder.filePath("inventory"));
+            for (const QString &file : inventory.entryList(QDir::Files))
+                QFile::copy(inventory.filePath(file), folder.filePath("inventory/" + file));
+        }
+        return;
+    }
+}
 
 QVariantMap Backend::defaultSettings() {
 #if defined(Q_OS_WIN)
@@ -112,7 +125,7 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
                                         : dataFolder),
       m_demo(demo), m_settings(defaultSettings()), m_sounds(new Sounds(this)) {
     if (dataFolder.isEmpty())
-        migrateFromRetagger(m_dataFolder);
+        migrateOldData(m_dataFolder);
     QFile file(QDir(m_dataFolder).filePath("settings.json"));
     if (file.open(QIODevice::ReadOnly)) {
         const QVariantMap saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
@@ -210,8 +223,8 @@ QString Backend::libraryLocation() const { return FeusbTransport::libraryLocatio
 QString Backend::logFile() const { return QDir::toNativeSeparators(QDir(m_dataFolder).filePath("retag-log.csv")); }
 
 QString Backend::version() const {
-#ifdef WANDDEX_VERSION
-    return QStringLiteral(WANDDEX_VERSION);
+#ifdef TAGMAGIC_VERSION
+    return QStringLiteral(TAGMAGIC_VERSION);
 #else
     return QStringLiteral("dev");
 #endif
@@ -224,10 +237,10 @@ QString Backend::licenseText() const {
     return QString::fromUtf8(license.readAll());
 }
 
-// Next to Wanddex.exe when that folder is writable (the portable folder on a
+// Next to TagMagic.exe when that folder is writable (the portable folder on a
 // USB drive), so the report travels with the app; otherwise the data folder.
 QString Backend::saveReport(const QString &report) const {
-    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("WANDDEX_TEST")
+    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("TAGMAGIC_TEST")
         ? QStringList{m_dataFolder}
         : QStringList{QCoreApplication::applicationDirPath(), m_dataFolder};
     for (const QString &folder : folders) {
@@ -471,6 +484,8 @@ void Backend::appendLog(const QVariantMap &result) {
 }
 
 void Backend::clearResults() {
+    // A fresh list: tags read again show up again.
+    QMetaObject::invokeMethod(m_station, &Station::forgetFinished, Qt::QueuedConnection);
     m_results.clear();
     for (auto it = m_counts.begin(); it != m_counts.end(); ++it)
         it.value() = 0;

@@ -33,7 +33,7 @@ int frameLength(const QByteArray &bytes);
 std::optional<Frame> parseResponse(const QByteArray &bytes, QString *error = nullptr);
 std::optional<Frame> parseRequest(const QByteArray &bytes, QString *error = nullptr);
 
-// Commands and status codes used by Wanddex.
+// Commands and status codes used by Tag Magic.
 enum Command : quint8 {
     SoftwareVersion = 0x65,
     RfReset = 0x69,

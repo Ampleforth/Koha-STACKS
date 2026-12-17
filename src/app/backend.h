@@ -47,6 +47,7 @@ public:
     ~Backend() override;
 
     static QVariantMap defaultSettings();
+    static void migrateOldData(const QString &dataFolder);
 
     QString themeId() const { return m_settings.value("theme").toString(); }
     QVariantList themes() const;

@@ -1,19 +1,19 @@
 param (
-    [string]$Executable = "build/Release/Wanddex.exe",
+    [string]$Executable = "build/Release/TagMagic.exe",
     [string]$Output = "dist",
     # Optional: FEIG's 64-bit feusb.dll to include. It is FEIG's file, so it
-    # is never committed; without it, copy it next to Wanddex.exe yourself.
+    # is never committed; without it, copy it next to TagMagic.exe yourself.
     [string]$FeusbDll = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(wanddex VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(tagmagic VERSION ([0-9.]+)').Matches[0].Groups[1].Value
 $outputPath = [IO.Path]::GetFullPath($Output)
-$package = Join-Path $outputPath "Wanddex"
+$package = Join-Path $outputPath "TagMagic"
 if (Test-Path $package) { throw "Choose a fresh package output directory." }
 New-Item -ItemType Directory -Path $package | Out-Null
-$app = Join-Path $package "Wanddex.exe"
+$app = Join-Path $package "TagMagic.exe"
 Copy-Item $Executable $app
 & windeployqt --release --no-compiler-runtime --qmldir "$root/src" $app
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed." }
@@ -46,7 +46,7 @@ function Test-X64([string]$path) {
         return $reader.ReadUInt32() -eq 0x00004550 -and $reader.ReadUInt16() -eq 0x8664
     } finally { $reader.Dispose() }
 }
-if (-not (Test-X64 $app)) { throw "Wanddex.exe is not a Windows x64 executable." }
+if (-not (Test-X64 $app)) { throw "TagMagic.exe is not a Windows x64 executable." }
 if ($FeusbDll) {
     if (-not (Test-X64 $FeusbDll)) { throw "$FeusbDll is not the 64-bit feusb.dll." }
     Copy-Item $FeusbDll (Join-Path $package "feusb.dll")
@@ -57,14 +57,14 @@ foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "Qt6Network.dll
     if (-not (Test-Path (Join-Path $package $file))) { throw "The package is missing $file." }
 }
 
-Copy-Item LICENSE (Join-Path $package "LICENSE-Wanddex.txt")
+Copy-Item LICENSE (Join-Path $package "LICENSE-TagMagic.txt")
 Copy-Item THIRD-PARTY-NOTICES (Join-Path $package "THIRD-PARTY-NOTICES.txt")
 foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }
-"@echo off`r`nstart `"`" `"%~dp0Wanddex.exe`" --demo`r`n" | Set-Content (Join-Path $package "Wanddex demo (no reader or Koha).cmd") -Encoding ascii -NoNewline
+"@echo off`r`nstart `"`" `"%~dp0TagMagic.exe`" --demo`r`n" | Set-Content (Join-Path $package "Tag Magic demo (no reader or Koha).cmd") -Encoding ascii -NoNewline
 @"
-Wanddex $version for Windows x64
+Tag Magic $version for Windows x64
 
 Library RFID tools for FEIG HF readers: USB readers (ID MR103, ID ISC.MR102
 and similar) or network readers such as the ID ISC.PRH200 wand.
@@ -77,9 +77,9 @@ and similar) or network readers such as the ID ISC.PRH200 wand.
 Reader setup
 1. Install FEIG's USB driver for HF readers (setup_feigidusb, v3.26 or later).
 2. Copy the 64-bit feusb.dll (v6 or later) from that driver package into this
-   folder, next to Wanddex.exe. Wanddex also finds it on PATH.
+   folder, next to TagMagic.exe. Tag Magic also finds it on PATH.
 3. Close other programs that use the reader (returns machine software,
-   ISOStart), then open Wanddex.exe.
+   ISOStart), then open TagMagic.exe.
 
 For a PRH200 wand: put it in ISO Host Mode with ISOStart, then choose
 FEIG network reader in Settings > Reader and enter its IP address and port
@@ -89,18 +89,19 @@ Koha setup (Inventory)
 In Koha, create an API key for a staff user with the catalogue permission
 (the user's page > More > Manage API keys; the RESTOAuth2ClientCredentials
 system preference must be on). Enter the staff interface's address, the
-client ID and the secret in Settings > Koha. Wanddex only reads from Koha.
+client ID and the secret in Settings > Koha. Tag Magic only reads from Koha.
 
 Keep the DLLs and subfolders with the executable; the folder can live
 anywhere, including a USB drive. Settings, retag-log.csv and the inventory in
-progress are stored for the current user in %LOCALAPPDATA%\Wanddex; the Koha
-secret is encrypted for that Windows user. Settings and the log from Retagger
-0.2 are copied over the first time Wanddex opens.
+progress are stored for the current user in %LOCALAPPDATA%\TagMagic; the Koha
+secret is encrypted for that Windows user. The first time Tag Magic opens, it
+copies the settings, log and inventory in progress from Wanddex 0.3 (or the
+settings and log from Retagger 0.2).
 
 To look around without a reader or Koha, open
-"Wanddex demo (no reader or Koha).cmd".
+"Tag Magic demo (no reader or Koha).cmd".
 
-Wanddex is licensed under GPLv3 (LICENSE-Wanddex.txt).
+Tag Magic is licensed under GPLv3 (LICENSE-TagMagic.txt).
 Qt 6.8.3 is dynamically linked under LGPL v3.
 Corresponding Qt source, including Qt Base, Declarative, and SVG:
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
@@ -140,6 +141,6 @@ $unexpected = Get-ChildItem $package -Recurse -File | Where-Object {
 }
 if ($unexpected) { throw "Unexpected local data in the portable package." }
 if (-not $FeusbDll -and (Test-Path (Join-Path $package "feusb.dll"))) { throw "feusb.dll was not requested." }
-$archive = Join-Path $outputPath "Wanddex-$version-Windows-x64.zip"
+$archive = Join-Path $outputPath "TagMagic-$version-Windows-x64.zip"
 Compress-Archive -Path $package -DestinationPath $archive
 Get-FileHash -Algorithm SHA256 $archive

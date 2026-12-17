@@ -7,6 +7,7 @@
 
 #include <QFile>
 #include <QHash>
+#include <QSet>
 #include <QObject>
 #include <QTimer>
 #include <QVariantMap>
@@ -41,6 +42,8 @@ public slots:
     void simulateItem(const QString &itemId);
     // Forget the item IDs read this session, so every tag is read again.
     void forgetScans();
+    // Retagger: let tags finished this session show up again.
+    void forgetFinished();
     void shutdown();
 
 signals:
@@ -88,6 +91,7 @@ private:
     QByteArray m_lastResponse;
     QHash<QByteArray, int> m_handled;         // UID -> polls since last seen
     QHash<QByteArray, int> m_attempts;        // UID -> failed attempts so far
+    QSet<QByteArray> m_finished;              // Retagger: UIDs done this session (any outcome but failed)
     Converter m_converter;
     QHash<QByteArray, QVariantMap> m_scanned; // UID -> what an inventory read found
     int m_simulatedSerial = 0;

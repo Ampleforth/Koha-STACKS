@@ -5,7 +5,7 @@
 #include <QString>
 #include <optional>
 
-// The legacy library tag layouts Wanddex reads (ITG 16 and Tech Logic Item)
+// The legacy library tag layouts Tag Magic reads (ITG 16 and Tech Logic Item)
 // and ISO 28560-2, the layout it writes. Memory is always in tag order: byte 0
 // is the first byte of block 0 as ISO 15693 numbers it.
 namespace tags {

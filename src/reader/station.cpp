@@ -74,6 +74,23 @@ StationSettings StationSettings::fromMap(const QVariantMap &map) {
     return s;
 }
 
+namespace {
+
+// Settings that change what Retagger does to a tag: tags it already finished
+// are handled again under new ones.
+bool sameConversion(const StationSettings &a, const StationSettings &b) {
+    const tags::DecodeSettings &x = a.decode;
+    const tags::DecodeSettings &y = b.decode;
+    return a.writeTags == b.writeTags && a.reverseBlockBytes == b.reverseBlockBytes
+        && a.ownerInstitution == b.ownerInstitution && a.afiMode == b.afiMode && a.afiSecured == b.afiSecured
+        && a.afiLoan == b.afiLoan && x.itg16 == y.itg16 && x.itgHeaders == y.itgHeaders && x.techLogic == y.techLogic
+        && x.techLogicLayout == y.techLogicLayout && x.finalCharacter == y.finalCharacter
+        && x.rules.length == y.rules.length && x.rules.prefix == y.rules.prefix
+        && x.rules.checkDigit == y.rules.checkDigit;
+}
+
+} // namespace
+
 Station::Station(QObject *parent) : QObject(parent) {
     m_poll.setSingleShot(true);
     connect(&m_poll, &QTimer::timeout, this, &Station::pollOnce);
@@ -99,7 +116,7 @@ void Station::configure(const QVariantMap &map) {
         m_reader.reset();
         if (m_settings.reader == u"simulator") {
             auto simulated = std::make_unique<SimulatedTransport>();
-            simulated->setLatency(qEnvironmentVariableIsSet("WANDDEX_TEST") ? 0 : 12);
+            simulated->setLatency(qEnvironmentVariableIsSet("TAGMAGIC_TEST") ? 0 : 12);
             m_transport = std::move(simulated);
         } else if (m_settings.reader == u"tcp") {
             m_transport = std::make_unique<TcpTransport>(m_settings.networkHost, m_settings.networkPort);
@@ -123,6 +140,8 @@ void Station::configure(const QVariantMap &map) {
         m_attempts.clear();
         m_scanned.clear();
     }
+    if (!sameConversion(previous, m_settings))
+        m_finished.clear();
     if (auto *simulated = simulator())
         simulated->setReverseBlockBytes(true);
     if (previous.address != m_settings.address || previous.reader != m_settings.reader)
@@ -265,8 +284,8 @@ void Station::closeReader(const QString &state, const QString &text) {
 
 void Station::testConnection() {
     QStringList report;
-    report << tr("Wanddex %1 connection test, %2")
-                  .arg(QStringLiteral(WANDDEX_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
+    report << tr("Tag Magic %1 connection test, %2")
+                  .arg(QStringLiteral(TAGMAGIC_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
     report << tr("Reader: %1").arg(m_settings.reader == u"simulator" ? tr("simulated")
                                    : m_settings.reader == u"tcp"     ? tr("FEIG network reader (TCP)")
                                                                      : tr("FEIG USB (feusb.dll)"));
@@ -352,6 +371,11 @@ void Station::forgetScans() {
     m_attempts.clear();
 }
 
+void Station::forgetFinished() {
+    // Tags still on the reader stay quiet until they're lifted.
+    m_finished.clear();
+}
+
 void Station::logExchange(const QByteArray &request, const QByteArray &response, const QString &error) {
     m_lastRequest = request;
     m_lastResponse = response;
@@ -410,8 +434,11 @@ void Station::pollOnce() {
             ++it;
     }
 
+    const bool retagging = m_settings.task != u"inventory";
     for (const auto &tag : *found) {
-        if (m_handled.contains(tag.uid)) {
+        // Retagger already finished this tag: the wand passing over it again
+        // changes nothing, so it isn't read or reported again.
+        if (m_handled.contains(tag.uid) || (retagging && m_finished.contains(tag.uid))) {
             m_handled[tag.uid] = 0;
             continue;
         }
@@ -428,6 +455,8 @@ void Station::pollOnce() {
         result.remove("retry");
         m_attempts.remove(tag.uid);
         m_handled.insert(tag.uid, 0);
+        if (retagging && result.value("outcome").toString() != u"failed")
+            m_finished.insert(tag.uid);
         emit tagFinished(result);
     }
     emit phaseChanged(QStringLiteral("idle"), {});
