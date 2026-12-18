@@ -122,6 +122,8 @@ QVariantMap Backend::defaultSettings() {
         {"inventoryTick", true},
         {"kohaUpdateLastSeen", false},
         {"shelfRightToLeft", false},
+        // Off: many libraries tag items before they're catalogued.
+        {"writerLookup", false},
     };
     settings.insert(inventory::Rules::defaults());
     return settings;
@@ -171,6 +173,8 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
             record(result);
         else if (m_page == u"inspector")
             recordInspection(result);
+        else if (m_page == u"writer")
+            m_writer->handleTag(result);
     });
     connect(m_station, &Station::connectionTested, this,
             [this](bool, const QString &summary, const QString &report) {
@@ -185,6 +189,12 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
 
     m_inventory = new Inventory(m_dataFolder, m_demo, this);
     m_shelf = new Inventory(m_dataFolder, m_demo, this, Inventory::Mode::ShelfOrder);
+    m_writer = new TagWriter(m_dataFolder, m_demo, this);
+    connect(m_writer, &TagWriter::stationChanged, this, [this] {
+        if (m_page == u"writer")
+            configureStation();
+    });
+    connect(m_writer, &TagWriter::tagHandled, this, &Backend::writerHandled);
     configureInventory();
     connect(m_inventory, &Inventory::scanned, this, &Backend::inventoryScanned);
     connect(m_shelf, &Inventory::scanned, this, &Backend::shelfScanned);
@@ -226,7 +236,12 @@ QVariantMap Backend::settings() const {
 
 QVariantMap Backend::effectiveSettings() const {
     QVariantMap settings = m_settings;
-    settings.insert("task", pageInventory() ? "inventory" : m_page == u"inspector" ? "inspect" : "retag");
+    settings.insert("task", pageInventory()            ? "inventory"
+                            : m_page == u"inspector" ? "inspect"
+                            : m_page == u"writer"    ? "write"
+                                                     : "retag");
+    if (m_page == u"writer")
+        settings.insert(m_writer->stationSettings());
     // The security check needs each tag's AFI; Shelf Order sweeps faster without.
     settings.insert("readAfi", m_page == u"inventory" && m_settings.value("problemSecurity").toBool());
     settings.remove("kohaClientSecret");
@@ -301,10 +316,12 @@ void Backend::configureInventory() {
     settings.insert("kohaClientSecret", secrets::unprotect(m_settings.value("kohaClientSecret").toString()));
     m_inventory->configure(settings);
     m_shelf->configure(settings);
+    m_writer->configure(settings);
 }
 
 void Backend::openPage(const QString &page) {
-    if (page != u"home" && page != u"retagger" && page != u"inventory" && page != u"shelforder" && page != u"inspector")
+    if (page != u"home" && page != u"retagger" && page != u"inventory" && page != u"shelforder" && page != u"inspector"
+        && page != u"writer")
         return;
     if (page == m_page)
         return;
@@ -321,7 +338,8 @@ void Backend::openPage(const QString &page) {
 void Backend::startForPage() {
     if (!m_settings.value("autoStart").toBool())
         return;
-    if (m_page == u"retagger" || m_page == u"inspector" || (pageInventory() && pageInventory()->state() == u"ready"))
+    if (m_page == u"retagger" || m_page == u"inspector" || m_page == u"writer"
+        || (pageInventory() && pageInventory()->state() == u"ready"))
         start();
 }
 
@@ -446,6 +464,17 @@ void Backend::setWriteTags(bool write) {
     configureStation();
 }
 
+void Backend::setWriterLookup(bool on) {
+    if (on == m_settings.value("writerLookup").toBool())
+        return;
+    QVariantMap next = m_settings;
+    next.insert("writerLookup", on);
+    writeSettings(next);
+    m_settings = next;
+    emit settingsChanged();
+    configureInventory();
+}
+
 void Backend::start() {
     QMetaObject::invokeMethod(m_station, &Station::start, Qt::QueuedConnection);
 }
@@ -508,6 +537,19 @@ void Backend::record(const QVariantMap &result) {
     } else {
         playSound(QStringLiteral("error"));
     }
+}
+
+void Backend::writerHandled(const QVariantMap &result) {
+    if (!m_settings.value("sounds").toBool())
+        return;
+    const QString outcome = result.value("outcome").toString();
+    if (outcome == u"written")
+        playSound(QStringLiteral("success"));
+    else if (outcome == u"failed")
+        playSound(QStringLiteral("error"));
+    else if (m_settings.value("noticeSound").toBool() || outcome == u"occupied")
+        // A tag that holds other data waits for a decision, so it always sounds.
+        playSound(QStringLiteral("notice"));
 }
 
 void Backend::recordInspection(const QVariantMap &result) {

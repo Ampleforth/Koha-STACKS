@@ -31,6 +31,7 @@
 #include "taginspection.h"
 #include "tcptransport.h"
 #include "tagformats.h"
+#include "tagwriter.h"
 
 using namespace tags;
 
@@ -249,6 +250,13 @@ private:
             const QString q = query.queryItemValue("q", QUrl::FullyDecoded);
             filters << q;
             embeds << QString::fromUtf8(headers.value("x-koha-embed"));
+            if (const QJsonValue barcode = QJsonDocument::fromJson(q.toUtf8()).object().value("external_id"); barcode.isString()) {
+                QJsonArray matches;
+                for (const QJsonObject &item : std::as_const(items))
+                    if (item.value("external_id") == barcode)
+                        matches.append(item);
+                return send(socket, 200, matches);
+            }
             qint64 after = 0;
             for (const QJsonValue &part : QJsonDocument::fromJson(q.toUtf8()).object().value("-and").toArray())
                 after = qMax(after, part.toObject().value("item_id").toObject().value(">").toInteger());
@@ -711,7 +719,8 @@ private slots:
             QCOMPARE(after.afi, before.afi);
             QCOMPARE(after.dsfid, before.dsfid);
         }
-        // Only an explicit "retag" writes.
+        // Only an explicit "retag" or "write" writes.
+        QCOMPARE(StationSettings::fromMap({{"task", "write"}}).task, QString("write"));
         QCOMPARE(StationSettings::fromMap({{"task", "inspect"}}).task, QString("inspect"));
         QCOMPARE(StationSettings::fromMap({{"task", "something new"}}).task, QString("inspect"));
         QCOMPARE(StationSettings::fromMap({{"task", "inventory"}}).task, QString("inventory"));
@@ -961,6 +970,115 @@ private slots:
         const QVariantMap converted = pollForResult(station);
         QCOMPARE(converted.value("outcome").toString(), QString("converted"));
         QCOMPARE(converted.value("message").toString(), QString("Converted to ISO 28560-2."));
+    }
+
+    // Tag Writer: with no barcode a tag is only read; a barcode goes on the
+    // blank tag on the reader, and on that one tag only.
+    void writerWritesBlankTags() {
+        auto settings = [](QVariantMap extra = {}) {
+            extra.insert("task", "write");
+            return simulatorSettings(extra);
+        };
+        const QString next = QStringLiteral("3123400012346") + checkDigitFor("3123400012346");
+        Station station;
+        station.configure(settings());
+        auto *sim = station.simulator();
+        const auto blank = SimulatedTransport::makeTag("blank", 41);
+        sim->addTag(blank);
+        QVariantMap result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("read"));
+        QCOMPARE(result.value("from").toString(), QString("blank"));
+        QCOMPARE(result.value("message").toString(), QString("The tag is blank."));
+        QCOMPARE(sim->tags().first().memory, blank.memory);
+
+        station.configure(settings({{"writeItemId", Barcode}, {"writeJob", 1}}));
+        result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("written"));
+        QCOMPARE(result.value("job").toInt(), 1);
+        QCOMPARE(result.value("itemId").toString(), Barcode);
+        QCOMPARE(result.value("message").toString(), QString("Written as ISO 28560-2."));
+        auto tag = sim->tags().first();
+        QCOMPARE(decodeIso28560(tag.memory)->itemId, Barcode);
+        QCOMPARE(tag.dsfid, IsoDsfid);
+        QCOMPARE(tag.afi, quint8(0x07));
+
+        // The next barcode leaves the written tag alone while it's still on the reader.
+        station.configure(settings({{"writeItemId", next}, {"writeJob", 2}}));
+        QVERIFY(pollForResult(station).isEmpty());
+        QCOMPARE(decodeIso28560(sim->tags().first().memory)->itemId, Barcode);
+        // The next tag gets it, and the one after that is only read.
+        sim->clearTags();
+        sim->addTag(SimulatedTransport::makeTag("blank", 42));
+        result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("written"));
+        QCOMPARE(decodeIso28560(sim->tags().first().memory)->itemId, next);
+        sim->clearTags();
+        const auto third = SimulatedTransport::makeTag("blank", 43);
+        sim->addTag(third);
+        result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("read"));
+        QCOMPARE(sim->tags().first().memory, third.memory);
+    }
+
+    void writerAsksBeforeOverwriting() {
+        auto settings = [](QVariantMap extra) {
+            extra.insert("task", "write");
+            return simulatorSettings(extra);
+        };
+        const QString other = QStringLiteral("3123400099999") + checkDigitFor("3123400099999");
+        Station station;
+        station.configure(settings({{"writeItemId", Barcode}, {"writeJob", 1}}));
+        auto *sim = station.simulator();
+        const auto itg = tagWith(encodeItg16(other, 0x00));
+        sim->addTag(itg);
+        QVariantMap result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("occupied"));
+        QCOMPARE(result.value("oldItemId").toString(), other);
+        QCOMPARE(result.value("message").toString(), QString("The tag holds item %1 (ITG 16).").arg(other));
+        QCOMPARE(sim->tags().first().memory, itg.memory);
+
+        // Overwriting is allowed for that tag only.
+        station.configure(settings({{"writeItemId", Barcode}, {"writeJob", 1}, {"overwriteUid", result.value("uid")}}));
+        result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("written"));
+        QCOMPARE(result.value("from").toString(), QString("itg16"));
+        QCOMPARE(decodeIso28560(sim->tags().first().memory)->itemId, Barcode);
+
+        // A tag that holds the barcode already is done without writing. (The
+        // same UID: the written tag must be seen gone first.)
+        sim->clearTags();
+        station.pollOnce();
+        station.pollOnce();
+        station.configure(settings({{"writeItemId", Barcode}, {"writeJob", 2}}));
+        auto iso = tagWith(encodeIso28560(Barcode, {}), 0x07);
+        iso.dsfid = IsoDsfid;
+        sim->addTag(iso);
+        result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("already"));
+        QCOMPARE(result.value("message").toString(), QString("The tag already holds item %1.").arg(Barcode));
+
+        // Two tags on the reader: nothing is written until one is taken away.
+        sim->clearTags();
+        station.configure(settings({{"writeItemId", other}, {"writeJob", 3}}));
+        const auto first = SimulatedTransport::makeTag("blank", 44);
+        const auto second = SimulatedTransport::makeTag("blank", 45);
+        sim->addTag(first);
+        sim->addTag(second);
+        QVERIFY(pollForResult(station).isEmpty());
+        QCOMPARE(sim->tags().at(0).memory, first.memory);
+        QCOMPARE(sim->tags().at(1).memory, second.memory);
+        sim->clearTags();
+        sim->addTag(second);
+        QCOMPARE(pollForResult(station).value("outcome").toString(), QString("written"));
+
+        // A barcode that breaks the barcode rules is never written.
+        sim->clearTags();
+        station.configure(settings({{"writeItemId", "1234"}, {"writeJob", 4}}));
+        sim->addTag(first);
+        result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("failed"));
+        QVERIFY(result.value("message").toString().contains("4 characters"));
+        QCOMPARE(sim->tags().first().memory, first.memory);
     }
 
     void stationWritesOwnerAndAfi() {
@@ -1290,6 +1408,108 @@ private slots:
         const QString exported = QDir(dir.path()).filePath("export.csv");
         QVERIFY(backend.exportResults(QUrl::fromLocalFile(exported)));
         QVERIFY(QFile::exists(exported));
+    }
+
+    // Tag Writer through the window's backend: the barcode box, the Koha
+    // lookup (off until turned on), writing, overwriting and the log.
+    void tagWriterSession() {
+        QTemporaryDir dir;
+        Backend backend(dir.path(), true);
+        backend.openPage("writer");
+        TagWriter *writer = backend.writer();
+        QVERIFY(!writer->setBarcode("1234"));
+        QVERIFY(writer->problem().contains("4 characters"));
+        QVERIFY(writer->barcode().isEmpty());
+
+        const QString barcode = writer->sampleBarcode();
+        QVERIFY(writer->setBarcode(barcode));
+        QVERIFY(writer->problem().isEmpty());
+        QCOMPARE(writer->barcode(), barcode);
+        QVERIFY(writer->lookup().isEmpty()); // off by default
+        QCOMPARE(backend.settings().value("writerLookup").toBool(), false);
+        backend.setWriterLookup(true);
+        QCOMPARE(writer->lookup().value("state").toString(), QString("found"));
+        const QString title = writer->lookup().value("title").toString();
+        QVERIFY(!title.isEmpty());
+
+        QSignalSpy handled(writer, &TagWriter::tagHandled);
+        backend.simulate("blank");
+        QTRY_VERIFY_WITH_TIMEOUT(!handled.isEmpty(), 5000);
+        QCOMPARE(writer->lastResult().value("outcome").toString(), QString("written"));
+        QCOMPARE(writer->lastResult().value("itemId").toString(), barcode);
+        QCOMPARE(writer->lastResult().value("title").toString(), title);
+        QVERIFY(writer->barcode().isEmpty());
+        QVERIFY(writer->lookup().isEmpty());
+        QCOMPARE(writer->counts().value("written").toInt(), 1);
+
+        // A tag holding other data waits for Overwrite.
+        backend.simulate("clear");
+        const QString second = writer->sampleBarcode();
+        QVERIFY(second != barcode);
+        QVERIFY(writer->setBarcode(second));
+        backend.simulate("itg16");
+        QTRY_VERIFY_WITH_TIMEOUT(!writer->occupied().isEmpty(), 5000);
+        QCOMPARE(writer->counts().value("written").toInt(), 1);
+        writer->overwrite();
+        QTRY_COMPARE_WITH_TIMEOUT(writer->counts().value("written").toInt(), 2, 5000);
+        QCOMPARE(writer->lastResult().value("from").toString(), QString("itg16"));
+        QCOMPARE(writer->lastResult().value("itemId").toString(), second);
+
+        // Turned off again, the next barcode isn't looked up, and the choice is kept.
+        backend.setWriterLookup(false);
+        QVERIFY(writer->setBarcode(writer->sampleBarcode()));
+        QVERIFY(writer->lookup().isEmpty());
+        writer->cancelBarcode();
+        QVERIFY(writer->barcode().isEmpty());
+        QFile saved(QDir(dir.path()).filePath("settings.json"));
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QVERIFY(saved.readAll().contains("\"writerLookup\": false"));
+
+        QFile log(QDir(dir.path()).filePath("tag-writer-log.csv"));
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        const QStringList lines = QString::fromUtf8(log.readAll()).split('\n', Qt::SkipEmptyParts);
+        QCOMPARE(lines.size(), 3);
+        QVERIFY(lines[0].startsWith("time,uid,item_id,title"));
+        QVERIFY(lines[1].contains(barcode) && lines[1].contains(title) && lines[1].contains("written"));
+        const QString exported = QDir(dir.path()).filePath("written.csv");
+        QVERIFY(writer->exportResults(QUrl::fromLocalFile(exported)));
+        QVERIFY(QFile::exists(exported));
+    }
+
+    // Tag Writer's lookup asks Koha for the barcode, and says when Koha
+    // doesn't know it.
+    void tagWriterLooksUpKoha() {
+        FakeKoha koha;
+        koha.items = {FakeKoha::item(7, Barcode, "FIC BAKER")};
+        QTemporaryDir dir;
+        TagWriter writer(dir.path());
+        QVariantMap settings = Backend::defaultSettings();
+        settings.insert("kohaUrl", koha.url());
+        settings.insert("kohaClientId", "tagmagic-test");
+        settings.insert("kohaClientSecret", "secret");
+        settings.insert("writerLookup", true);
+        writer.configure(settings);
+        writer.koha()->setPacing(0, 10);
+        QVERIFY(writer.setBarcode(Barcode));
+        QCOMPARE(writer.lookup().value("state").toString(), QString("looking"));
+        QTRY_COMPARE_WITH_TIMEOUT(writer.lookup().value("state").toString(), QString("found"), 5000);
+        QCOMPARE(writer.lookup().value("title").toString(), QString("The Quiet Harbor: a novel"));
+        QCOMPARE(writer.lookup().value("callNumber").toString(), QString("FIC BAKER"));
+        QVERIFY(koha.filters.last().contains(Barcode));
+
+        const QString unknown = QStringLiteral("3123400099999") + checkDigitFor("3123400099999");
+        QVERIFY(writer.setBarcode(unknown));
+        QTRY_COMPARE_WITH_TIMEOUT(writer.lookup().value("state").toString(), QString("missing"), 5000);
+
+        // Off: Koha isn't asked at all.
+        const int requests = koha.itemRequests;
+        settings.insert("writerLookup", false);
+        writer.configure(settings);
+        QVERIFY(writer.lookup().isEmpty());
+        QVERIFY(writer.setBarcode(Barcode));
+        QTest::qWait(100);
+        QCOMPARE(koha.itemRequests, requests);
+        QVERIFY(writer.lookup().isEmpty());
     }
 
     void inventoryRules() {
@@ -1988,6 +2208,29 @@ private slots:
         QFile savedFile(saved);
         QVERIFY(savedFile.open(QIODevice::ReadOnly));
         QVERIFY(savedFile.readAll().contains(inspected.value("uid").toString().toLatin1()));
+
+        // Tag Writer: a barcode typed into the box goes on the next blank tag.
+        backend.simulate("clear");
+        backend.openPage("writer");
+        QTRY_VERIFY(backend.running());
+        QVERIFY(findItem(window->contentItem(), "writerPage")->isVisible());
+        QVERIFY(!findItem(window->contentItem(), "writerLookup")->property("checked").toBool());
+        auto *writerBox = findItem(window->contentItem(), "writerBarcode");
+        QVERIFY(writerBox);
+        const QString nextBarcode = backend.writer()->sampleBarcode();
+        writerBox->setProperty("text", nextBarcode);
+        QMetaObject::invokeMethod(writerBox, "accepted");
+        QCOMPARE(backend.writer()->barcode(), nextBarcode);
+        QCOMPARE(writerBox->property("text").toString(), QString());
+        auto *writerHeadline = findItem(window->contentItem(), "writerHeadline");
+        QVERIFY(writerHeadline);
+        QTRY_COMPARE(writerHeadline->property("text").toString(), QString("Place the item's tag on the reader"));
+        QSignalSpy written(backend.writer(), &TagWriter::tagHandled);
+        backend.simulate("blank");
+        QTRY_VERIFY_WITH_TIMEOUT(!written.isEmpty(), 5000);
+        QTRY_COMPARE(writerHeadline->property("text").toString(), QString("Written"));
+        QCOMPARE(findItem(window->contentItem(), "writerItemId")->property("text").toString(), nextBarcode);
+        QCOMPARE(findItem(window->contentItem(), "writerList")->property("count").toInt(), 1);
         backend.openPage("home");
         QTRY_VERIFY(!backend.running());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));

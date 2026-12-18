@@ -122,6 +122,8 @@ public:
     // along; "problem": an item with a problem status; "misplaced": one from
     // elsewhere on the shelves; "unknown": not in the report).
     Q_INVOKABLE QString sampleBarcode(const QString &kind) const;
+    // The made-up items --demo reports come from, for Tag Writer's demo.
+    static QList<inventory::Item> demoCatalog() { return demoItems({}); }
 
 signals:
     void stateChanged();
@@ -193,7 +195,7 @@ private:
     void useItems(const QList<inventory::Item> &items);
     QVariantMap describeScan(const QString &list, int item, int scan, bool repeat) const;
     void demoOptions();
-    QList<inventory::Item> demoItems(const inventory::Scope &scope) const;
+    static QList<inventory::Item> demoItems(const inventory::Scope &scope);
 
     QString m_dataFolder;
     bool m_demo = false;

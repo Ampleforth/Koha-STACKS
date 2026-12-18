@@ -45,10 +45,13 @@ StationSettings StationSettings::fromMap(const QVariantMap &map) {
     s.address = hexByte(map.value("busAddress", "FF"), 0xFF);
     s.pollInterval = qBound(100, map.value("pollInterval", s.pollInterval).toInt(), 2000);
     s.reverseBlockBytes = map.value("reverseBlockBytes", s.reverseBlockBytes).toBool();
-    // Only "retag" writes, so anything unrecognised only reads.
+    // Only "retag" and "write" write, so anything unrecognised only reads.
     const QString task = map.value("task", s.task).toString();
-    s.task = task == u"retag" || task == u"inventory" ? task : QStringLiteral("inspect");
+    s.task = task == u"retag" || task == u"write" || task == u"inventory" ? task : QStringLiteral("inspect");
     s.writeTags = map.value("writeTags", s.writeTags).toBool();
+    s.writeItemId = map.value("writeItemId").toString().trimmed();
+    s.writeJob = map.value("writeJob").toInt();
+    s.overwriteUid = map.value("overwriteUid").toString().trimmed().toUpper();
     s.readAfi = map.value("readAfi", s.readAfi).toBool();
     s.decode.danish = map.value("danish", true).toBool();
     s.decode.threeM = map.value("threeM", true).toBool();
@@ -149,6 +152,15 @@ void Station::configure(const QVariantMap &map) {
         m_handled.clear();
         m_attempts.clear();
         m_scanned.clear();
+        m_written.clear();
+    } else if (m_settings.task == u"write"
+               && (previous.writeJob != m_settings.writeJob || previous.writeItemId != m_settings.writeItemId
+                   || previous.overwriteUid != m_settings.overwriteUid)) {
+        // A new barcode, or a tag that may now be overwritten: the tag on the
+        // reader is read again, unless it holds the write just finished.
+        for (auto it = m_handled.begin(); it != m_handled.end();)
+            it = m_written.contains(it.key()) ? std::next(it) : m_handled.erase(it);
+        m_attempts.clear();
     }
     if (!sameConversion(previous, m_settings))
         m_finished.clear();
@@ -441,10 +453,12 @@ void Station::pollOnce() {
     for (const auto &tag : *found)
         present.insert(tag.uid);
     for (auto it = m_handled.begin(); it != m_handled.end();) {
-        if (!present.contains(it.key()) && ++it.value() >= AbsentPolls)
+        if (!present.contains(it.key()) && ++it.value() >= AbsentPolls) {
+            m_written.remove(it.key());
             it = m_handled.erase(it);
-        else
+        } else {
             ++it;
+        }
     }
     // A tag lifted before it finished starts over with fresh attempts.
     for (auto it = m_attempts.begin(); it != m_attempts.end();) {
@@ -455,6 +469,16 @@ void Station::pollOnce() {
     }
 
     const bool retagging = m_settings.task == u"retag";
+    const bool writing = m_settings.task == u"write";
+    // Tag Writer writes one barcode to one tag: with two tags on the reader it
+    // could be the wrong one, so it waits (the window shows the tag count).
+    if (writing && found->size() > 1) {
+        emit phaseChanged(QStringLiteral("idle"), {});
+        schedule();
+        return;
+    }
+    // Each barcode goes on one tag: once written, the next tag is only read.
+    const QString writeItemId = m_settings.writeJob == m_doneJob ? QString() : m_settings.writeItemId;
     // Tags first seen in the same round were in the field together, so their
     // order along the shelf is unknown. A time, so rounds stay apart across
     // restarts.
@@ -466,10 +490,10 @@ void Station::pollOnce() {
             m_handled[tag.uid] = 0;
             continue;
         }
-        QVariantMap result = retagging ? m_converter.convert(*m_reader, tag, m_settings,
-                                                             [this](const QString &phase, const QString &uid) {
-                                                                 emit phaseChanged(phase, uid);
-                                                             })
+        const auto phase = [this](const QString &phase, const QString &uid) { emit phaseChanged(phase, uid); };
+        QVariantMap result = retagging ? m_converter.convert(*m_reader, tag, m_settings, phase)
+                           : writing   ? m_converter.write(*m_reader, tag, m_settings, writeItemId,
+                                                           tags::hex(tag.uid, {}) == m_settings.overwriteUid, phase)
                            : m_settings.task == u"inventory" ? scan(tag)
                                                              : inspect(tag);
         if (result.value("lost").toBool()) {
@@ -485,6 +509,14 @@ void Station::pollOnce() {
         m_handled.insert(tag.uid, 0);
         if (retagging && result.value("outcome").toString() != u"failed")
             m_finished.insert(tag.uid);
+        if (writing) {
+            result.insert("job", m_settings.writeJob);
+            const QString outcome = result.value("outcome").toString();
+            if (!writeItemId.isEmpty() && (outcome == u"written" || outcome == u"already")) {
+                m_doneJob = m_settings.writeJob;
+                m_written.insert(tag.uid);
+            }
+        }
         emit tagFinished(result);
     }
     emit phaseChanged(QStringLiteral("idle"), {});

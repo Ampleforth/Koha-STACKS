@@ -18,9 +18,9 @@ class SimulatedTransport;
 
 
 // Watches the reader and handles each tag placed on it: converts it (task
-// "retag"), reads its item ID (task "inventory") or reads all of it without
-// writing (task "inspect"). Runs on its own thread; every slot and signal
-// crosses threads as a queued call.
+// "retag"), writes a barcode to it (task "write"), reads its item ID (task
+// "inventory") or reads all of it without writing (task "inspect"). Runs on
+// its own thread; every slot and signal crosses threads as a queued call.
 class Station : public QObject {
     Q_OBJECT
 
@@ -100,6 +100,10 @@ private:
     QHash<QByteArray, int> m_handled;         // UID -> polls since last seen
     QHash<QByteArray, int> m_attempts;        // UID -> failed attempts so far
     QSet<QByteArray> m_finished;              // Retagger: UIDs done this session (any outcome but failed)
+    // Tag Writer: the last request whose barcode is on a tag, and the tags
+    // holding a finished write, which stay quiet until they're lifted.
+    int m_doneJob = -1;
+    QSet<QByteArray> m_written;
     Converter m_converter;
     QHash<QByteArray, QVariantMap> m_scanned; // UID -> what an inventory read found
     int m_simulatedSerial = 0;

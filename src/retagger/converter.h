@@ -27,12 +27,36 @@ public:
     QVariantMap convert(FeigReader &reader, const FeigReader::InventoryTag &tag, const StationSettings &settings,
                         const PhaseCallback &phase);
 
+    // Tag Writer: writes `itemId` to the tag as ISO 28560-2. A blank tag is
+    // written at once; a tag holding other data only with `overwrite`, and is
+    // otherwise left as it is ("occupied"). With no item ID the tag is only
+    // read and described ("read"). Other outcomes: "written", "already" (it
+    // holds this item already) and "failed". "oldItemId" is what the tag held.
+    QVariantMap write(FeigReader &reader, const FeigReader::InventoryTag &tag, const StationSettings &settings,
+                      const QString &itemId, bool overwrite, const PhaseCallback &phase);
+
     // Danish tags keep the end of the owner library past the first eight
     // blocks: read one more when the first 32 bytes look like one.
     static void readMoreIfNeeded(FeigReader &reader, const QByteArray &uid, FeigReader::Blocks &blocks);
 
 private:
+    // What a write starts from: the tag's first blocks, its AFI (when it
+    // answered) and its DSFID.
+    struct Start {
+        FeigReader::Blocks blocks;
+        std::optional<quint8> afi;
+        quint8 dsfid = 0;
+    };
+    enum class Purpose { Convert, Write };
+
     static quint8 targetAfi(const StationSettings &settings, std::optional<quint8> current);
+    // Writes `itemId` as ISO 28560-2 (only the AFI and DSFID when `dataDone`),
+    // block 0 last, then the AFI and DSFID 06, and reads it back. `result`
+    // already describes the tag; the outcome is "converted" or "written" by
+    // `purpose`, or "failed".
+    QVariantMap writeIso(FeigReader &reader, const FeigReader::InventoryTag &tag, Start &start, const QString &itemId,
+                         bool dataDone, quint8 afiTarget, Purpose purpose, QVariantMap result,
+                         const StationSettings &settings, const PhaseCallback &phase);
 
     QHash<QByteArray, QString> m_interrupted;
 };

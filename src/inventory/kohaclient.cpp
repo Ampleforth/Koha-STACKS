@@ -412,6 +412,26 @@ void KohaClient::pullItems(const inventory::Scope &scope) {
     });
 }
 
+void KohaClient::lookupBarcode(const QString &barcode) {
+    begin(Operation::Lookup);
+    if (!configured())
+        return fail(tr("Set up the Koha connection in Settings → Koha first."));
+    // Encoded by hand, like the pull's filter: QUrlQuery leaves '+' alone.
+    const QJsonObject filter{{"external_id", barcode}};
+    QUrlQuery query;
+    query.addQueryItem(QStringLiteral("_per_page"), QStringLiteral("5"));
+    query.addQueryItem(QStringLiteral("q"),
+                       QString::fromLatin1(QUrl::toPercentEncoding(QString::fromUtf8(QJsonDocument(filter).toJson(QJsonDocument::Compact)))));
+    const Request request{QStringLiteral("items"), query, {{"x-koha-embed", "biblio"}}};
+    get(request, [this, barcode](const Reply &reply) {
+        QList<inventory::Item> items;
+        for (const QJsonValue &value : reply.json.array())
+            items.append(inventory::Item::fromKoha(value.toObject()));
+        finish();
+        emit itemsFound(barcode, items);
+    });
+}
+
 void KohaClient::fetchOptional(const QString &path, const QHash<QByteArray, QByteArray> &headers,
                                const std::function<void(const QJsonArray &)> &done) {
     Request request{path, QUrlQuery{{QStringLiteral("_per_page"), QStringLiteral("-1")}}, headers};

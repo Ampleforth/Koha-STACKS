@@ -13,7 +13,9 @@ ApplicationWindow {
     visible: true
     title: backend.page === "retagger" ? qsTr("Retagger · Tag Magic")
          : backend.page === "inventory" ? qsTr("Inventory · Tag Magic")
-         : backend.page === "inspector" ? qsTr("Inspector · Tag Magic") : qsTr("Tag Magic")
+         : backend.page === "shelforder" ? qsTr("Shelf Order · Tag Magic")
+         : backend.page === "inspector" ? qsTr("Inspector · Tag Magic")
+         : backend.page === "writer" ? qsTr("Tag Writer · Tag Magic") : qsTr("Tag Magic")
     readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
     readonly property color backgroundColor: colors.background
     readonly property color surfaceColor: colors.surface
@@ -49,6 +51,7 @@ ApplicationWindow {
     readonly property bool tagPresent: backend.fieldCount > 0
     readonly property var inv: backend.inventory
     readonly property var shelf: backend.shelf
+    readonly property var writer: backend.writer
     // The inventory the open page shows: Inventory's or Shelf Order's.
     readonly property var pageInv: backend.page === "shelforder" ? backend.shelf : backend.inventory
     readonly property bool onTool: backend.page !== "home"
@@ -74,6 +77,33 @@ ApplicationWindow {
         case "skipped": return qsTr("Skipped")
         default: return qsTr("Failed")
         }
+    }
+
+    function writerColor(outcome) {
+        switch (outcome) {
+        case "written": return successColor
+        case "already": return selectionColor
+        case "occupied": return warningColor
+        default: return dangerColor
+        }
+    }
+
+    function writerLabel(outcome) {
+        switch (outcome) {
+        case "written": return qsTr("Written")
+        case "already": return qsTr("Already on tag")
+        case "occupied": return qsTr("Holds data")
+        default: return qsTr("Failed")
+        }
+    }
+
+    // Tag Writer on the simulated reader: a made-up barcode, as if scanned.
+    function demoBarcode() {
+        if (!backend.simulator || backend.page !== "writer")
+            return
+        writerBarcode.text = writer.sampleBarcode()
+        writerBarcode.accepted()
+        writerBarcode.forceActiveFocus()
     }
 
     function formatColor(key) {
@@ -246,6 +276,14 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+2"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inventory") }
     Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("shelforder") }
     Shortcut { sequence: "Alt+4"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inspector") }
+    Shortcut { sequence: "Alt+5"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("writer") }
+    Shortcut { sequence: "Ctrl+B"; enabled: backend.page === "writer" && !win.dialogOpen; onActivated: writerBarcode.forceActiveFocus() }
+    readonly property bool writerSimulator: backend.simulator && backend.page === "writer"
+    Shortcut { sequence: "Ctrl+1"; enabled: win.writerSimulator; onActivated: win.simulate("blank") }
+    Shortcut { sequence: "Ctrl+2"; enabled: win.writerSimulator; onActivated: win.simulate("iso") }
+    Shortcut { sequence: "Ctrl+3"; enabled: win.writerSimulator; onActivated: win.simulate("itg16") }
+    Shortcut { sequence: "Ctrl+4"; enabled: win.writerSimulator; onActivated: win.simulate("locked") }
+    Shortcut { sequence: "Ctrl+5"; enabled: win.writerSimulator; onActivated: win.demoBarcode() }
     Shortcut { sequence: "F5"; enabled: backend.page === "inspector" && !win.dialogOpen; onActivated: backend.readAgain() }
     Shortcut { sequence: "Ctrl+E"; enabled: backend.page === "inspector" && !win.dialogOpen && backend.inspections.length > 0; onActivated: saveInspectionsDialog.open() }
     Shortcut { sequence: "Ctrl+R"; enabled: win.onTool; onActivated: backend.running ? backend.stop() : backend.start() }
@@ -609,7 +647,9 @@ ApplicationWindow {
         Layout.preferredWidth: 360
         Layout.preferredHeight: Math.max(270, implicitContentHeight + topPadding + bottomPadding)
         Layout.fillHeight: true // as tall as the tallest tile in the row
-        padding: 20
+        // Five tiles share the row: narrower windows get a little less room.
+        readonly property bool narrow: Layout.preferredWidth < 190
+        padding: narrow ? 14 : 20
         Accessible.role: Accessible.Button
         Accessible.name: text
         Accessible.description: description
@@ -628,7 +668,7 @@ ApplicationWindow {
                 source: tile.iconSource
                 fillMode: Image.PreserveAspectFit
             }
-            Label { text: tile.text; font.pixelSize: 24; font.bold: true }
+            Label { text: tile.text; font.pixelSize: tile.narrow ? 20 : 24; font.bold: true }
             Caption { Layout.fillWidth: true; text: tile.description }
             Item { Layout.fillHeight: true }
             Label {
@@ -684,13 +724,15 @@ ApplicationWindow {
                     source: backend.page === "retagger" ? "qrc:/retagger.svg"
                           : backend.page === "inventory" ? "qrc:/inventory.svg"
                           : backend.page === "shelforder" ? "qrc:/shelforder.svg"
-                          : backend.page === "inspector" ? "qrc:/inspector.svg" : "qrc:/tagmagic.svg"
+                          : backend.page === "inspector" ? "qrc:/inspector.svg"
+                          : backend.page === "writer" ? "qrc:/writer.svg" : "qrc:/tagmagic.svg"
                     fillMode: Image.PreserveAspectFit
                 }
                 Label {
                     text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory")
                         : backend.page === "shelforder" ? qsTr("Shelf Order")
-                        : backend.page === "inspector" ? qsTr("Inspector") : qsTr("Tag Magic")
+                        : backend.page === "inspector" ? qsTr("Inspector")
+                        : backend.page === "writer" ? qsTr("Tag Writer") : qsTr("Tag Magic")
                     font.pixelSize: 24
                     font.bold: true
                 }
@@ -702,9 +744,10 @@ ApplicationWindow {
                 }
                 Chip {
                     objectName: "modeChip"
-                    visible: backend.page === "retagger"
-                    tint: backend.writeTags ? win.successColor : win.infoColor
-                    text: backend.writeTags ? qsTr("Writing ISO tags") : qsTr("Read only")
+                    visible: backend.page === "retagger" || backend.page === "writer"
+                    readonly property bool writing: backend.page === "writer" || backend.writeTags
+                    tint: writing ? win.successColor : win.infoColor
+                    text: writing ? qsTr("Writing ISO tags") : qsTr("Read only")
                 }
                 Chip {
                     visible: backend.simulator
@@ -760,7 +803,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : backend.page === "inspector" ? 3
-                        : backend.page === "shelforder" ? 4 : 0
+                        : backend.page === "shelforder" ? 4 : backend.page === "writer" ? 5 : 0
 
             // ---- Start screen -------------------------------------------------
             Item {
@@ -770,7 +813,7 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     width: Math.min(parent.width, 1040)
                     spacing: 18
-                    readonly property real tileWidth: Math.min(300, (width - 66) / 4)
+                    readonly property real tileWidth: Math.min(300, (width - 88) / 5)
                     Heading {
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Choose a tool")
@@ -819,6 +862,18 @@ ApplicationWindow {
                             description: qsTr("See everything on a tag without changing it: chip, security (AFI), data format, every field and byte.")
                             note: qsTr("Alt+4")
                             onClicked: backend.openPage("inspector")
+                        }
+                        ToolTile {
+                            objectName: "openWriter"
+                            Layout.preferredWidth: homeColumn.tileWidth
+                            text: qsTr("Tag Writer")
+                            iconSource: "qrc:/writer.svg"
+                            description: qsTr("Scan an item's barcode and write it to a new tag as ISO 28560-2.")
+                            note: (win.writer.counts.written || 0) > 0
+                                ? qsTr("This session: %1 written").arg(win.number(win.writer.counts.written))
+                                : qsTr("Alt+5")
+                            noteColor: (win.writer.counts.written || 0) > 0 ? win.selectionColor : win.secondaryColor
+                            onClicked: backend.openPage("writer")
                         }
                     }
                     Caption {
@@ -2529,7 +2584,614 @@ ApplicationWindow {
                     }
                 }
             }
+
+            // ---- Tag Writer ---------------------------------------------------
+            RowLayout {
+                id: writerPage
+                objectName: "writerPage"
+                spacing: 18
+                onVisibleChanged: if (visible) writerBarcode.forceActiveFocus()
+
+                Panel {
+                    Layout.preferredWidth: 360
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        ReaderStatus { Layout.fillWidth: true }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            OutlinedTextField {
+                                id: writerBarcode
+                                objectName: "writerBarcode"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Barcode (Ctrl+B)")
+                                Accessible.name: qsTr("Barcode for the next tag")
+                                onAccepted: {
+                                    if (win.writer.setBarcode(text))
+                                        clear()
+                                    else
+                                        selectAll()
+                                }
+                            }
+                            Button {
+                                text: qsTr("Use")
+                                enabled: writerBarcode.text.trim().length > 0
+                                onClicked: {
+                                    writerBarcode.accepted()
+                                    writerBarcode.forceActiveFocus()
+                                }
+                            }
+                        }
+                        Label {
+                            objectName: "writerProblem"
+                            Layout.fillWidth: true
+                            visible: text.length > 0
+                            text: win.writer.problem
+                            color: win.dangerColor
+                            wrapMode: Text.Wrap
+                        }
+                        Rectangle {
+                            id: writerCard
+                            objectName: "writerCard"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: writerCardContent.implicitHeight + 32
+                            radius: 4
+                            readonly property var last: win.writer.lastResult
+                            readonly property bool waiting: win.writer.barcode.length > 0
+                            readonly property bool several: backend.fieldCount > 1
+                            readonly property bool occupied: win.writer.occupied.uid !== undefined && backend.fieldCount === 1
+                                                             && backend.phase === "idle"
+                            readonly property bool onReader: !waiting && win.tagPresent && win.writer.onReader.uid !== undefined
+                            // The last result, while its tag is still on the reader or no other tag is.
+                            readonly property bool showResult: !waiting && !onReader && last.outcome !== undefined
+                                                               && backend.phase === "idle"
+                            readonly property bool failedHere: waiting && win.tagPresent && last.outcome === "failed"
+                                                               && last.itemId === win.writer.barcode && backend.phase === "idle"
+                            readonly property string mode: backend.phase !== "idle" ? "busy"
+                                : backend.readerState !== "ready" ? "reader"
+                                : several ? "several"
+                                : occupied ? "occupied"
+                                : failedHere ? "failed"
+                                : waiting ? (win.tagPresent && last.outcome !== undefined ? "lift" : "place")
+                                : onReader ? "onreader"
+                                : showResult ? "result" : "start"
+                            readonly property color tint: mode === "result" && win.tagPresent ? win.writerColor(last.outcome)
+                                : mode === "failed" ? win.dangerColor
+                                : mode === "occupied" || mode === "several" ? win.warningColor : win.gridColor
+                            readonly property bool tinted: tint !== win.gridColor
+                            color: tinted ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                            border.color: tint
+                            border.width: tinted ? 2 : 1
+
+                            function headline() {
+                                switch (mode) {
+                                case "busy": return backend.phase === "writing" ? qsTr("Writing the tag…") : qsTr("Reading tag…")
+                                case "reader":
+                                    if (backend.readerState === "trouble")
+                                        return qsTr("The reader can't look for tags")
+                                    return backend.running ? qsTr("Waiting for the reader") : qsTr("Reading is paused")
+                                case "several": return qsTr("More than one tag on the reader")
+                                case "occupied": return qsTr("This tag already holds data")
+                                case "failed": return qsTr("Writing failed")
+                                case "lift": return qsTr("Take the last item off the reader")
+                                case "place": return qsTr("Place the item's tag on the reader")
+                                case "onreader": return qsTr("Scan the barcode for this tag")
+                                case "result":
+                                    if (!win.tagPresent)
+                                        return qsTr("Scan the next barcode")
+                                    switch (last.outcome) {
+                                    case "written": return qsTr("Written")
+                                    case "already": return qsTr("Already on the tag")
+                                    default: return qsTr("Writing failed")
+                                    }
+                                default: return qsTr("Scan the item's barcode")
+                                }
+                            }
+
+                            ColumnLayout {
+                                id: writerCardContent
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 16
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    BusyIndicator {
+                                        visible: backend.phase !== "idle"
+                                        running: visible
+                                        Layout.preferredWidth: 28
+                                        Layout.preferredHeight: 28
+                                    }
+                                    Label {
+                                        objectName: "writerHeadline"
+                                        Layout.fillWidth: true
+                                        text: writerCard.headline()
+                                        font.pixelSize: 19
+                                        font.bold: true
+                                        wrapMode: Text.Wrap
+                                        color: writerCard.tinted ? writerCard.tint : win.foregroundColor
+                                    }
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: writerCard.mode === "start"
+                                    text: qsTr("Scan or type the barcode of the item you're tagging, then place its tag on the reader. The barcode is written as ISO 28560-2, once, to that one tag.")
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: writerCard.mode === "several"
+                                    text: qsTr("Take all but one off: Tag Writer only writes when a single tag is on the reader, so the barcode can't go on the wrong one.")
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: writerCard.mode === "lift"
+                                    text: qsTr("Its tag is done. Place the next item's tag on the reader when the last one is off.")
+                                }
+
+                                // The barcode waiting for a tag, and what Koha says about it.
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    visible: writerCard.waiting
+                                    spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label {
+                                            objectName: "writerNextBarcode"
+                                            Layout.fillWidth: true
+                                            text: win.writer.barcode
+                                            font.pixelSize: 22
+                                            font.bold: true
+                                            font.family: "monospace"
+                                            elide: Text.ElideRight
+                                            Accessible.name: qsTr("Next barcode %1").arg(text)
+                                        }
+                                        Button {
+                                            objectName: "cancelBarcode"
+                                            text: qsTr("Cancel")
+                                            enabled: backend.phase !== "writing"
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 600
+                                            ToolTip.text: qsTr("Don't write this barcode")
+                                            onClicked: {
+                                                win.writer.cancelBarcode()
+                                                writerBarcode.forceActiveFocus()
+                                            }
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: win.writer.lookup.state === "looking"
+                                        text: qsTr("Looking it up in Koha…")
+                                    }
+                                    Label {
+                                        objectName: "writerTitle"
+                                        Layout.fillWidth: true
+                                        visible: win.writer.lookup.state === "found"
+                                        text: win.writer.lookup.title || qsTr("(no title)")
+                                        font.bold: true
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 3
+                                        elide: Text.ElideRight
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: win.writer.lookup.state === "found"
+                                        text: [win.writer.lookup.author, win.writer.lookup.callNumber, win.writer.lookup.library]
+                                              .filter(part => part && part.length > 0).join(" · ")
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: text.length > 0
+                                        color: win.warningColor
+                                        wrapMode: Text.Wrap
+                                        text: {
+                                            const lookup = win.writer.lookup
+                                            switch (lookup.state) {
+                                            case "found":
+                                                if (lookup.count > 1)
+                                                    return qsTr("Koha has %1 items with this barcode.").arg(lookup.count)
+                                                return lookup.status ? qsTr("Koha has it as %1.").arg(lookup.status) : ""
+                                            case "missing": return qsTr("Koha has no item with this barcode. Check it; it's still written if you place a tag.")
+                                            case "failed": return qsTr("Couldn't look it up in Koha: %1").arg(lookup.message)
+                                            default: return ""
+                                            }
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: win.writer.lookup.state === "off"
+                                        text: qsTr("Koha isn't set up (Settings → Koha), so the barcode can't be looked up.")
+                                    }
+                                }
+
+                                // A tag that holds other data: written only when asked.
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 4
+                                    visible: writerCard.mode === "occupied"
+                                    spacing: 6
+                                    Label {
+                                        objectName: "writerOccupied"
+                                        Layout.fillWidth: true
+                                        text: win.writer.occupied.message || ""
+                                        wrapMode: Text.Wrap
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 10
+                                        PrimaryButton {
+                                            objectName: "overwriteTag"
+                                            text: qsTr("Overwrite")
+                                            onClicked: {
+                                                win.writer.overwrite()
+                                                writerBarcode.forceActiveFocus()
+                                            }
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: qsTr("or lift the tag to keep it")
+                                        }
+                                    }
+                                }
+
+                                // What the tag on the reader holds, while no barcode waits.
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    visible: writerCard.mode === "onreader"
+                                    spacing: 6
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Chip {
+                                            text: win.writer.onReader.fromName || ""
+                                            tint: win.formatColor(win.writer.onReader.from)
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: win.writer.onReader.message || ""
+                                        wrapMode: Text.Wrap
+                                    }
+                                }
+
+                                // The last tag written (or tried).
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    visible: writerCard.mode === "result" || writerCard.mode === "failed"
+                                    spacing: 6
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: writerCard.mode === "result" && !win.tagPresent
+                                        text: qsTr("Last item")
+                                    }
+                                    Label {
+                                        objectName: "writerItemId"
+                                        Layout.fillWidth: true
+                                        visible: writerCard.mode === "result"
+                                        text: writerCard.last.itemId || ""
+                                        font.pixelSize: 26
+                                        font.bold: true
+                                        font.family: "monospace"
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: writerCard.mode === "result" && text.length > 0
+                                        text: writerCard.last.title || ""
+                                        font.bold: true
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 2
+                                        elide: Text.ElideRight
+                                    }
+                                    Flow {
+                                        Layout.fillWidth: true
+                                        spacing: 6
+                                        Chip {
+                                            text: writerCard.last.fromName || ""
+                                            tint: win.formatColor(writerCard.last.from)
+                                        }
+                                        Label {
+                                            visible: writerCard.last.outcome === "written"
+                                            text: "→"
+                                            color: win.secondaryColor
+                                            topPadding: 2
+                                        }
+                                        Chip {
+                                            visible: writerCard.last.outcome === "written"
+                                            text: qsTr("ISO 28560-2")
+                                            tint: win.selectionColor
+                                        }
+                                        Chip {
+                                            visible: writerCard.last.outcome !== "written"
+                                            text: win.writerLabel(writerCard.last.outcome)
+                                            tint: win.writerColor(writerCard.last.outcome)
+                                        }
+                                    }
+                                    Label {
+                                        objectName: "writerMessage"
+                                        Layout.fillWidth: true
+                                        text: writerCard.last.message || ""
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: qsTr("UID %1").arg(writerCard.last.uid || "")
+                                        font.family: "monospace"
+                                    }
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillHeight: true }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            OutlinedCheckBox {
+                                objectName: "writerLookup"
+                                Layout.fillWidth: true
+                                text: qsTr("Look up items in Koha")
+                                checked: backend.settings.writerLookup === true
+                                onToggled: {
+                                    backend.setWriterLookup(checked)
+                                    writerBarcode.forceActiveFocus()
+                                }
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Show each barcode's title and call number from Koha before it's written. Leave it off when items are tagged before they're catalogued.")
+                            }
+                            Button {
+                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                onClicked: backend.running ? backend.stop() : backend.start()
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "writerSimulatorPanel"
+                            visible: backend.simulator
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: writerSimulatorContent.implicitHeight + 24
+                            radius: 4
+                            color: "transparent"
+                            border.color: Qt.alpha(win.warningColor, 0.6)
+                            ColumnLayout {
+                                id: writerSimulatorContent
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 6
+                                Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Tags and barcodes (Ctrl+1 to Ctrl+5):")
+                                }
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: 3
+                                    columnSpacing: 6
+                                    rowSpacing: 6
+                                    SimulateButton { kind: "blank"; text: qsTr("Blank tag") }
+                                    SimulateButton { kind: "iso"; text: qsTr("ISO tag") }
+                                    SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
+                                    SimulateButton { kind: "locked"; text: qsTr("Locked tag") }
+                                    Button {
+                                        objectName: "demoBarcode"
+                                        Layout.fillWidth: true
+                                        text: qsTr("Barcode")
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 600
+                                        ToolTip.text: qsTr("A made-up barcode, as if scanned (Ctrl+5)")
+                                        onClicked: win.demoBarcode()
+                                    }
+                                    Button {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Take off")
+                                        enabled: win.tagPresent
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 600
+                                        ToolTip.text: qsTr("Take the tags off the reader (Ctrl+0)")
+                                        onClicked: win.simulate("clear")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Panel {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Heading { text: qsTr("Session") }
+                            Item { Layout.fillWidth: true }
+                            Repeater {
+                                model: [
+                                    {key: "written", label: qsTr("Written")},
+                                    {key: "already", label: qsTr("Already on tag")},
+                                    {key: "failed", label: qsTr("Failed")}
+                                ]
+                                delegate: Chip {
+                                    required property var modelData
+                                    objectName: "writerCount-" + modelData.key
+                                    tint: win.writerColor(modelData.key)
+                                    text: modelData.label + "  " + (win.writer.counts[modelData.key] || 0)
+                                }
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Every result is also saved to tag-writer-log.csv in the data folder.")
+                            ToolTip.visible: writerLogHover.hovered
+                            ToolTip.text: win.writer.logFile
+                            HoverHandler { id: writerLogHover }
+                        }
+
+                        ListView {
+                            id: writerList
+                            objectName: "writerList"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: win.writer.results
+                            readonly property real formatWidth: 130
+                            readonly property real resultWidth: Math.max(220, (width - 12) * 0.42)
+                            ScrollBar.vertical: ScrollBar {}
+                            headerPositioning: ListView.OverlayHeader
+                            header: GridRow {
+                                z: 2
+                                heading: true
+                                width: writerList.width - 12
+                                implicitHeight: 36
+                                visible: writerList.count > 0
+                                height: visible ? implicitHeight : 0
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.leftMargin: 12
+                                        text: qsTr("Item")
+                                        color: win.secondaryColor
+                                        font.bold: true
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: writerList.formatWidth
+                                        Label { text: qsTr("Was"); color: win.secondaryColor; font.bold: true }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: writerList.resultWidth
+                                        Label { text: qsTr("Result"); color: win.secondaryColor; font.bold: true }
+                                    }
+                                }
+                            }
+                            delegate: GridRow {
+                                id: writerRow
+                                required property var modelData
+                                required property int index
+                                alternate: index % 2 !== 0
+                                width: ListView.view.width - 12
+                                height: Math.max(56, Math.max(writerItemColumn.implicitHeight, writerResultColumn.implicitHeight) + 16)
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    ColumnLayout {
+                                        id: writerItemColumn
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.leftMargin: 12
+                                        Layout.rightMargin: 12
+                                        spacing: 2
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: writerRow.modelData.itemId
+                                            font.bold: true
+                                            font.family: "monospace"
+                                            elide: Text.ElideRight
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            visible: text.length > 0
+                                            text: writerRow.modelData.title || ""
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: qsTr("%1 · UID %2").arg(win.timeOf(writerRow.modelData.time)).arg(writerRow.modelData.uid)
+                                            elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                        }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: writerList.formatWidth
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: writerRow.modelData.fromName
+                                            color: win.formatColor(writerRow.modelData.from)
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        id: writerResultColumn
+                                        columnWidth: writerList.resultWidth
+                                        Label {
+                                            text: win.writerLabel(writerRow.modelData.outcome)
+                                            color: win.writerColor(writerRow.modelData.outcome)
+                                            font.bold: true
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: writerRow.modelData.message
+                                            maximumLineCount: 3
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+                            Caption {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 40, 360)
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: writerList.count === 0
+                                text: qsTr("Each tag written is listed here with its barcode and what the tag held before.")
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                objectName: "saveWriterResults"
+                                text: qsTr("Save results…")
+                                enabled: writerList.count > 0
+                                onClicked: saveWriterResultsDialog.open()
+                            }
+                            Button {
+                                text: qsTr("Clear")
+                                enabled: writerList.count > 0
+                                onClicked: clearDialog.open()
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                text: win.writer.status
+                                elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                            }
+                            Button {
+                                text: qsTr("Open data folder")
+                                onClicked: backend.openDataFolder()
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    FileDialog {
+        id: saveWriterResultsDialog
+        title: qsTr("Save results")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "csv"
+        nameFilters: [qsTr("CSV files (*.csv)")]
+        onAccepted: win.writer.exportResults(selectedFile)
     }
 
     FileDialog {
@@ -3224,7 +3886,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Barcode rules decide which decoded item IDs Retagger writes, and pick the Tech Logic layout when the bytes can be read more than one way. Inventory reads the same formats.")
+                            text: qsTr("Barcode rules decide which decoded item IDs Retagger writes and which barcodes Tag Writer takes, and pick the Tech Logic layout when the bytes can be read more than one way. Inventory reads the same formats.")
                         }
                         SettingsGroup {
                             title: qsTr("Danish data model and ISO 28560-3")
@@ -3329,7 +3991,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Retagger writes ISO 28560-2 data with DSFID 06: the item ID as the primary item identifier, followed by the owner institution when you enter one. It never locks tag memory.")
+                            text: qsTr("Retagger and Tag Writer write ISO 28560-2 data with DSFID 06: the item ID as the primary item identifier, followed by the owner institution when you enter one. They never lock tag memory. Tag Writer gives new tags the AFI for items in the library, or the one for items on loan when that's chosen below.")
                         }
                         GridLayout {
                             columns: 2
@@ -3399,7 +4061,7 @@ ApplicationWindow {
                         OutlinedCheckBox {
                             id: noticeSound
                             enabled: sounds.checked
-                            text: qsTr("Retagger: play a short tone for tags that are already ISO or only read")
+                            text: qsTr("Play a short tone for tags that are already done: already ISO or only read (Retagger), or already holding the barcode (Tag Writer)")
                         }
                         GridLayout {
                             columns: 4
@@ -3561,7 +4223,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.bottomMargin: 8
                         horizontalAlignment: Text.AlignHCenter
-                        text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites older library tags as ISO 28560-2, and Inventory checks shelves against a report from Koha.")
+                        text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites older library tags as ISO 28560-2, Tag Writer writes barcodes to new tags, Inventory and Shelf Order check shelves against a report from Koha, and Inspector shows everything on a tag.")
                     }
                     Label {
                         Layout.fillWidth: true
@@ -3669,8 +4331,12 @@ ApplicationWindow {
         modal: true
         background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
-        contentItem: Caption { text: qsTr("The list and counts are cleared, and tags read again after this are listed again. %1 keeps every result.").arg("retag-log.csv") }
-        onAccepted: backend.clearResults()
+        contentItem: Caption {
+            text: backend.page === "writer"
+                ? qsTr("The list and counts are cleared. %1 keeps every result.").arg("tag-writer-log.csv")
+                : qsTr("The list and counts are cleared, and tags read again after this are listed again. %1 keeps every result.").arg("retag-log.csv")
+        }
+        onAccepted: backend.page === "writer" ? win.writer.clearResults() : backend.clearResults()
     }
 
     Dialog {
@@ -3745,7 +4411,7 @@ ApplicationWindow {
         modal: true
         background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
-        contentItem: Caption { text: qsTr("Quitting now can leave the tag half written. Retagger finishes it the next time the tag is placed on the reader in this session only. Quit anyway?") }
+        contentItem: Caption { text: qsTr("Quitting now can leave the tag half written. Tag Magic only finishes it if the tag is placed on the reader again before it closes. Quit anyway?") }
         onAccepted: Qt.quit()
     }
 
@@ -3777,7 +4443,7 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, Shelf Order finds items out of call number order, and Inspector shows everything on a tag without changing it. All four use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
+                        {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, Shelf Order finds items out of call number order, Inspector shows everything on a tag without changing it, and Tag Writer writes barcodes to new tags. All five use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
                         {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the TagMagic folder, next to TagMagic.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to TagMagic.exe.")},
                         {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
                         {heading: qsTr("Retagger"), title: true, body: qsTr("Retagger reads ITG 16, Tech Logic, 3M alphanumeric, Danish data model (ISO 28560-3) and plain text tags; Settings → Tag formats turns each one on or off and sets the barcode rules: length, an optional prefix and the check digit. Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
@@ -3792,7 +4458,10 @@ ApplicationWindow {
                         {heading: qsTr("Sweeping"), body: qsTr("Tags the wand reads together, in the same moment, are taken to be in either order, so a quick sweep is fine. An item far ahead of its neighbours only shows as out of place once the next item along is read, so the card may point back at it. Items with the same call number are in order whichever way round they stand. Choose Sweeping right to left if call numbers go down the way you sweep. Start a New sweep for each run of shelves you scan in one go: going back to an earlier shelf without one makes everything after it look out of place.")},
                         {heading: qsTr("Inspector"), title: true, body: qsTr("Inspector reads a tag in full and changes nothing: the chip and its maker, the DSFID and AFI (security) bytes, every block with its lock state, and the fields of its data format with the bytes each one comes from. Each tag is read when it's placed on the reader; Read again (F5) reads the tags on the reader once more.")},
                         {heading: qsTr("Share what's on a tag"), body: qsTr("Copy puts the selected tag's details on the clipboard as text; Save all (Ctrl+E) writes every tag read this session to a text file. Clear starts a new list. A tag in a format Tag Magic doesn't know shows any readable text it holds and its raw bytes, which is enough to work out the layout.")},
-                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1 to Alt+4   Open Retagger, Inventory, Shelf Order or Inspector\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory or shelf report\nCtrl+B   Type a barcode (Inventory, Shelf Order)\nCtrl+F   Filter the lists (Inventory, Shelf Order)\nCtrl+E   Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
+                        {heading: qsTr("Tag Writer"), title: true, body: qsTr("Tag Writer puts barcodes on new tags. Scan or type an item's barcode (Ctrl+B goes to the box; a USB barcode scanner works), then place the item's tag on the reader. The barcode is written in ISO 28560-2 format with DSFID 06 and the AFI for items in the library, read back to check it, and listed with a chime. Each barcode goes on one tag: the next tag waits for the next barcode. Barcodes must pass the barcode rules in Settings → Tag formats. Every result is saved in tag-writer-log.csv in the data folder.")},
+                        {heading: qsTr("Tags that already hold data"), body: qsTr("A blank tag is written straight away. A tag that already holds data (another barcode, or an older format) is left alone: the card shows what it holds, and Overwrite writes the new barcode over it. Tag Writer only writes when a single tag is on the reader, so a barcode can't land on the wrong item in a stack.")},
+                        {heading: qsTr("Koha lookup"), body: qsTr("Turn on Look up items in Koha to see each barcode's title and call number before its tag is written, and a warning when Koha doesn't know the barcode. It's off by default, because many libraries tag items before they're catalogued; the tag is written either way. It uses the Koha connection in Settings → Koha.")},
+                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1 to Alt+5   Open Retagger, Inventory, Shelf Order, Inspector or Tag Writer\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory or shelf report\nCtrl+B   Type a barcode (Inventory, Shelf Order, Tag Writer)\nCtrl+F   Filter the lists (Inventory, Shelf Order)\nCtrl+E   Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
                     ]
                     delegate: ColumnLayout {
                         required property var modelData

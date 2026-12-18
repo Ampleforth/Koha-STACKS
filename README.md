@@ -6,10 +6,11 @@ Tag Magic puts library RFID tools behind one FEIG reader or wand:
 - **Inventory** pulls a shelf list from Koha once, then checks every scan against it. It shows what's missing, which items on the shelf need attention (withdrawn, lost, checked out, damaged, security off and so on), and which scanned items aren't in the report. At the end it saves the missing items, the problem items and every scan as CSV reports, and it can update each scanned item's Last seen date in Koha.
 - **Shelf Order** pulls the call numbers for a run of shelves, then follows the wand along them and flags each item that's out of call number order, saying where it belongs.
 - **Inspector** shows everything on a tag without changing it: the chip, its security and format bytes, every field of its library data and every byte of its memory.
+- **Tag Writer** puts barcodes on new tags: scan an item's barcode, place its tag on the reader, and the barcode is written as ISO 28560-2 and checked. It can show each item's title from Koha first.
 
 It is a portable Windows x64 app built with Qt Quick, in the same style as [Chiroprinter](https://github.com/Ampleforth/Chiroprinter). A Linux build with a simulated reader and a made-up Koha report shows the whole interface without hardware or Koha.
 
-![Start screen with the Retagger, Inventory, Shelf Order and Inspector tools](docs/screenshots/home.png)
+![Start screen with the Retagger, Inventory, Shelf Order, Inspector and Tag Writer tools](docs/screenshots/home.png)
 
 ## Inventory
 
@@ -95,6 +96,19 @@ Each tag is read when it's placed on the reader; **Read again** (F5) reads the t
 
 ![Inspector showing a Danish data model tag](docs/screenshots/inspector.png)
 
+## Tag Writer
+
+Scan an item's barcode (a USB barcode scanner works) or type it, then place the item's tag on the reader. Tag Writer writes the barcode in ISO 28560-2 format with DSFID 06 and the AFI for items in the library, reads the tag back to check it, and plays a chime. Each barcode goes on one tag: the next tag waits for the next barcode, and the tag just written is left alone until it's lifted.
+
+- Barcodes must pass the barcode rules in **Settings → Tag formats** (length, prefix, check digit). The owner institution from **Settings → ISO output** is written with them.
+- A blank tag is written straight away. A tag that already holds data, such as another barcode or an older format, is left as it is and shown, with **Overwrite** to replace it.
+- Tag Writer only writes while a single tag is on the reader, so a barcode can't land on the wrong item in a stack.
+- **Look up items in Koha** shows each barcode's title and call number before its tag is written, and warns when Koha doesn't know the barcode or has it as withdrawn, lost or checked out. It's off by default, because many libraries tag items before they're catalogued; the tag is written either way. It uses the Koha connection in **Settings → Koha** and only reads.
+
+Every tag written is listed with what it held before and saved in `tag-writer-log.csv`; **Save results** exports the list.
+
+![Tag Writer about to overwrite a tag that holds an older barcode](docs/screenshots/tag-writer.png)
+
 ## Windows
 
 1. Install FEIG's USB driver for HF readers (`setup_feigidusb`, version 3.26 or later).
@@ -104,7 +118,7 @@ Each tag is read when it's placed on the reader; **Read again** (F5) reads the t
 
 The reader connects when a tool opens and is released on the start screen, so other programs can use it in between. Try a few known items in Retagger with **Write ISO data to tags** turned off first: each tag is listed with the ID Retagger would write, and nothing changes. `Tag Magic demo (no reader or Koha).cmd` opens the simulated reader and a made-up Koha report.
 
-Settings, `retag-log.csv` (every tag Retagger handled) and the inventory in progress live in `%LOCALAPPDATA%\TagMagic`; the first time Tag Magic opens, it copies the settings, log and inventory in progress from Wanddex 0.3 (or the settings and log from Retagger 0.2). **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
+Settings, `retag-log.csv` (every tag Retagger handled), `tag-writer-log.csv` (every tag Tag Writer wrote) and the inventory in progress live in `%LOCALAPPDATA%\TagMagic`; the first time Tag Magic opens, it copies the settings, log and inventory in progress from Wanddex 0.3 (or the settings and log from Retagger 0.2). **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
 
 Supported readers are FEIG HF readers that speak the ISO host protocol: USB readers such as the ID MR103 and ID ISC.MR102 through FEIG's driver, and network readers such as the ID ISC.PRH200 wand over Wi-Fi or LAN. Tag Magic tries bus addresses FF and 00 and both FEIG frame styles, and uses the one the reader answers; **Test connection** saves every attempt in `connection-test.txt` next to `TagMagic.exe`.
 

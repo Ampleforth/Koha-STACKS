@@ -1,6 +1,7 @@
 #pragma once
 
 #include "inventory.h"
+#include "tagwriter.h"
 
 #include <QObject>
 #include <QThread>
@@ -10,16 +11,17 @@
 class Sounds;
 class Station;
 
-// What the window sees: settings, the page (the start screen, Retagger,
-// Inventory or Inspector), the reader's state, Retagger's results and the tags
-// Inspector read. The reader runs on a worker thread (Station) and works for
-// whichever tool is open.
+// What the window sees: settings, the page (the start screen or a tool), the
+// reader's state, Retagger's results, the tags Inspector read and Tag Writer.
+// The reader runs on a worker thread (Station) and works for whichever tool is
+// open.
 class Backend : public QObject {
     Q_OBJECT
-    // "home", "retagger", "inventory", "shelforder" or "inspector"
+    // "home", "retagger", "inventory", "shelforder", "inspector" or "writer"
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
     Q_PROPERTY(Inventory *inventory READ inventory CONSTANT)
     Q_PROPERTY(Inventory *shelf READ shelf CONSTANT)
+    Q_PROPERTY(TagWriter *writer READ writer CONSTANT)
     Q_PROPERTY(QString themeId READ themeId NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList themes READ themes CONSTANT)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
@@ -66,6 +68,7 @@ public:
     QString page() const { return m_page; }
     Inventory *inventory() const { return m_inventory; }
     Inventory *shelf() const { return m_shelf; }
+    TagWriter *writer() const { return m_writer; }
     QString phase() const { return m_phase; }
     int fieldCount() const { return m_fieldCount; }
     QVariantList results() const { return m_results; }
@@ -83,6 +86,8 @@ public:
     Q_INVOKABLE bool saveSettings(const QVariantMap &changes);
     Q_INVOKABLE bool saveTheme(const QString &id);
     Q_INVOKABLE void setWriteTags(bool write);
+    // Tag Writer: look each barcode up in Koha and show the item.
+    Q_INVOKABLE void setWriterLookup(bool on);
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void testConnection();
@@ -131,6 +136,7 @@ private:
     QString saveReport(const QString &report) const;
     void record(const QVariantMap &result);
     void recordInspection(const QVariantMap &result);
+    void writerHandled(const QVariantMap &result);
     void appendLog(const QVariantMap &result);
 
     QString m_dataFolder;
@@ -141,6 +147,7 @@ private:
     Sounds *m_sounds = nullptr;
     Inventory *m_inventory = nullptr;
     Inventory *m_shelf = nullptr;
+    TagWriter *m_writer = nullptr;
     QString m_page = QStringLiteral("home");
     QString m_readerState = QStringLiteral("stopped");
     QString m_readerText;

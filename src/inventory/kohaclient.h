@@ -53,6 +53,9 @@ public:
     // locations, after another library is chosen.
     void fetchOptions(const QString &library, bool locationsOnly = false);
     void pullItems(const inventory::Scope &scope);
+    // The items with this barcode (none when Koha doesn't know it), for Tag
+    // Writer. Ends with itemsFound or failed().
+    void lookupBarcode(const QString &barcode);
     // Sets the item's last_seen_date (ISO 8601 with a UTC offset) and nothing
     // else. Ends with lastSeenUpdated, lastSeenSkipped when Koha can't take
     // it for this item alone, or failed() when no update would work.
@@ -64,6 +67,7 @@ signals:
     void optionsReady(const QVariantMap &options);
     void progress(int done, int total);
     void itemsReady(const QList<inventory::Item> &items);
+    void itemsFound(const QString &barcode, const QList<inventory::Item> &items);
     void lastSeenUpdated(qint64 itemId);
     void lastSeenSkipped(qint64 itemId, const QString &reason);
     void failed(const QString &message);
@@ -80,7 +84,7 @@ private:
     };
     using Callback = std::function<void(const Reply &)>;
     using Finished = std::function<void(int status, const QByteArray &body, QNetworkReply *reply)>;
-    enum class Operation { None, Test, Options, Pull, Update };
+    enum class Operation { None, Test, Options, Pull, Update, Lookup };
 
     void begin(Operation operation);
     void finish();

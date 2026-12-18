@@ -1152,7 +1152,7 @@ void Inventory::demoOptions() {
 
 // A made-up shelf of fiction for the demo, with some withdrawn, lost,
 // checked-out and damaged items and a few Koha places at another library.
-QList<Item> Inventory::demoItems(const inventory::Scope &scope) const {
+QList<Item> Inventory::demoItems(const inventory::Scope &scope) {
     static const QStringList surnames{"Abbott", "Baker", "Castillo", "Dubois", "Eriksen", "Fairweather", "Gallagher",
                                       "Hargrove", "Ishikawa", "Jensen", "Kowalski", "Lindqvist", "Moreau", "Nakamura",
                                       "Okafor", "Petrov", "Quinlan", "Rasmussen", "Silva", "Thornbury", "Underwood",

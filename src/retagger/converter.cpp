@@ -131,6 +131,31 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
         return finish(QStringLiteral("readonly"),
                       tr("Read only: item %1 would be written as ISO 28560-2 with AFI %2.").arg(itemId, hexText(afiTarget)));
 
+    Start start{*blocks, afi, dsfid};
+    return writeIso(reader, tag, start, itemId, dataDone, afiTarget, Purpose::Convert, result, settings, phase);
+}
+
+QVariantMap Converter::writeIso(FeigReader &reader, const FeigReader::InventoryTag &tag, Start &start,
+                                const QString &itemId, bool dataDone, quint8 afiTarget, Purpose purpose,
+                                QVariantMap result, const StationSettings &settings, const PhaseCallback &phase) {
+    const QString uidText = tags::hex(tag.uid, {});
+    const std::optional<quint8> afi = start.afi;
+    const quint8 dsfid = start.dsfid;
+    auto finish = [&](const QString &outcome, const QString &message) {
+        result.insert("outcome", outcome);
+        result.insert("message", message);
+        return result;
+    };
+    auto readerFailure = [&](const FeigReader::Error &error, const QString &message) {
+        if (error.lost) {
+            result.insert("lost", true);
+            return finish(QStringLiteral("failed"), error.text);
+        }
+        result.insert("retry", true);
+        return finish(QStringLiteral("failed"), message.arg(error.text));
+    };
+    FeigReader::Error error;
+
     phase(QStringLiteral("writing"), uidText);
     // Error 0F is all an older NXP ICODE SLI says when a block, the AFI or the
     // DSFID is locked, and when a write comes with the ISO option flag set,
@@ -150,7 +175,7 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
                          "flag on, which older NXP ICODE SLI tags refuse. Set the reader's ISO 15693 write option to "
                          "automatic in ISOStart+ (CFG4 Transponder Parameters), then try again.").arg(what));
     };
-    const int blockSize = blocks->blockSize;
+    const int blockSize = start.blocks.blockSize;
     QByteArray target;
     // Locked blocks past the end of the new data: they keep their old bytes,
     // which readers never reach because the data ends with a zero byte.
@@ -163,14 +188,14 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
         // Keep a zero byte after the data, and clear at least the blocks the
         // legacy formats used.
         const int needed = int((encoded.size() + blockSize) / blockSize);
-        const int count = qMax(needed, int(blocks->locked.size()));
-        if (count > blocks->locked.size()) {
-            const auto more = reader.readBlocks(tag.uid, int(blocks->locked.size()),
-                                                   count - int(blocks->locked.size()), &error);
+        const int count = qMax(needed, int(start.blocks.locked.size()));
+        if (count > start.blocks.locked.size()) {
+            const auto more = reader.readBlocks(tag.uid, int(start.blocks.locked.size()),
+                                                   count - int(start.blocks.locked.size()), &error);
             if (!more)
                 return readerFailure(error, tr("Couldn't read the rest of the tag: %1."));
-            blocks->data += more->data;
-            blocks->locked += more->locked;
+            start.blocks.data += more->data;
+            start.blocks.locked += more->locked;
         }
         target = encoded;
         target.resize(count * blockSize, '\0');
@@ -184,12 +209,12 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
         };
         QList<int> changed;
         for (int block = 0; block < count; ++block) {
-            if (target.mid(block * blockSize, blockSize) == blocks->data.mid(block * blockSize, blockSize))
+            if (target.mid(block * blockSize, blockSize) == start.blocks.data.mid(block * blockSize, blockSize))
                 continue;
-            if (blocks->locked.value(block)) {
+            if (start.blocks.locked.value(block)) {
                 if (block < needed)
                     return lockedFailure(block);
-                keep(block, blocks->data.mid(block * blockSize, blockSize));
+                keep(block, start.blocks.data.mid(block * blockSize, blockSize));
                 continue;
             }
             changed.append(block);
@@ -207,7 +232,7 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
                 return optionRefused(tr("block %1").arg(block));
             // Past the new data the old bytes can stay: readers stop at the zero byte.
             if (block >= needed) {
-                keep(block, blocks->data.mid(block * blockSize, blockSize));
+                keep(block, start.blocks.data.mid(block * blockSize, blockSize));
                 continue;
             }
             // Ask the tag whether the block is locked; some only say so now.
@@ -255,13 +280,101 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
         return finish(QStringLiteral("failed"), tr("The tag didn't read back as item %1 after writing.").arg(itemId));
     }
     m_interrupted.remove(tag.uid);
-    if (!keptLocked.isEmpty())
-        return finish(QStringLiteral("converted"),
-                      (keptLocked.size() == 1 ? tr("Converted to ISO 28560-2. Block %1 is locked, so its old bytes stay, "
-                                                   "after the end of the new data, where readers stop.")
-                                              : tr("Converted to ISO 28560-2. Blocks %1 are locked, so their old bytes "
-                                                   "stay, after the end of the new data, where readers stop."))
-                          .arg(blockList(keptLocked)));
-    return finish(QStringLiteral("converted"),
-                  dataDone ? tr("Finished an earlier conversion (AFI and DSFID).") : tr("Converted to ISO 28560-2."));
+    const bool writing = purpose == Purpose::Write;
+    const QString outcome = writing ? QStringLiteral("written") : QStringLiteral("converted");
+    if (!keptLocked.isEmpty()) {
+        const QString done = writing ? tr("Written as ISO 28560-2.") : tr("Converted to ISO 28560-2.");
+        return finish(outcome, done + u' '
+                                   + (keptLocked.size() == 1 ? tr("Block %1 is locked, so its old bytes stay, after the "
+                                                                  "end of the new data, where readers stop.")
+                                                             : tr("Blocks %1 are locked, so their old bytes stay, after "
+                                                                  "the end of the new data, where readers stop."))
+                                         .arg(blockList(keptLocked)));
+    }
+    if (dataDone)
+        return finish(outcome, writing ? tr("Finished writing the tag (AFI and DSFID).")
+                                       : tr("Finished an earlier conversion (AFI and DSFID)."));
+    return finish(outcome, writing ? tr("Written as ISO 28560-2.") : tr("Converted to ISO 28560-2."));
+}
+
+QVariantMap Converter::write(FeigReader &reader, const FeigReader::InventoryTag &tag, const StationSettings &settings,
+                             const QString &itemId, bool overwrite, const PhaseCallback &phase) {
+    const QString uidText = tags::hex(tag.uid, {});
+    QVariantMap result{{"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                       {"uid", uidText},
+                       {"from", tags::formatKey(tags::Format::Unknown)},
+                       {"fromName", tags::formatName(tags::Format::Unknown)},
+                       {"itemId", itemId},
+                       {"oldItemId", QString()},
+                       {"detail", QString()}};
+    auto finish = [&](const QString &outcome, const QString &message) {
+        result.insert("outcome", outcome);
+        result.insert("message", message);
+        return result;
+    };
+    auto readerFailure = [&](const FeigReader::Error &error, const QString &message) {
+        if (error.lost) {
+            result.insert("lost", true);
+            return finish(QStringLiteral("failed"), error.text);
+        }
+        result.insert("retry", true);
+        return finish(QStringLiteral("failed"), message.arg(error.text));
+    };
+
+    phase(QStringLiteral("reading"), uidText);
+    FeigReader::Error error;
+    auto blocks = reader.readBlocks(tag.uid, 0, BlocksToRead, &error);
+    if (!blocks)
+        return readerFailure(error, tr("Couldn't read the tag: %1."));
+    readMoreIfNeeded(reader, tag.uid, *blocks);
+    FeigReader::Error infoError;
+    const auto info = reader.systemInfo(tag.uid, &infoError);
+    if (!info && infoError.lost)
+        return readerFailure(infoError, QStringLiteral("%1"));
+    const quint8 dsfid = info ? info->dsfid : tag.dsfid;
+    const std::optional<quint8> afi = info ? std::optional<quint8>(info->afi) : std::nullopt;
+    if (afi)
+        result.insert("oldAfi", hexText(*afi));
+
+    const tags::Reading reading = tags::identify(blocks->data, settings.decode);
+    result.insert("from", tags::formatKey(reading.format));
+    result.insert("fromName", tags::formatName(reading.format));
+    result.insert("oldItemId", reading.itemId);
+    result.insert("detail", reading.detail);
+    const QString held = reading.format == tags::Format::Blank ? tr("The tag is blank.")
+                       : !reading.itemId.isEmpty()
+                           ? tr("The tag holds item %1 (%2).").arg(reading.itemId, tags::formatName(reading.format))
+                       : reading.format == tags::Format::Unknown ? tr("The tag holds data Tag Magic doesn't recognise.")
+                                                                 : tr("The tag holds %1 data.").arg(tags::formatName(reading.format));
+    if (itemId.isEmpty())
+        return finish(QStringLiteral("read"), held);
+    if (const QString problem = tags::barcodeProblem(itemId, settings.decode.rules); !problem.isEmpty())
+        return finish(QStringLiteral("failed"), problem);
+
+    bool dataDone = false;
+    // A write this session stopped part way: the tag holds a mix of old and
+    // new data, and is finished without asking again.
+    const bool resuming = m_interrupted.value(tag.uid) == itemId;
+    if (reading.format == tags::Format::Iso28560 && reading.itemId == itemId) {
+        // DSFID 06 is written last, so it marks a finished write.
+        if (dsfid == tags::IsoDsfid) {
+            m_interrupted.remove(tag.uid);
+            const bool afiExpected = !afi || *afi == settings.afiSecured || *afi == settings.afiLoan;
+            return finish(QStringLiteral("already"),
+                          afiExpected ? tr("The tag already holds item %1.").arg(itemId)
+                                      : tr("The tag already holds item %1, but its AFI is %2 rather than %3 or %4.")
+                                            .arg(itemId, hexText(*afi), hexText(settings.afiSecured), hexText(settings.afiLoan)));
+        }
+        dataDone = true;
+    } else if (resuming) {
+        result.insert("detail", tr("Resuming a write that stopped part way."));
+    } else if (reading.format != tags::Format::Blank && !overwrite) {
+        return finish(QStringLiteral("occupied"), held);
+    }
+
+    // A new item is in the library: secured, unless items are written as on loan.
+    const quint8 afiTarget = targetAfi(settings, std::nullopt);
+    result.insert("afi", hexText(afiTarget));
+    Start start{*blocks, afi, dsfid};
+    return writeIso(reader, tag, start, itemId, dataDone, afiTarget, Purpose::Write, result, settings, phase);
 }
