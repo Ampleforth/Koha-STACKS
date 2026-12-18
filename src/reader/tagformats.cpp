@@ -938,7 +938,7 @@ Reading identify(const QByteArray &memory, const DecodeSettings &settings) {
         } else if (!settings.danish) {
             reading.problem = tr("Danish data model conversion is turned off in Settings.");
         } else if (danish->itemIdInExtension) {
-            reading.problem = tr("The item ID is in an extension block, which Tag Magic doesn't read.");
+            reading.problem = tr("The item ID is in an extension block, which GIFT doesn't read.");
         } else if (danish->itemId.isEmpty()) {
             reading.problem = tr("The tag has no item ID yet.");
         } else {
@@ -1045,7 +1045,7 @@ Reading identify(const QByteArray &memory, const DecodeSettings &settings) {
 
     reading.format = Format::Unknown;
     reading.detail = tr("First bytes: %1").arg(hex(memory.left(20)));
-    reading.problem = tr("Tag Magic doesn't recognize this tag's data format.");
+    reading.problem = tr("GIFT doesn't recognize this tag's data format.");
     return reading;
 }
 

@@ -27,6 +27,8 @@
 #include "shelforder.h"
 #include "simulatedtransport.h"
 #include "sounds.h"
+#include "staffcirc.h"
+#include "staffservice.h"
 #include "station.h"
 #include "taginspection.h"
 #include "tcptransport.h"
@@ -79,7 +81,7 @@ void respondToReleaseCheck(QTcpServer &server, const QByteArray &body, const QBy
         request += socket->readAll();
         return request.endsWith("\r\n\r\n");
     })());
-    QVERIFY(request.startsWith("GET /repos/Ampleforth/TagMagic/releases/latest "));
+    QVERIFY(request.startsWith("GET /repos/Ampleforth/Koha-GIFT/releases/latest "));
     QVERIFY(!request.toLower().contains("\r\nauthorization:"));
     socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "
                   + QByteArray::number(body.size()) + "\r\n\r\n" + body);
@@ -91,6 +93,54 @@ QVariantMap pollForResult(Station &station) {
     for (int i = 0; i < 6 && finished.isEmpty(); ++i)
         station.pollOnce();
     return finished.isEmpty() ? QVariantMap() : finished.last().first().toMap();
+}
+
+// One raw HTTP request to 127.0.0.1:port; the whole answer (the service
+// closes the connection after it), or nothing when nobody listens.
+QByteArray httpExchange(quint16 port, const QByteArray &request) {
+    QTcpSocket socket;
+    QByteArray response;
+    QEventLoop loop;
+    QObject::connect(&socket, &QTcpSocket::readyRead, &loop, [&] { response += socket.readAll(); });
+    QObject::connect(&socket, &QTcpSocket::disconnected, &loop, &QEventLoop::quit);
+    QObject::connect(&socket, &QTcpSocket::errorOccurred, &loop, [&](QAbstractSocket::SocketError error) {
+        if (error != QAbstractSocket::RemoteHostClosedError)
+            loop.quit();
+    });
+    QTimer::singleShot(10000, &loop, &QEventLoop::quit);
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    socket.write(request);
+    loop.exec();
+    return response + socket.readAll();
+}
+
+// A request as Koha's RFID plugin sends it from the staff interface.
+QByteArray staffRequest(quint16 port, const QByteArray &method, const QByteArray &path, const QByteArray &origin,
+                        const QByteArray &body = {}, const QByteArray &extra = {}, const QByteArray &host = {}) {
+    QByteArray request = method + ' ' + path + " HTTP/1.1\r\nHost: "
+                       + (host.isEmpty() ? "127.0.0.1:" + QByteArray::number(port) : host) + "\r\n";
+    if (!origin.isEmpty())
+        request += "Origin: " + origin + "\r\n";
+    if (!body.isEmpty())
+        request += "Content-Type: text/xml\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n";
+    return httpExchange(port, request + extra + "\r\n" + body);
+}
+
+int httpStatus(const QByteArray &response) { return response.split(' ').value(1).toInt(); }
+
+QByteArray httpHeader(const QByteArray &response, const QByteArray &name) {
+    for (const QByteArray &line : response.left(response.indexOf("\r\n\r\n")).split('\n'))
+        if (line.toLower().startsWith(name.toLower() + ':'))
+            return line.mid(name.size() + 1).trimmed();
+    return {};
+}
+
+QByteArray httpBody(const QByteArray &response) { return response.mid(response.indexOf("\r\n\r\n") + 4); }
+
+quint16 freePort() {
+    QTcpServer probe;
+    probe.listen(QHostAddress::LocalHost, 0);
+    return probe.serverPort();
 }
 
 } // namespace
@@ -147,7 +197,7 @@ private:
     quint16 m_port = 0;
 };
 
-// Koha's REST API, as much of it as Tag Magic uses, on a local port.
+// Koha's REST API, as much of it as GIFT uses, on a local port.
 class FakeKoha : public QObject {
     Q_OBJECT
 public:
@@ -296,7 +346,7 @@ private:
     QHash<QTcpSocket *, QByteArray> m_buffers;
 };
 
-class TagMagicTests : public QObject {
+class GiftTests : public QObject {
     Q_OBJECT
 
 private slots:
@@ -601,7 +651,7 @@ private slots:
         text.resize(32, '\0');
         const QList<QPair<QByteArray, Format>> samples{
             {encodeDanish(Barcode, "DK", "710100").left(32), Format::Danish},
-            {encodeDanish(Barcode, "US", "TAGMAGIC123"), Format::Danish},
+            {encodeDanish(Barcode, "US", "GIFTDEMO123"), Format::Danish},
             {encodeIso28560(Barcode, {}) + QByteArray(24, '\0'), Format::Iso28560},
             {encodeIso28560(Barcode, "US-TM") + QByteArray(24, '\0'), Format::Iso28560},
             {encodeThreeM(Barcode), Format::ThreeM},
@@ -798,12 +848,12 @@ private slots:
         QVERIFY(fields(describe(encodeIso28560(Barcode, {}))).value("DSFID").value("note").toString().contains("not 06"));
 
         // Danish: every field of the starting block, with the CRC checked.
-        auto danish = fields(describe(encodeDanish(Barcode, "US", "TAGMAGIC123", 0x21, 2, 1)));
+        auto danish = fields(describe(encodeDanish(Barcode, "US", "GIFTDEMO123", 0x21, 2, 1)));
         QCOMPARE(danish.value("Primary item ID").value("value").toString(), Barcode);
         QCOMPARE(danish.value("Type of usage").value("value").toString(), QString("2: item not for circulation"));
         QCOMPARE(danish.value("Parts in item").value("value").toString(), QString("2"));
         QVERIFY(danish.value("CRC").value("value").toString().endsWith("correct"));
-        QCOMPARE(danish.value("Owner library").value("value").toString(), QString("TAGMAGIC123"));
+        QCOMPARE(danish.value("Owner library").value("value").toString(), QString("GIFTDEMO123"));
         QCOMPARE(danish.value("Layout").value("value").toString(), QString("34-byte starting block"));
 
         // 3M, with its branch, library and custom value.
@@ -1316,14 +1366,14 @@ private slots:
         write(root.filePath("Wanddex/inventory/report.json"), "report");
         write(root.filePath("Wanddex/inventory/scans.csv"), "scans");
         write(root.filePath("Retagger/settings.json"), "{\"from\":\"retagger\"}");
-        const QString folder = root.filePath("TagMagic");
+        const QString folder = root.filePath("GIFT");
         Backend::migrateOldData(folder);
         QCOMPARE(read(folder + "/settings.json"), QByteArray("{\"from\":\"wanddex\"}"));
         QCOMPARE(read(folder + "/retag-log.csv"), QByteArray("log"));
         QCOMPARE(read(folder + "/inventory/report.json"), QByteArray("report"));
         QCOMPARE(read(folder + "/inventory/scans.csv"), QByteArray("scans"));
         QVERIFY(QFile::exists(root.filePath("Wanddex/settings.json")));
-        // Only once: Tag Magic's own settings are never replaced.
+        // Only once: GIFT's own settings are never replaced.
         write(root.filePath("Wanddex/settings.json"), "{\"from\":\"later\"}");
         Backend::migrateOldData(folder);
         QCOMPARE(read(folder + "/settings.json"), QByteArray("{\"from\":\"wanddex\"}"));
@@ -1331,32 +1381,47 @@ private slots:
         // Without Wanddex, Retagger's settings come across.
         QTemporaryDir older;
         write(QDir(older.path()).filePath("Retagger/settings.json"), "{\"from\":\"retagger\"}");
-        const QString fresh = QDir(older.path()).filePath("TagMagic");
+        const QString fresh = QDir(older.path()).filePath("GIFT");
         Backend::migrateOldData(fresh);
         QCOMPARE(read(fresh + "/settings.json"), QByteArray("{\"from\":\"retagger\"}"));
         QVERIFY(!QFile::exists(fresh + "/inventory"));
+
+        // Tag Magic wins over both, and brings everything: both logs, the
+        // inventory and shelf reports.
+        QTemporaryDir renamed;
+        const QDir base(renamed.path());
+        write(base.filePath("TagMagic/settings.json"), "{\"from\":\"tagmagic\"}");
+        write(base.filePath("TagMagic/tag-writer-log.csv"), "written");
+        write(base.filePath("TagMagic/inventory/previous/report.json"), "previous");
+        write(base.filePath("Wanddex/settings.json"), "{\"from\":\"wanddex\"}");
+        const QString gift = base.filePath("GIFT");
+        Backend::migrateOldData(gift);
+        QCOMPARE(read(gift + "/settings.json"), QByteArray("{\"from\":\"tagmagic\"}"));
+        QCOMPARE(read(gift + "/tag-writer-log.csv"), QByteArray("written"));
+        QCOMPARE(read(gift + "/inventory/previous/report.json"), QByteArray("previous"));
+        QVERIFY(QFile::exists(base.filePath("TagMagic/settings.json")));
     }
 
     void checksForNewReleases() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
-        ReleaseUpdates updates(QUrl(QString("http://127.0.0.1:%1/repos/Ampleforth/TagMagic/releases/latest")
+        ReleaseUpdates updates(QUrl(QString("http://127.0.0.1:%1/repos/Ampleforth/Koha-GIFT/releases/latest")
                                         .arg(server.serverPort())));
-        QCOMPARE(updates.version(), QString(TAGMAGIC_VERSION));
+        QCOMPARE(updates.version(), QString(GIFT_VERSION));
         updates.check();
         QVERIFY(updates.checking());
         respondToReleaseCheck(server, "{\"tag_name\":\"v999.10.0\",\"html_url\":\"https://example.invalid/other-project\"}");
         QTRY_VERIFY(!updates.checking());
         QCOMPARE(updates.latestVersion(), QString("999.10.0"));
-        QCOMPARE(updates.releaseUrl(), QUrl("https://github.com/Ampleforth/TagMagic/releases/tag/v999.10.0"));
-        QCOMPARE(updates.status(), QString("Tag Magic 999.10.0 is available."));
+        QCOMPARE(updates.releaseUrl(), QUrl("https://github.com/Ampleforth/Koha-GIFT/releases/tag/v999.10.0"));
+        QCOMPARE(updates.status(), QString("GIFT 999.10.0 is available."));
 
         for (const QByteArray &tag : {updates.version().toUtf8(), QByteArray("v0.0.0")}) {
             updates.check();
             respondToReleaseCheck(server, "{\"tag_name\":\"" + tag + "\"}");
             QTRY_VERIFY(!updates.checking());
             QVERIFY(updates.releaseUrl().isEmpty());
-            QCOMPARE(updates.status(), QString("Tag Magic is up to date."));
+            QCOMPARE(updates.status(), QString("GIFT is up to date."));
         }
 
         updates.check();
@@ -1478,6 +1543,410 @@ private slots:
 
     // Tag Writer's lookup asks Koha for the barcode, and says when Koha
     // doesn't know it.
+    // The local service Koha's RFID plugin finds as MK Solutions' StaffStation.
+    void staffServiceSpeaksMk() {
+        StaffService service;
+        QVERIFY(service.listen(0));
+        const quint16 port = service.port();
+        const QByteArray koha = "https://koha-staff.example.org";
+        service.setAllowedOrigins({QString::fromLatin1(koha)});
+        service.setItems({{Barcode, true}, {QStringLiteral("A<B"), false}});
+        QSignalSpy contacted(&service, &StaffService::contacted);
+        QSignalSpy refused(&service, &StaffService::refused);
+
+        QByteArray r = staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha);
+        QCOMPARE(httpStatus(r), 200);
+        QCOMPARE(httpHeader(r, "Access-Control-Allow-Origin"), koha);
+        QVERIFY(httpBody(r).contains("<item><barcode>" + Barcode.toLatin1() + "</barcode><is_secure>true</is_secure></item>"));
+        QVERIFY(httpBody(r).contains("<item><barcode>A&lt;B</barcode><is_secure>false</is_secure></item>"));
+        QCOMPARE(contacted.size(), 1);
+        QCOMPARE(contacted.last().first().toString(), QString::fromLatin1(koha));
+
+        // A program on this computer sends no origin.
+        r = staffRequest(port, "GET", "/mkstaffstationapi/getitems/", {});
+        QCOMPARE(httpStatus(r), 200);
+        QVERIFY(httpHeader(r, "Access-Control-Allow-Origin").isEmpty());
+        // Any other site is turned away, and Staff Circ hears about it.
+        r = staffRequest(port, "GET", "/mkStaffStationAPI/getItems", "https://evil.example.net");
+        QCOMPARE(httpStatus(r), 403);
+        QVERIFY(httpHeader(r, "Access-Control-Allow-Origin").isEmpty());
+        QVERIFY(!httpBody(r).contains(Barcode.toLatin1()));
+        QCOMPARE(refused.size(), 1);
+        QCOMPARE(refused.last().first().toString(), QString("https://evil.example.net"));
+        // DNS rebinding: a name that isn't this computer's.
+        r = staffRequest(port, "GET", "/mkStaffStationAPI/getItems", {}, {}, {}, "rebind.example.net:" + QByteArray::number(port));
+        QCOMPARE(httpStatus(r), 403);
+        QCOMPARE(refused.size(), 1);
+
+        // The preflight before setSecurity's XML.
+        r = staffRequest(port, "OPTIONS", "/mkStaffStationAPI/setSecurity", koha, {},
+                         "Access-Control-Request-Method: PUT\r\nAccess-Control-Request-Headers: content-type\r\n"
+                         "Access-Control-Request-Private-Network: true\r\n");
+        QCOMPARE(httpStatus(r), 204);
+        QCOMPARE(httpHeader(r, "Access-Control-Allow-Origin"), koha);
+        QVERIFY(httpHeader(r, "Access-Control-Allow-Methods").contains("PUT"));
+        QCOMPARE(httpHeader(r, "Access-Control-Allow-Headers"), QByteArray("content-type"));
+        QCOMPARE(httpHeader(r, "Access-Control-Allow-Private-Network"), QByteArray("true"));
+
+        QList<QVariantList> asked;
+        connect(&service, &StaffService::securityRequested, this,
+                [&](int id, const QString &barcode, bool secure, const QString &origin) {
+            asked.append({barcode, secure, origin});
+            const bool known = barcode == Barcode;
+            service.finishSecurity(id, known, known ? QStringLiteral("Security off.") : QStringLiteral("Not on the reader."));
+        });
+        r = staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", koha,
+                         "<rfid><barcode>" + Barcode.toLatin1() + "</barcode><is_secure>false</is_secure></rfid>");
+        QCOMPARE(httpStatus(r), 200);
+        QCOMPARE(httpHeader(r, "Access-Control-Allow-Origin"), koha);
+        QVERIFY(httpBody(r).contains("<status>ok</status>"));
+        QCOMPARE(asked.size(), 1);
+        QCOMPARE(asked.last(), (QVariantList{Barcode, false, QString::fromLatin1(koha)}));
+        r = staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", koha,
+                         "<rfid><barcode>31234000000000</barcode><is_secure>true</is_secure></rfid>");
+        QCOMPARE(httpStatus(r), 409);
+        QVERIFY(httpBody(r).contains("<message>Not on the reader.</message>"));
+        QCOMPARE(asked.last().value(1).toBool(), true);
+        r = staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", koha, "<rfid><barcode>1</barcode></rfid>");
+        QCOMPARE(httpStatus(r), 400);
+        r = staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", "https://evil.example.net",
+                         "<rfid><barcode>1</barcode><is_secure>false</is_secure></rfid>");
+        QCOMPARE(httpStatus(r), 403);
+        QCOMPARE(asked.size(), 2);
+        QCOMPARE(httpStatus(staffRequest(port, "GET", "/mkStaffStationAPI/setSecurity", koha)), 405);
+        QCOMPARE(httpStatus(staffRequest(port, "GET", "/", koha)), 404);
+
+        QCOMPARE(StaffService::originOf(QUrl("https://Koha-Staff.example.org/cgi-bin/koha/")), QString(koha));
+        QCOMPARE(StaffService::originOf(QUrl("http://koha.example.org:8080/")), QString("http://koha.example.org:8080"));
+        QCOMPARE(StaffService::originOf(QUrl("https://koha.example.org:443")), QString("https://koha.example.org"));
+        QVERIFY(StaffService::originOf(QUrl("file:///koha")).isEmpty());
+        service.close();
+        QVERIFY(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha).isEmpty());
+    }
+
+    void staffCircSetsSecurity() {
+        Station station;
+        station.configure(simulatorSettings({{"task", "circulate"}}));
+        auto *sim = station.simulator();
+        sim->addTag(SimulatedTransport::makeTag("iso", 51, Barcode));
+        sim->addTag(SimulatedTransport::makeTag("3m", 52));
+        QSignalSpy pad(&station, &Station::padChanged);
+        QSignalSpy set(&station, &Station::securitySet);
+        station.start();
+        station.pollOnce();
+        QVERIFY(!pad.isEmpty());
+        QVariantList items = pad.last().first().toList();
+        QCOMPARE(items.size(), 2);
+        QCOMPARE(items[0].toMap().value("itemId").toString(), Barcode);
+        QCOMPARE(items[0].toMap().value("format").toString(), QString("iso"));
+        QCOMPARE(items[0].toMap().value("afi").toString(), QString("07"));
+        QCOMPARE(items[0].toMap().value("secured").toBool(), true);
+        QCOMPARE(items[1].toMap().value("format").toString(), QString("3m"));
+        QCOMPARE(items[1].toMap().value("afi").toString(), QString("D7"));
+        const QString threeM = items[1].toMap().value("itemId").toString();
+        QVERIFY(!threeM.isEmpty());
+        // Reading again changes nothing, so the list isn't sent again.
+        station.pollOnce();
+        QCOMPARE(pad.size(), 1);
+
+        auto answer = [&] { return set.last().first().toMap(); };
+        station.setSecurity(1, Barcode, false); // checked out
+        QCOMPARE(answer().value("id").toInt(), 1);
+        QCOMPARE(answer().value("outcome").toString(), QString("unsecured"));
+        QCOMPARE(answer().value("message").toString(), QString("AFI C2."));
+        QCOMPARE(sim->tags()[0].afi, quint8(0xC2));
+        QCOMPARE(pad.last().first().toList()[0].toMap().value("secured").toBool(), false);
+        station.setSecurity(2, threeM, false);
+        QCOMPARE(sim->tags()[1].afi, quint8(0xDA)); // 3M keeps its own pair
+        station.setSecurity(3, Barcode, false);
+        QCOMPARE(answer().value("message").toString(), QString("It was already off (AFI C2)."));
+        station.setSecurity(4, Barcode, true); // checked in
+        QCOMPARE(answer().value("outcome").toString(), QString("secured"));
+        QCOMPARE(sim->tags()[0].afi, quint8(0x07));
+        station.setSecurity(5, QStringLiteral("31234000000000"), true);
+        QCOMPARE(answer().value("outcome").toString(), QString("failed"));
+        QCOMPARE(answer().value("message").toString(), QString("Item 31234000000000 isn't on the reader."));
+
+        // A case and its disc: two tags with one barcode change together.
+        sim->addTag(SimulatedTransport::makeTag("iso", 53, Barcode));
+        station.pollOnce();
+        QCOMPARE(pad.last().first().toList().size(), 3);
+        station.setSecurity(6, Barcode, false);
+        QCOMPARE(answer().value("message").toString(), QString("AFI C2 on 2 tags."));
+        QCOMPARE(sim->tags()[0].afi, quint8(0xC2));
+        QCOMPARE(sim->tags()[2].afi, quint8(0xC2));
+
+        // A locked AFI can't change.
+        sim->clearTags();
+        station.pollOnce();
+        station.pollOnce();
+        auto locked = SimulatedTransport::makeTag("iso", 54, Barcode);
+        locked.afiLocked = true;
+        sim->addTag(locked);
+        station.pollOnce();
+        station.setSecurity(7, Barcode, false);
+        QCOMPARE(answer().value("outcome").toString(), QString("failed"));
+        QVERIFY(answer().value("message").toString().contains("is locked"));
+
+        // Paused: nothing is written, and the list is empty.
+        station.stop();
+        QVERIFY(pad.last().first().toList().isEmpty());
+        station.setSecurity(8, Barcode, true);
+        QCOMPARE(answer().value("outcome").toString(), QString("failed"));
+        QCOMPARE(sim->tags()[0].afi, quint8(0x07));
+    }
+
+    void staffCircRewritesOlderTags() {
+        Station station;
+        station.configure(simulatorSettings({{"task", "circulate"}}));
+        auto *sim = station.simulator();
+        sim->addTag(SimulatedTransport::makeTag("itg16", 61));
+        const QByteArray original = sim->tags()[0].memory;
+        QSignalSpy pad(&station, &Station::padChanged);
+        QSignalSpy finished(&station, &Station::tagFinished);
+        station.start();
+        station.pollOnce();
+        QVariantMap item = pad.last().first().toList()[0].toMap();
+        QCOMPARE(item.value("format").toString(), QString("itg16"));
+        QCOMPARE(item.value("outcome").toString(), QString("read"));
+        const QString itemId = item.value("itemId").toString();
+        QVERIFY(!itemId.isEmpty());
+        QCOMPARE(sim->tags()[0].memory, original); // off by default: nothing written
+
+        // Turned on: the older tag on the reader is rewritten, its security kept.
+        station.configure(simulatorSettings({{"task", "circulate"}, {"circRetag", true}}));
+        station.pollOnce();
+        QCOMPARE(finished.last().first().toMap().value("outcome").toString(), QString("converted"));
+        QCOMPARE(finished.last().first().toMap().value("from").toString(), QString("itg16"));
+        item = pad.last().first().toList()[0].toMap();
+        QCOMPARE(item.value("format").toString(), QString("iso"));
+        QCOMPARE(item.value("itemId").toString(), itemId);
+        QCOMPARE(item.value("afi").toString(), QString("07"));
+        QCOMPARE(decodeIso28560(sim->tags()[0].memory)->itemId, itemId);
+        QCOMPARE(sim->tags()[0].dsfid, IsoDsfid);
+
+        // An item on loan stays on loan.
+        auto onLoan = SimulatedTransport::makeTag("3m", 62);
+        onLoan.afi = 0xDA;
+        sim->addTag(onLoan);
+        station.pollOnce();
+        item = pad.last().first().toList()[1].toMap();
+        QCOMPARE(item.value("outcome").toString(), QString("converted"));
+        QCOMPARE(item.value("afi").toString(), QString("C2"));
+        QCOMPARE(item.value("secured").toBool(), false);
+
+        // A tag that can't be rewritten is still served with its old ID.
+        sim->addTag(SimulatedTransport::makeTag("locked", 63));
+        station.pollOnce();
+        item = pad.last().first().toList()[2].toMap();
+        QCOMPARE(item.value("outcome").toString(), QString("unconverted"));
+        QCOMPARE(item.value("format").toString(), QString("itg16"));
+        QVERIFY(!item.value("itemId").toString().isEmpty());
+        QVERIFY(item.value("message").toString().contains("locked"));
+    }
+
+    void staffCircAsksKoha() {
+        FakeKoha koha;
+        koha.items = {FakeKoha::item(7, Barcode, "FIC BAKER")};
+        const quint16 port = freePort();
+        qputenv("GIFT_STAFFCIRC_PORT", QByteArray::number(port));
+        StaffCirc circ;
+        QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "gift-test"}, {"kohaClientSecret", "secret"}};
+        circ.configure(settings);
+        QVERIFY(circ.kohaChecks());
+        circ.koha()->setPacing(0, 10);
+        circ.setCheckDelays({30, 30, 30, 30});
+        circ.open();
+        // The reader, as the Station answers.
+        connect(&circ, &StaffCirc::securityRequested, &circ, [&circ](int id, const QString &itemId, bool secure) {
+            QTimer::singleShot(0, &circ, [&circ, id, itemId, secure] {
+                circ.securitySet({{"id", id}, {"itemId", itemId}, {"secure", secure},
+                                  {"outcome", secure ? "secured" : "unsecured"}, {"message", secure ? "AFI 07." : "AFI C2."}});
+            });
+        });
+        QSignalSpy alerts(&circ, &StaffCirc::alert);
+        const QString unknown = QStringLiteral("3123400099999") + checkDigitFor("3123400099999");
+        auto tag = [](const QString &itemId, const QString &uid) {
+            return QVariantMap{{"uid", uid}, {"itemId", itemId}, {"secured", true}, {"afi", "07"},
+                               {"formatName", "ISO 28560-2"}, {"outcome", "read"}};
+        };
+        circ.setPad({tag(Barcode, "E004010000310001"), tag(unknown, "E004010000310002")});
+        auto kohaOf = [&circ](int row) { return circ.items().value(row).toMap().value("koha").toString(); };
+        auto put = [&](const QString &barcode, bool secure) {
+            return staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", koha.url().toLatin1(),
+                                "<rfid><barcode>" + barcode.toLatin1() + "</barcode><is_secure>"
+                                    + (secure ? "true" : "false") + "</is_secure></rfid>");
+        };
+
+        // Checked out: Koha says so.
+        QCOMPARE(httpStatus(put(Barcode, false)), 200);
+        QCOMPARE(kohaOf(0), QString("checking"));
+        koha.items[0].insert("checked_out_date", "2026-12-30T23:59:00+00:00");
+        QTRY_COMPARE_WITH_TIMEOUT(kohaOf(0), QString("out"), 5000);
+        QCOMPARE(circ.items().value(0).toMap().value("kohaText").toString(), QString("Checked out"));
+        QVERIFY(koha.filters.last().contains(Barcode));
+        QVERIFY(alerts.isEmpty());
+
+        // Checked in, but Koha still has it out: a notice.
+        QCOMPARE(httpStatus(put(Barcode, true)), 200);
+        QTRY_COMPARE_WITH_TIMEOUT(kohaOf(0), QString("stillOut"), 5000);
+        QCOMPARE(alerts.size(), 1);
+        QCOMPARE(alerts.first().first().toBool(), false);
+
+        // Koha refused the checkout, so the item has no security and isn't
+        // checked out: an error. Koha is still asked while it's on the reader.
+        koha.items[0].insert("checked_out_date", QJsonValue());
+        QCOMPARE(httpStatus(put(Barcode, false)), 200);
+        QTRY_COMPARE_WITH_TIMEOUT(kohaOf(0), QString("notOut"), 5000);
+        QCOMPARE(alerts.last().first().toBool(), true);
+        QVERIFY(circ.status().contains("hasn't checked out"));
+
+        // A barcode Koha doesn't know.
+        QCOMPARE(httpStatus(put(unknown, false)), 200);
+        QTRY_COMPARE_WITH_TIMEOUT(kohaOf(1), QString("unknown"), 5000);
+        QCOMPARE(circ.items().value(1).toMap().value("kohaText").toString(), QString("Not in Koha"));
+
+        // By hand: Koha isn't asked.
+        const int asked = koha.itemRequests;
+        circ.setManual(true);
+        circ.setSecurity(Barcode, false);
+        QTRY_COMPARE_WITH_TIMEOUT(circ.items().value(0).toMap().value("action").toString(), QString("manual"), 5000);
+        QTest::qWait(200);
+        QCOMPARE(koha.itemRequests, asked);
+        QVERIFY(kohaOf(0).isEmpty());
+        circ.close();
+        QVERIFY(!circ.manual());
+        qunsetenv("GIFT_STAFFCIRC_PORT");
+    }
+
+    void staffCircSession() {
+        QTemporaryDir dir;
+        const QString koha = QStringLiteral("https://koha-staff.example.org");
+        QFile settingsFile(QDir(dir.path()).filePath("settings.json"));
+        QVERIFY(settingsFile.open(QIODevice::WriteOnly));
+        settingsFile.write(QJsonDocument(QJsonObject{{"reader", "simulator"}, {"kohaUrl", koha + "/"}}).toJson());
+        settingsFile.close();
+        const quint16 port = freePort();
+        qputenv("GIFT_STAFFCIRC_PORT", QByteArray::number(port));
+        Backend backend(dir.path());
+        StaffCirc *circ = backend.staffCirc();
+        QCOMPARE(circ->kohaState(), QString("closed"));
+        QVERIFY(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1()).isEmpty());
+
+        backend.openPage("staffcirc");
+        QCOMPARE(circ->kohaState(), QString("waiting"));
+        QCOMPARE(circ->sites(), QStringList{koha});
+        backend.simulateItem(Barcode, "iso");
+        QTRY_COMPARE_WITH_TIMEOUT(circ->items().size(), 1, 5000);
+        QByteArray r = staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1());
+        QCOMPARE(httpStatus(r), 200);
+        QVERIFY(httpBody(r).contains("<barcode>" + Barcode.toLatin1() + "</barcode><is_secure>true</is_secure>"));
+        QCOMPARE(circ->kohaState(), QString("connected"));
+        QCOMPARE(circ->kohaSite(), koha);
+
+        // Another site asks first.
+        const QByteArray other = "https://koha.example.net:8443";
+        QCOMPARE(httpStatus(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", other)), 403);
+        QCOMPARE(circ->askingSite(), QString::fromLatin1(other));
+        circ->allowSite();
+        QVERIFY(circ->askingSite().isEmpty());
+        QCOMPARE(backend.settings().value("staffCircSites").toStringList(), QStringList{QString::fromLatin1(other)});
+        QCOMPARE(httpStatus(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", other)), 200);
+        circ->forgetSites();
+        QCOMPARE(httpStatus(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", other)), 403);
+        circ->refuseSite();
+        QCOMPARE(httpStatus(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", other)), 403);
+        QVERIFY(circ->askingSite().isEmpty()); // refused for this session
+
+        // Koha checks the item out.
+        r = staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", koha.toLatin1(),
+                         "<rfid><barcode>" + Barcode.toLatin1() + "</barcode><is_secure>false</is_secure></rfid>");
+        QCOMPARE(httpStatus(r), 200);
+        QVERIFY(httpBody(r).contains("<status>ok</status>"));
+        QTRY_VERIFY_WITH_TIMEOUT(httpBody(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1()))
+                                     .contains("<is_secure>false</is_secure>"), 5000);
+        QVariantMap item = circ->items().value(0).toMap();
+        QCOMPARE(item.value("action").toString(), QString("checkout"));
+        QCOMPARE(item.value("actionOutcome").toString(), QString("unsecured"));
+        QCOMPARE(item.value("secured").toBool(), false);
+        // Without Koha's API key, Koha's answer isn't known.
+        QCOMPARE(item.value("koha").toString(), QString("unchecked"));
+        QCOMPARE(item.value("kohaText").toString(), QString("Sent to Check out"));
+        QVERIFY(circ->status().contains(Barcode));
+        r = staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", koha.toLatin1(),
+                         "<rfid><barcode>31234000000000</barcode><is_secure>true</is_secure></rfid>");
+        QCOMPARE(httpStatus(r), 409);
+        QVERIFY(circ->status().contains("isn't on the reader"));
+
+        // The Manual security toggle: Koha sees nothing, and its requests
+        // are turned away.
+        circ->setManual(true);
+        QVERIFY(!httpBody(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1())).contains("<item>"));
+        r = staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", koha.toLatin1(),
+                         "<rfid><barcode>" + Barcode.toLatin1() + "</barcode><is_secure>true</is_secure></rfid>");
+        QCOMPARE(httpStatus(r), 409);
+        QVERIFY(httpBody(r).contains("Manual security toggle"));
+        QCOMPARE(circ->items().value(0).toMap().value("secured").toBool(), false);
+        circ->setSecurity(Barcode, true);
+        QTRY_VERIFY_WITH_TIMEOUT(circ->items().value(0).toMap().value("secured").toBool(), 5000);
+        item = circ->items().value(0).toMap();
+        QCOMPARE(item.value("action").toString(), QString("manual"));
+        QCOMPARE(item.value("actionMessage").toString(), QString("AFI 07."));
+        QVERIFY(!item.contains("koha"));
+        circ->setAllSecurity(false);
+        QTRY_VERIFY_WITH_TIMEOUT(!circ->items().value(0).toMap().value("secured").toBool(), 5000);
+        circ->setAllSecurity(true);
+        QTRY_VERIFY_WITH_TIMEOUT(circ->items().value(0).toMap().value("secured").toBool(), 5000);
+        // Closed, the item stays hidden from Koha until it's lifted off.
+        circ->setManual(false);
+        QVERIFY(circ->items().value(0).toMap().value("held").toBool());
+        QVERIFY(!httpBody(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1())).contains("<item>"));
+        r = staffRequest(port, "PUT", "/mkStaffStationAPI/setSecurity", koha.toLatin1(),
+                         "<rfid><barcode>" + Barcode.toLatin1() + "</barcode><is_secure>false</is_secure></rfid>");
+        QCOMPARE(httpStatus(r), 409);
+        QVERIFY(circ->items().value(0).toMap().value("secured").toBool());
+
+        // Rewriting older tags: off by default.
+        QCOMPARE(backend.settings().value("circRetag").toBool(), false);
+        backend.setCircRetag(true);
+        const QString older = QStringLiteral("3123400012346") + checkDigitFor("3123400012346");
+        backend.simulateItem(older, "itg16");
+        QTRY_COMPARE_WITH_TIMEOUT(circ->items().size(), 2, 5000);
+        item = circ->items().value(1).toMap();
+        QCOMPARE(item.value("itemId").toString(), older);
+        QCOMPARE(item.value("outcome").toString(), QString("converted"));
+        QCOMPARE(item.value("fromName").toString(), QString("ITG 16"));
+        QCOMPARE(item.value("held").toBool(), false);
+        r = staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1());
+        QVERIFY(httpBody(r).contains(older.toLatin1()) && !httpBody(r).contains(Barcode.toLatin1()));
+        QFile log(QDir(dir.path()).filePath("retag-log.csv"));
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        const QString logged = QString::fromUtf8(log.readAll());
+        QVERIFY(logged.contains(older) && logged.contains("converted"));
+        QVERIFY(!logged.contains(Barcode)); // check-outs aren't logged
+        QFile saved(QDir(dir.path()).filePath("settings.json"));
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        QVERIFY(saved.readAll().contains("\"circRetag\": true"));
+
+        // Lifted off, the item is forgotten after a moment, and Koha sees it
+        // when it's put back.
+        backend.simulate("clear");
+        QTRY_VERIFY_WITH_TIMEOUT(circ->items().isEmpty(), 5000);
+        QTest::qWait(3200);
+        backend.simulateItem(Barcode, "iso");
+        QTRY_VERIFY_WITH_TIMEOUT(httpBody(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1()))
+                                     .contains(Barcode.toLatin1()), 5000);
+        QVERIFY(!circ->items().value(0).toMap().contains("action"));
+
+        // Leaving Staff Circ closes the service.
+        backend.openPage("home");
+        QCOMPARE(circ->kohaState(), QString("closed"));
+        QVERIFY(circ->items().isEmpty());
+        QVERIFY(!circ->manual());
+        QVERIFY(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1()).isEmpty());
+        qunsetenv("GIFT_STAFFCIRC_PORT");
+    }
+
     void tagWriterLooksUpKoha() {
         FakeKoha koha;
         koha.items = {FakeKoha::item(7, Barcode, "FIC BAKER")};
@@ -1485,7 +1954,7 @@ private slots:
         TagWriter writer(dir.path());
         QVariantMap settings = Backend::defaultSettings();
         settings.insert("kohaUrl", koha.url());
-        settings.insert("kohaClientId", "tagmagic-test");
+        settings.insert("kohaClientId", "gift-test");
         settings.insert("kohaClientSecret", "secret");
         settings.insert("writerLookup", true);
         writer.configure(settings);
@@ -1593,7 +2062,7 @@ private slots:
         KohaClient client;
         client.setPacing(0, 10);
         client.setPageSize(2);
-        client.setConfig({koha.url() + "/cgi-bin/koha/mainpage.pl", "tagmagic-test", "s3cret+/= &x"});
+        client.setConfig({koha.url() + "/cgi-bin/koha/mainpage.pl", "gift-test", "s3cret+/= &x"});
         QCOMPARE(client.config().baseUrl, koha.url());
 
         QList<inventory::Item> items;
@@ -1651,7 +2120,7 @@ private slots:
         QVERIFY(tested.first().at(1).toString().contains("2 libraries"));
         KohaClient wrong;
         wrong.setPacing(0, 10);
-        wrong.setConfig({koha.url(), "tagmagic-test", "s3cret"});
+        wrong.setConfig({koha.url(), "gift-test", "s3cret"});
         QSignalSpy refused(&wrong, &KohaClient::tested);
         wrong.test();
         QTRY_VERIFY_WITH_TIMEOUT(!refused.isEmpty(), 10000);
@@ -1972,7 +2441,7 @@ private slots:
         koha.items[2].insert("extended_subfields", "<collection><record><datafield tag=\"952\"/></record></collection>");
         koha.refuseUpdates = true;
         QTemporaryDir dir;
-        const QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "tagmagic-test"},
+        const QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "gift-test"},
                                    {"kohaClientSecret", "s3cret"}, {"kohaUpdateLastSeen", true}};
         {
             Inventory inv(dir.path());
@@ -2073,7 +2542,7 @@ private slots:
         QStringList warnings;
         // Never asked to check here, so it never goes online. Made before the
         // engine, so it outlives the window's bindings.
-        ReleaseUpdates updates(QUrl("http://127.0.0.1:9/repos/Ampleforth/TagMagic/releases/latest"));
+        ReleaseUpdates updates(QUrl("http://127.0.0.1:9/repos/Ampleforth/Koha-GIFT/releases/latest"));
         QQmlApplicationEngine engine;
         connect(&engine, &QQmlApplicationEngine::warnings, this, [&](const QList<QQmlError> &list) {
             for (const auto &error : list)
@@ -2100,13 +2569,17 @@ private slots:
         QTRY_VERIFY(settings->property("opened").toBool());
         // About: the license heading is centered, and the repository is linked.
         QMetaObject::invokeMethod(settings, "edit", Q_ARG(QVariant, 7));
+        // About says GIFT is unofficial and experimental.
+        auto *disclaimer = findItem(window->contentItem(), "aboutDisclaimerText");
+        QVERIFY(disclaimer && disclaimer->isVisible());
+        QVERIFY(disclaimer->property("text").toString().startsWith("Unofficial and experimental."));
         auto *heading = findItem(window->contentItem(), "gplLicenseHeading");
         QVERIFY(heading);
         QCOMPARE(heading->property("text").toString(), QString("GNU GENERAL PUBLIC LICENSE"));
         QCOMPARE(heading->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
         auto *link = findItem(window->contentItem(), "projectLink");
         QVERIFY(link);
-        QCOMPARE(link->property("repository").toUrl(), QUrl("https://www.github.com/Ampleforth/TagMagic"));
+        QCOMPARE(link->property("repository").toUrl(), QUrl("https://www.github.com/Ampleforth/Koha-GIFT"));
         QVERIFY(!findItem(window->contentItem(), "releaseNotice")->isVisible());
         QMetaObject::invokeMethod(settings, "close");
         QTRY_VERIFY(!settings->property("opened").toBool());
@@ -2231,11 +2704,44 @@ private slots:
         QTRY_COMPARE(writerHeadline->property("text").toString(), QString("Written"));
         QCOMPARE(findItem(window->contentItem(), "writerItemId")->property("text").toString(), nextBarcode);
         QCOMPARE(findItem(window->contentItem(), "writerList")->property("count").toInt(), 1);
+
+        // Staff Circ: an item on the reader, and its security turned off by
+        // hand in the Manual security toggle.
+        qputenv("GIFT_STAFFCIRC_PORT", QByteArray::number(freePort()));
+        backend.simulate("clear");
+        backend.openPage("staffcirc");
+        QTRY_VERIFY(backend.running());
+        QVERIFY(findItem(window->contentItem(), "staffCircPage")->isVisible());
+        QVERIFY(!findItem(window->contentItem(), "circRetag")->property("checked").toBool());
+        auto *circHeadline = findItem(window->contentItem(), "circHeadline");
+        QVERIFY(circHeadline);
+        QVERIFY(!circHeadline->property("text").toString().isEmpty());
+        backend.simulateItem(Barcode, "iso");
+        QTRY_COMPARE_WITH_TIMEOUT(findItem(window->contentItem(), "circItems")->property("count").toInt(), 1, 5000);
+        auto *manualButton = findItem(window->contentItem(), "manualToggle");
+        QVERIFY(manualButton && manualButton->isEnabled());
+        QMetaObject::invokeMethod(manualButton, "clicked");
+        QTRY_VERIFY(backend.staffCirc()->manual());
+        QQuickItem *toggle = nullptr;
+        QTRY_VERIFY((toggle = findItem(window->contentItem(), "manualToggleSecurity")) && toggle->isVisible()
+                    && toggle->isEnabled());
+        QCOMPARE(toggle->property("text").toString(), QString("Turn off"));
+        QMetaObject::invokeMethod(toggle, "clicked");
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.staffCirc()->items().value(0).toMap().value("secured").toBool(), 5000);
+        QTRY_COMPARE(findItem(window->contentItem(), "manualToggleSecurity")->property("text").toString(),
+                     QString("Turn on"));
+        QCOMPARE(backend.staffCirc()->items().value(0).toMap().value("action").toString(), QString("manual"));
+        QObject *manualDialog = window->findChild<QObject *>("manualDialog");
+        QVERIFY(manualDialog);
+        QMetaObject::invokeMethod(manualDialog, "close");
+        QTRY_VERIFY(!backend.staffCirc()->manual());
+        QVERIFY(backend.staffCirc()->items().value(0).toMap().value("held").toBool());
+        qunsetenv("GIFT_STAFFCIRC_PORT");
         backend.openPage("home");
         QTRY_VERIFY(!backend.running());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 };
 
-QTEST_MAIN(TagMagicTests)
-#include "tagmagic_tests.moc"
+QTEST_MAIN(GiftTests)
+#include "gift_tests.moc"

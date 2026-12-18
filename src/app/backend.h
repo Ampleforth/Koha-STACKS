@@ -1,6 +1,7 @@
 #pragma once
 
 #include "inventory.h"
+#include "staffcirc.h"
 #include "tagwriter.h"
 
 #include <QObject>
@@ -12,16 +13,19 @@ class Sounds;
 class Station;
 
 // What the window sees: settings, the page (the start screen or a tool), the
-// reader's state, Retagger's results, the tags Inspector read and Tag Writer.
+// reader's state, Retagger's results, the tags Inspector read, Tag Writer and
+// Staff Circ.
 // The reader runs on a worker thread (Station) and works for whichever tool is
 // open.
 class Backend : public QObject {
     Q_OBJECT
-    // "home", "retagger", "inventory", "shelforder", "inspector" or "writer"
+    // "home", "retagger", "inventory", "shelforder", "inspector", "writer" or
+    // "staffcirc"
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
     Q_PROPERTY(Inventory *inventory READ inventory CONSTANT)
     Q_PROPERTY(Inventory *shelf READ shelf CONSTANT)
     Q_PROPERTY(TagWriter *writer READ writer CONSTANT)
+    Q_PROPERTY(StaffCirc *staffCirc READ staffCirc CONSTANT)
     Q_PROPERTY(QString themeId READ themeId NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList themes READ themes CONSTANT)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
@@ -54,6 +58,7 @@ public:
 
     static QVariantMap defaultSettings();
     static void migrateOldData(const QString &dataFolder);
+    static void copyFolder(const QString &from, const QString &to);
 
     QString themeId() const { return m_settings.value("theme").toString(); }
     QVariantList themes() const;
@@ -69,6 +74,7 @@ public:
     Inventory *inventory() const { return m_inventory; }
     Inventory *shelf() const { return m_shelf; }
     TagWriter *writer() const { return m_writer; }
+    StaffCirc *staffCirc() const { return m_staffCirc; }
     QString phase() const { return m_phase; }
     int fieldCount() const { return m_fieldCount; }
     QVariantList results() const { return m_results; }
@@ -88,6 +94,9 @@ public:
     Q_INVOKABLE void setWriteTags(bool write);
     // Tag Writer: look each barcode up in Koha and show the item.
     Q_INVOKABLE void setWriterLookup(bool on);
+    // Staff Circ: rewrite older tags as ISO 28560-2 before Koha checks them
+    // in or out.
+    Q_INVOKABLE void setCircRetag(bool on);
     Q_INVOKABLE void start();
     Q_INVOKABLE void stop();
     Q_INVOKABLE void testConnection();
@@ -97,6 +106,8 @@ public:
     // "security" (on the shelf, but the tag says on loan) and for Shelf Order
     // "misplaced".
     Q_INVOKABLE void simulateScan(const QString &kind);
+    // A simulated tag of this kind holding this barcode.
+    Q_INVOKABLE void simulateItem(const QString &barcode, const QString &kind);
     Q_INVOKABLE void clearResults();
     Q_INVOKABLE bool exportResults(const QUrl &url);
     // Inspector: read the tags on the reader again, copy one tag's details to
@@ -137,6 +148,8 @@ private:
     void record(const QVariantMap &result);
     void recordInspection(const QVariantMap &result);
     void writerHandled(const QVariantMap &result);
+    void staffCircTag(const QVariantMap &result);
+    void saveSetting(const QString &key, const QVariant &value);
     void appendLog(const QVariantMap &result);
 
     QString m_dataFolder;
@@ -148,6 +161,8 @@ private:
     Inventory *m_inventory = nullptr;
     Inventory *m_shelf = nullptr;
     TagWriter *m_writer = nullptr;
+    StaffCirc *m_staffCirc = nullptr;
+    bool m_simulatedItemsPlaced = false;
     QString m_page = QStringLiteral("home");
     QString m_readerState = QStringLiteral("stopped");
     QString m_readerText;

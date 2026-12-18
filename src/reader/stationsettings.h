@@ -14,8 +14,11 @@ struct StationSettings {
     int pollInterval = 250;
     bool reverseBlockBytes = true;
     // "retag" converts tags, "write" writes barcodes to new tags (Tag Writer),
-    // "inventory" reads item IDs, "inspect" reads everything; only "retag" and
-    // "write" write
+    // "circulate" keeps a list of the items on the reader and sets their
+    // security when Koha asks (Staff Circ), "inventory" reads item IDs and
+    // "inspect" reads everything. Only "retag" and "write" write on their own;
+    // "circulate" writes the AFI when Koha asks, and rewrites older tags as
+    // ISO 28560-2 only with circRetag.
     QString task = QStringLiteral("retag");
     bool writeTags = true;
     // Tag Writer: the barcode for the next tag and the number of this request,
@@ -27,6 +30,8 @@ struct StationSettings {
     // Inventory: also read each tag's AFI (one more command per tag), for the
     // security check.
     bool readAfi = false;
+    // Staff Circ: rewrite older tags as ISO 28560-2 before Koha sees them.
+    bool circRetag = false;
     tags::DecodeSettings decode;
     QString ownerInstitution;
     QString afiMode = QStringLiteral("secured"); // "secured", "loan" or "keep"

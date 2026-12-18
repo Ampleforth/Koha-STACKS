@@ -30,14 +30,14 @@ bool SimulatedTransport::open(QString *error) {
 
 QString SimulatedTransport::name() const { return tr("Simulated FEIG reader"); }
 
-SimulatedTransport::Tag SimulatedTransport::makeTag(const QString &kind, int serial) {
+SimulatedTransport::Tag SimulatedTransport::makeTag(const QString &kind, int serial, const QString &given) {
     Tag tag;
     const quint32 number = quint32(0x00310000 + serial);
     tag.uid = QByteArray::fromHex("E0040100") + QByteArray(1, char(number >> 24)) + char(number >> 16)
               + char(number >> 8) + char(number);
     // Fictional 14-digit barcodes with a valid check digit.
     const QString body = QStringLiteral("3999900%1").arg(100000 + serial * 7919 % 900000, 6, 10, QChar(u'0'));
-    const QString barcode = body + tags::checkDigitFor(body);
+    const QString barcode = given.isEmpty() ? body + tags::checkDigitFor(body) : given;
     QByteArray memory;
     tag.afi = 0x9E;
     if (kind == u"itg16" || kind == u"locked") {
@@ -55,11 +55,11 @@ SimulatedTransport::Tag SimulatedTransport::makeTag(const QString &kind, int ser
         tag.dsfid = tags::IsoDsfid;
         tag.afi = 0x07;
     } else if (kind == u"danish") {
-        memory = tags::encodeDanish(barcode, QStringLiteral("US"), QStringLiteral("TAGMAGIC"));
+        memory = tags::encodeDanish(barcode, QStringLiteral("US"), QStringLiteral("GIFTDEMO"));
         tag.afi = 0x07;
     } else if (kind == u"danish-long") {
         // An owner library code too long for 32 bytes: the CRC needs block 8.
-        memory = tags::encodeDanish(barcode, QStringLiteral("US"), QStringLiteral("TAGMAGIC123"));
+        memory = tags::encodeDanish(barcode, QStringLiteral("US"), QStringLiteral("GIFTDEMO123"));
         tag.afi = 0x07;
     } else if (kind == u"3m") {
         memory = tags::encodeThreeM(barcode);

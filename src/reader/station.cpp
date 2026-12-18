@@ -35,6 +35,19 @@ quint8 hexByte(const QVariant &value, quint8 fallback) {
 
 QString hexText(quint8 value) { return QString::number(value, 16).toUpper().rightJustified(2, u'0'); }
 
+// 3M's own pair: D7 in the library, DA on loan (Biblio::RFID::RFID501).
+// Tags that still carry it keep it, for gates set up for them.
+constexpr quint8 ThreeMSecured = 0xD7;
+constexpr quint8 ThreeMLoan = 0xDA;
+
+bool threeMAfi(std::optional<quint8> afi) { return afi && (*afi == ThreeMSecured || *afi == ThreeMLoan); }
+
+// Staff Circ: the formats it rewrites as ISO 28560-2 when asked to.
+bool olderFormat(tags::Format format) {
+    return format == tags::Format::Itg16 || format == tags::Format::TechLogic || format == tags::Format::Danish
+        || format == tags::Format::ThreeM || format == tags::Format::PlainText;
+}
+
 } // namespace
 
 StationSettings StationSettings::fromMap(const QVariantMap &map) {
@@ -47,12 +60,14 @@ StationSettings StationSettings::fromMap(const QVariantMap &map) {
     s.reverseBlockBytes = map.value("reverseBlockBytes", s.reverseBlockBytes).toBool();
     // Only "retag" and "write" write, so anything unrecognised only reads.
     const QString task = map.value("task", s.task).toString();
-    s.task = task == u"retag" || task == u"write" || task == u"inventory" ? task : QStringLiteral("inspect");
+    s.task = task == u"retag" || task == u"write" || task == u"circulate" || task == u"inventory"
+        ? task : QStringLiteral("inspect");
     s.writeTags = map.value("writeTags", s.writeTags).toBool();
     s.writeItemId = map.value("writeItemId").toString().trimmed();
     s.writeJob = map.value("writeJob").toInt();
     s.overwriteUid = map.value("overwriteUid").toString().trimmed().toUpper();
     s.readAfi = map.value("readAfi", s.readAfi).toBool();
+    s.circRetag = map.value("circRetag", s.circRetag).toBool();
     s.decode.danish = map.value("danish", true).toBool();
     s.decode.threeM = map.value("threeM", true).toBool();
     s.decode.plainText = map.value("plainText", true).toBool();
@@ -129,7 +144,7 @@ void Station::configure(const QVariantMap &map) {
         m_reader.reset();
         if (m_settings.reader == u"simulator") {
             auto simulated = std::make_unique<SimulatedTransport>();
-            simulated->setLatency(qEnvironmentVariableIsSet("TAGMAGIC_TEST") ? 0 : 12);
+            simulated->setLatency(qEnvironmentVariableIsSet("GIFT_TEST") ? 0 : 12);
             m_transport = std::move(simulated);
         } else if (m_settings.reader == u"tcp") {
             m_transport = std::make_unique<TcpTransport>(m_settings.networkHost, m_settings.networkPort);
@@ -153,6 +168,20 @@ void Station::configure(const QVariantMap &map) {
         m_attempts.clear();
         m_scanned.clear();
         m_written.clear();
+        m_pad.clear();
+        emitPad();
+    } else if (m_settings.task == u"circulate" && m_settings.circRetag && !previous.circRetag) {
+        // Rewriting just turned on: older tags on the reader are read again.
+        for (auto it = m_handled.begin(); it != m_handled.end();) {
+            const QVariantMap tag = m_pad.value(it.key());
+            if (tag.value("outcome").toString() == u"read" && tag.value("older").toBool()) {
+                m_pad.remove(it.key());
+                it = m_handled.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        m_attempts.clear();
     } else if (m_settings.task == u"write"
                && (previous.writeJob != m_settings.writeJob || previous.writeItemId != m_settings.writeItemId
                    || previous.overwriteUid != m_settings.overwriteUid)) {
@@ -198,6 +227,8 @@ void Station::stop() {
         m_transport->close();
     m_handled.clear();
     m_attempts.clear();
+    m_pad.clear();
+    emitPad();
     emit fieldChanged(0);
     setReaderState(QStringLiteral("stopped"), tr("Reading is paused."));
 }
@@ -300,6 +331,8 @@ void Station::closeReader(const QString &state, const QString &text) {
         m_transport->close();
     m_nextOpenAttempt = QDateTime::currentMSecsSinceEpoch() + 2000;
     m_handled.clear();
+    m_pad.clear();
+    emitPad();
     m_writeOptionRead = false;
     m_writeOption.reset();
     emit fieldChanged(0);
@@ -308,8 +341,8 @@ void Station::closeReader(const QString &state, const QString &text) {
 
 void Station::testConnection() {
     QStringList report;
-    report << tr("Tag Magic %1 connection test, %2")
-                  .arg(QStringLiteral(TAGMAGIC_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
+    report << tr("GIFT %1 connection test, %2")
+                  .arg(QStringLiteral(GIFT_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
     report << tr("Reader: %1").arg(m_settings.reader == u"simulator" ? tr("simulated")
                                    : m_settings.reader == u"tcp"     ? tr("FEIG network reader (TCP)")
                                                                      : tr("FEIG USB (feusb.dll)"));
@@ -379,12 +412,9 @@ void Station::simulate(const QString &kind) {
         simulated->addTag(SimulatedTransport::makeTag(kind, ++m_simulatedSerial));
 }
 
-void Station::simulateItem(const QString &itemId, const QString &afi) {
+void Station::simulateItem(const QString &itemId, const QString &afi, const QString &kind) {
     if (auto *simulated = simulator()) {
-        SimulatedTransport::Tag tag = SimulatedTransport::makeTag(QStringLiteral("iso"), ++m_simulatedSerial);
-        QByteArray memory = tags::encodeIso28560(itemId, {});
-        memory.resize(tag.memory.size(), '\0');
-        tag.memory = memory;
+        SimulatedTransport::Tag tag = SimulatedTransport::makeTag(kind, ++m_simulatedSerial, itemId);
         bool ok = false;
         if (const uint value = afi.toUInt(&ok, 16); ok && value <= 0xff)
             tag.afi = quint8(value);
@@ -406,6 +436,7 @@ void Station::forgetFinished() {
 void Station::readAgain() {
     m_handled.clear();
     m_attempts.clear();
+    m_pad.clear();
 }
 
 void Station::logExchange(const QByteArray &request, const QByteArray &response, const QString &error) {
@@ -455,6 +486,7 @@ void Station::pollOnce() {
     for (auto it = m_handled.begin(); it != m_handled.end();) {
         if (!present.contains(it.key()) && ++it.value() >= AbsentPolls) {
             m_written.remove(it.key());
+            m_pad.remove(it.key());
             it = m_handled.erase(it);
         } else {
             ++it;
@@ -494,6 +526,7 @@ void Station::pollOnce() {
         QVariantMap result = retagging ? m_converter.convert(*m_reader, tag, m_settings, phase)
                            : writing   ? m_converter.write(*m_reader, tag, m_settings, writeItemId,
                                                            tags::hex(tag.uid, {}) == m_settings.overwriteUid, phase)
+                           : m_settings.task == u"circulate" ? circulate(tag)
                            : m_settings.task == u"inventory" ? scan(tag)
                                                              : inspect(tag);
         if (result.value("lost").toBool()) {
@@ -503,12 +536,18 @@ void Station::pollOnce() {
         if (result.value("retry").toBool() && ++m_attempts[tag.uid] < Attempts)
             continue;
         result.remove("retry");
+        if (result.contains("fallback"))
+            result = result.value("fallback").toMap();
         if (!result.contains("round"))
             result.insert("round", round);
         m_attempts.remove(tag.uid);
         m_handled.insert(tag.uid, 0);
         if (retagging && result.value("outcome").toString() != u"failed")
             m_finished.insert(tag.uid);
+        if (m_settings.task == u"circulate") {
+            result.insert("serial", ++m_padSerial);
+            m_pad.insert(tag.uid, result);
+        }
         if (writing) {
             result.insert("job", m_settings.writeJob);
             const QString outcome = result.value("outcome").toString();
@@ -520,7 +559,200 @@ void Station::pollOnce() {
         emit tagFinished(result);
     }
     emit phaseChanged(QStringLiteral("idle"), {});
+    if (m_settings.task == u"circulate")
+        emitPad();
     schedule();
+}
+
+void Station::emitPad() {
+    // Only tags seen in the latest inventory: Koha shouldn't take up an item
+    // that was just lifted.
+    QList<QVariantMap> tags;
+    for (auto it = m_pad.cbegin(); it != m_pad.cend(); ++it)
+        if (m_handled.value(it.key(), 1) == 0)
+            tags.append(it.value());
+    std::sort(tags.begin(), tags.end(), [](const QVariantMap &a, const QVariantMap &b) {
+        return a.value("serial").toLongLong() < b.value("serial").toLongLong();
+    });
+    QVariantList items;
+    for (const QVariantMap &tag : std::as_const(tags)) {
+        QVariantMap item;
+        for (const char *key : {"uid", "itemId", "format", "formatName", "fromName", "afi", "secured", "outcome", "message"})
+            item.insert(QLatin1String(key), tag.value(key));
+        items.append(item);
+    }
+    if (items == m_padSent)
+        return;
+    m_padSent = items;
+    emit padChanged(items);
+}
+
+// Staff Circ: reads the tag's item ID and AFI, and with circRetag rewrites an
+// older tag as ISO 28560-2 first, keeping its security as it was. Outcomes:
+// "read", "converted", "unconverted" (the rewrite failed; the old item ID is
+// still served) and "unreadable" (no item ID).
+QVariantMap Station::circulate(const FeigReader::InventoryTag &tag) {
+    const QString uidText = tags::hex(tag.uid, {});
+    QVariantMap result{{"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                       {"uid", uidText},
+                       {"from", tags::formatKey(tags::Format::Unknown)},
+                       {"fromName", tags::formatName(tags::Format::Unknown)},
+                       {"itemId", QString()},
+                       {"detail", QString()}};
+    emit phaseChanged(QStringLiteral("reading"), uidText);
+    FeigReader::Error error;
+    auto blocks = m_reader->readBlocks(tag.uid, 0, BlocksToRead, &error);
+    if (!blocks) {
+        result.insert(error.lost ? "lost" : "retry", true);
+        result.insert("outcome", QStringLiteral("failed"));
+        result.insert("message", error.lost ? error.text : tr("Couldn't read the tag: %1.").arg(error.text));
+        return result;
+    }
+    Converter::readMoreIfNeeded(*m_reader, tag.uid, *blocks);
+    std::optional<quint8> afi;
+    if (const auto info = m_reader->systemInfo(tag.uid, &error))
+        afi = info->afi;
+    else if (error.lost)
+        return QVariantMap{{"lost", true}, {"outcome", QStringLiteral("failed")}, {"message", error.text}};
+    const tags::Reading reading = tags::identify(blocks->data, m_settings.decode);
+    const bool older = olderFormat(reading.format);
+    result.insert("from", tags::formatKey(reading.format));
+    result.insert("fromName", tags::formatName(reading.format));
+    result.insert("format", tags::formatKey(reading.format));
+    result.insert("formatName", tags::formatName(reading.format));
+    result.insert("itemId", reading.itemId);
+    result.insert("detail", reading.detail);
+    result.insert("older", older);
+    result.insert("outcome", reading.itemId.isEmpty() ? QStringLiteral("unreadable") : QStringLiteral("read"));
+    result.insert("message", reading.itemId.isEmpty() ? reading.problem : QString());
+    const auto setAfi = [&](std::optional<quint8> value) {
+        if (value)
+            result.insert("afi", hexText(*value));
+        // An AFI the tag didn't report counts as secured, as most are.
+        result.insert("secured", !value || !tags::afiOnLoan(*value, m_settings.afiLoan));
+    };
+    setAfi(afi);
+
+    if (m_settings.circRetag && ((older && !reading.itemId.isEmpty()) || m_converter.interrupted(tag.uid))) {
+        // Security stays as it was: Koha changes it when it checks the item in or out.
+        StationSettings settings = m_settings;
+        settings.writeTags = true;
+        settings.afiMode = QStringLiteral("keep");
+        const auto phase = [this](const QString &phase, const QString &uid) { emit phaseChanged(phase, uid); };
+        const QVariantMap converted = m_converter.convert(*m_reader, tag, settings, phase);
+        if (converted.value("lost").toBool() || converted.value("retry").toBool()) {
+            // After the last attempt the item is still served with its old ID.
+            QVariantMap retry = converted;
+            QVariantMap fallback = result;
+            if (!reading.itemId.isEmpty()) {
+                fallback.insert("outcome", QStringLiteral("unconverted"));
+                fallback.insert("message", tr("Not rewritten as ISO 28560-2: %1").arg(converted.value("message").toString()));
+            }
+            retry.insert("fallback", fallback);
+            return retry;
+        }
+        const QString outcome = converted.value("outcome").toString();
+        if (outcome == u"converted" || outcome == u"already") {
+            result.insert("itemId", converted.value("itemId"));
+            result.insert("from", converted.value("from"));
+            result.insert("fromName", converted.value("fromName"));
+            result.insert("format", tags::formatKey(tags::Format::Iso28560));
+            result.insert("formatName", tags::formatName(tags::Format::Iso28560));
+            result.insert("outcome", outcome == u"converted" ? QStringLiteral("converted") : QStringLiteral("read"));
+            result.insert("message", converted.value("message"));
+            bool ok = false;
+            if (const uint value = converted.value("afi").toString().toUInt(&ok, 16); ok && value <= 0xff)
+                setAfi(quint8(value));
+        } else if (!reading.itemId.isEmpty()) {
+            result.insert("outcome", QStringLiteral("unconverted"));
+            result.insert("message", tr("Not rewritten as ISO 28560-2: %1").arg(converted.value("message").toString()));
+        }
+    }
+    return result;
+}
+
+void Station::setSecurity(int id, const QString &itemId, bool secure) {
+    QVariantMap result{{"id", id},
+                       {"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                       {"itemId", itemId},
+                       {"secure", secure}};
+    auto finish = [&](const QString &outcome, const QString &message) {
+        result.insert("outcome", outcome);
+        result.insert("message", message);
+        emit securitySet(result);
+        emitPad();
+    };
+    if (m_settings.task != u"circulate" || !m_running)
+        return finish(QStringLiteral("failed"), tr("GIFT isn't reading: resume reading in Staff Circ."));
+    if (!m_transport || !m_transport->isOpen() || m_state != u"ready")
+        return finish(QStringLiteral("failed"), tr("The reader isn't ready: %1").arg(m_stateText));
+    QList<QByteArray> uids;
+    for (auto it = m_pad.cbegin(); it != m_pad.cend(); ++it)
+        if (!itemId.isEmpty() && it.value().value("itemId").toString() == itemId)
+            uids.append(it.key());
+    if (uids.isEmpty())
+        return finish(QStringLiteral("failed"), tr("Item %1 isn't on the reader.").arg(itemId));
+    std::sort(uids.begin(), uids.end());
+
+    QStringList uidTexts;
+    QStringList afis;
+    int changed = 0;
+    for (const QByteArray &uid : std::as_const(uids)) {
+        QVariantMap &tag = m_pad[uid];
+        uidTexts.append(tag.value("uid").toString());
+        bool known = false;
+        const uint value = tag.value("afi").toString().toUInt(&known, 16);
+        const std::optional<quint8> current = known && value <= 0xff ? std::optional<quint8>(quint8(value)) : std::nullopt;
+        const quint8 target = threeMAfi(current) ? (secure ? ThreeMSecured : ThreeMLoan)
+                                                 : (secure ? m_settings.afiSecured : m_settings.afiLoan);
+        afis.append(hexText(target));
+        if (current == target)
+            continue;
+        emit phaseChanged(QStringLiteral("writing"), tag.value("uid").toString());
+        FeigReader::Error error;
+        if (!m_reader->writeAfi(uid, target, &error)) {
+            emit phaseChanged(QStringLiteral("idle"), {});
+            if (error.lost) {
+                closeReader(QStringLiteral("offline"), error.text);
+                return finish(QStringLiteral("failed"), error.text);
+            }
+            if (error.status == feig::NoTransponder)
+                return finish(QStringLiteral("failed"), tr("Item %1 left the reader before its security changed.").arg(itemId));
+            if (error.isoError == 0x12 || error.isoError == 0x0F) {
+                FeigReader::Error ignored;
+                const auto option = m_reader->writeOption(&ignored);
+                if (error.isoError == 0x0F && option && *option == feig::WriteOptionOne)
+                    return finish(QStringLiteral("failed"),
+                                  tr("The tag refused the new AFI (tag error 0F): the reader is set to write with the "
+                                     "ISO option flag on, which older NXP ICODE SLI tags refuse. Set the reader's ISO "
+                                     "15693 write option to automatic in ISOStart+ (CFG4 Transponder Parameters)."));
+                return finish(QStringLiteral("failed"),
+                              tr("The AFI of tag %1 is locked, so its security can't change. Replace the tag.")
+                                  .arg(tag.value("uid").toString()));
+            }
+            return finish(QStringLiteral("failed"), tr("Couldn't change the security of item %1: %2.").arg(itemId, error.text));
+        }
+        // Read it back: gates only see what the tag holds.
+        const auto info = m_reader->systemInfo(uid, &error);
+        emit phaseChanged(QStringLiteral("idle"), {});
+        if (!info || info->afi != target)
+            return finish(QStringLiteral("failed"),
+                          info ? tr("Tag %1 still has AFI %2 after writing %3.")
+                                     .arg(tag.value("uid").toString(), hexText(info->afi), hexText(target))
+                               : tr("Couldn't read tag %1 back to check its security: %2.")
+                                     .arg(tag.value("uid").toString(), error.text));
+        tag.insert("afi", hexText(target));
+        tag.insert("secured", secure);
+        ++changed;
+    }
+    afis.removeDuplicates();
+    result.insert("uids", uidTexts.join(QStringLiteral(", ")));
+    result.insert("afi", afis.join(QStringLiteral(", ")));
+    const QString afi = afis.join(QStringLiteral(", "));
+    const QString outcome = secure ? QStringLiteral("secured") : QStringLiteral("unsecured");
+    if (changed == 0)
+        return finish(outcome, (secure ? tr("It was already on (AFI %1).") : tr("It was already off (AFI %1).")).arg(afi));
+    finish(outcome, uids.size() > 1 ? tr("AFI %1 on %n tags.", nullptr, int(uids.size())).arg(afi) : tr("AFI %1.").arg(afi));
 }
 
 // Reads the system information and every block, and never writes.

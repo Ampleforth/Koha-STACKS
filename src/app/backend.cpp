@@ -53,29 +53,31 @@ bool isHexByte(const QString &text) {
 
 } // namespace
 
-// Tag Magic was called Wanddex, and before that Retagger: the first time it
-// opens, bring the newest one's settings, log and inventory in progress
-// across from the folder next to its own. The old folder is left as it was.
+// GIFT was called Tag Magic, before that Wanddex, and before that Retagger:
+// the first time it opens, bring the newest one's data (settings, logs and
+// inventories) across from the folder next to its own. The old folder is
+// left as it was.
 void Backend::migrateOldData(const QString &dataFolder) {
     const QDir folder(dataFolder);
     if (QFileInfo::exists(folder.filePath("settings.json")))
         return;
-    for (const char *name : {"Wanddex", "Retagger"}) {
-        // Cleaned, because "TagMagic/.." doesn't resolve before TagMagic exists.
+    for (const char *name : {"TagMagic", "Wanddex", "Retagger"}) {
+        // Cleaned, because "GIFT/.." doesn't resolve before GIFT exists.
         const QDir old(QDir::cleanPath(folder.absoluteFilePath(QStringLiteral("../") + QLatin1String(name))));
         if (!QFileInfo::exists(old.filePath("settings.json")))
             continue;
-        QDir().mkpath(dataFolder);
-        for (const char *file : {"settings.json", "retag-log.csv"})
-            QFile::copy(old.filePath(QLatin1String(file)), folder.filePath(QLatin1String(file)));
-        const QDir inventory(old.filePath("inventory"));
-        if (inventory.exists()) {
-            QDir().mkpath(folder.filePath("inventory"));
-            for (const QString &file : inventory.entryList(QDir::Files))
-                QFile::copy(inventory.filePath(file), folder.filePath("inventory/" + file));
-        }
+        copyFolder(old.absolutePath(), folder.absolutePath());
         return;
     }
+}
+
+void Backend::copyFolder(const QString &from, const QString &to) {
+    QDir().mkpath(to);
+    const QDir source(from);
+    for (const QString &file : source.entryList(QDir::Files | QDir::Hidden))
+        QFile::copy(source.filePath(file), QDir(to).filePath(file));
+    for (const QString &sub : source.entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden))
+        copyFolder(source.filePath(sub), QDir(to).filePath(sub));
 }
 
 QVariantMap Backend::defaultSettings() {
@@ -124,6 +126,11 @@ QVariantMap Backend::defaultSettings() {
         {"shelfRightToLeft", false},
         // Off: many libraries tag items before they're catalogued.
         {"writerLookup", false},
+        // Staff Circ: off, so tags are only rewritten when the library chooses.
+        {"circRetag", false},
+        // Sites (origins) allowed to use the reader through Staff Circ, besides
+        // the Koha staff address.
+        {"staffCircSites", QStringList()},
     };
     settings.insert(inventory::Rules::defaults());
     return settings;
@@ -175,7 +182,14 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
             recordInspection(result);
         else if (m_page == u"writer")
             m_writer->handleTag(result);
+        else if (m_page == u"staffcirc")
+            staffCircTag(result);
     });
+    connect(m_station, &Station::padChanged, this, [this](const QVariantList &items) {
+        if (m_page == u"staffcirc")
+            m_staffCirc->setPad(items);
+    });
+    connect(m_station, &Station::securitySet, this, [this](const QVariantMap &result) { m_staffCirc->securitySet(result); });
     connect(m_station, &Station::connectionTested, this,
             [this](bool, const QString &summary, const QString &report) {
         m_testResult = summary;
@@ -195,6 +209,20 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
             configureStation();
     });
     connect(m_writer, &TagWriter::tagHandled, this, &Backend::writerHandled);
+    m_staffCirc = new StaffCirc(m_demo, this);
+    connect(m_staffCirc, &StaffCirc::securityRequested, this, [this](int id, const QString &itemId, bool secure) {
+        QMetaObject::invokeMethod(m_station, "setSecurity", Qt::QueuedConnection, Q_ARG(int, id), Q_ARG(QString, itemId),
+                                  Q_ARG(bool, secure));
+    });
+    connect(m_staffCirc, &StaffCirc::sitesChanged, this, [this](const QStringList &sites) {
+        saveSetting(QStringLiteral("staffCircSites"), sites);
+    });
+    connect(m_staffCirc, &StaffCirc::alert, this, [this](bool error) {
+        // An item whose security didn't change sets off the gates, or doesn't;
+        // so does one Koha didn't check out.
+        if (m_settings.value("sounds").toBool())
+            playSound(error ? QStringLiteral("error") : QStringLiteral("notice"));
+    });
     configureInventory();
     connect(m_inventory, &Inventory::scanned, this, &Backend::inventoryScanned);
     connect(m_shelf, &Inventory::scanned, this, &Backend::shelfScanned);
@@ -239,6 +267,7 @@ QVariantMap Backend::effectiveSettings() const {
     settings.insert("task", pageInventory()            ? "inventory"
                             : m_page == u"inspector" ? "inspect"
                             : m_page == u"writer"    ? "write"
+                            : m_page == u"staffcirc" ? "circulate"
                                                      : "retag");
     if (m_page == u"writer")
         settings.insert(m_writer->stationSettings());
@@ -259,8 +288,8 @@ QString Backend::libraryLocation() const { return FeusbTransport::libraryLocatio
 QString Backend::logFile() const { return QDir::toNativeSeparators(QDir(m_dataFolder).filePath("retag-log.csv")); }
 
 QString Backend::version() const {
-#ifdef TAGMAGIC_VERSION
-    return QStringLiteral(TAGMAGIC_VERSION);
+#ifdef GIFT_VERSION
+    return QStringLiteral(GIFT_VERSION);
 #else
     return QStringLiteral("dev");
 #endif
@@ -273,10 +302,10 @@ QString Backend::licenseText() const {
     return QString::fromUtf8(license.readAll());
 }
 
-// Next to TagMagic.exe when that folder is writable (the portable folder on a
+// Next to GIFT.exe when that folder is writable (the portable folder on a
 // USB drive), so the report travels with the app; otherwise the data folder.
 QString Backend::saveReport(const QString &report) const {
-    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("TAGMAGIC_TEST")
+    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("GIFT_TEST")
         ? QStringList{m_dataFolder}
         : QStringList{QCoreApplication::applicationDirPath(), m_dataFolder};
     for (const QString &folder : folders) {
@@ -317,28 +346,44 @@ void Backend::configureInventory() {
     m_inventory->configure(settings);
     m_shelf->configure(settings);
     m_writer->configure(settings);
+    m_staffCirc->configure(settings);
 }
 
 void Backend::openPage(const QString &page) {
     if (page != u"home" && page != u"retagger" && page != u"inventory" && page != u"shelforder" && page != u"inspector"
-        && page != u"writer")
+        && page != u"writer" && page != u"staffcirc")
         return;
     if (page == m_page)
         return;
     m_page = page;
     emit pageChanged();
+    // Koha finds the reader only while Staff Circ is open.
+    if (page == u"staffcirc")
+        m_staffCirc->open();
+    else
+        m_staffCirc->close();
     // The reader is only in use while a tool is open, so other programs can
     // have it the rest of the time.
     stop();
     configureStation();
     if (page != u"home")
         startForPage();
+    // For trying Staff Circ against a real Koha without a reader:
+    // GIFT_SIMULATED_ITEMS="barcode[:kind],..." (kind as for simulate,
+    // such as itg16; ISO by default) puts those tags on the simulated reader.
+    if (page == u"staffcirc" && simulator() && !m_simulatedItemsPlaced) {
+        m_simulatedItemsPlaced = true;
+        for (const QString &entry : qEnvironmentVariable("GIFT_SIMULATED_ITEMS").split(u',', Qt::SkipEmptyParts)) {
+            const QStringList parts = entry.trimmed().split(u':');
+            simulateItem(parts.value(0), parts.value(1, QStringLiteral("iso")));
+        }
+    }
 }
 
 void Backend::startForPage() {
     if (!m_settings.value("autoStart").toBool())
         return;
-    if (m_page == u"retagger" || m_page == u"inspector" || m_page == u"writer"
+    if (m_page == u"retagger" || m_page == u"inspector" || m_page == u"writer" || m_page == u"staffcirc"
         || (pageInventory() && pageInventory()->state() == u"ready"))
         start();
 }
@@ -467,12 +512,45 @@ void Backend::setWriteTags(bool write) {
 void Backend::setWriterLookup(bool on) {
     if (on == m_settings.value("writerLookup").toBool())
         return;
+    saveSetting(QStringLiteral("writerLookup"), on);
+    configureInventory();
+}
+
+void Backend::setCircRetag(bool on) {
+    if (on == m_settings.value("circRetag").toBool())
+        return;
+    saveSetting(QStringLiteral("circRetag"), on);
+    configureStation();
+}
+
+void Backend::saveSetting(const QString &key, const QVariant &value) {
     QVariantMap next = m_settings;
-    next.insert("writerLookup", on);
+    next.insert(key, value);
     writeSettings(next);
     m_settings = next;
     emit settingsChanged();
-    configureInventory();
+    if (key == u"staffCircSites")
+        configureInventory();
+}
+
+void Backend::staffCircTag(const QVariantMap &result) {
+    m_staffCirc->handleTag(result);
+    // Rewrites go in retag-log.csv, with Retagger's.
+    const QString outcome = result.value("outcome").toString();
+    if (outcome == u"converted" || outcome == u"unconverted") {
+        QVariantMap logged = result;
+        if (outcome == u"unconverted")
+            logged.insert("outcome", QStringLiteral("failed"));
+        appendLog(logged);
+    }
+    if (outcome == u"unconverted" && m_settings.value("sounds").toBool())
+        playSound(QStringLiteral("notice"));
+}
+
+void Backend::simulateItem(const QString &barcode, const QString &kind) {
+    if (simulator() && !barcode.trimmed().isEmpty())
+        QMetaObject::invokeMethod(m_station, "simulateItem", Qt::QueuedConnection, Q_ARG(QString, barcode.trimmed()),
+                                  Q_ARG(QString, QString()), Q_ARG(QString, kind));
 }
 
 void Backend::start() {
@@ -591,7 +669,7 @@ bool Backend::saveInspections(const QUrl &url) {
         return false;
     }
     QTextStream out(&file);
-    out << tr("Tag Magic %1 Inspector, %n tag(s)", nullptr, int(m_inspections.size())).arg(version()) << "\n";
+    out << tr("GIFT %1 Inspector, %n tag(s)", nullptr, int(m_inspections.size())).arg(version()) << "\n";
     // Oldest first, the order they were read.
     for (qsizetype i = m_inspections.size() - 1; i >= 0; --i)
         out << "\n" << QString(60, u'-') << "\n" << inspectionText(int(i));

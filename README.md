@@ -1,20 +1,23 @@
-# Tag Magic
+# GIFT: GPL Interface For Tags
 
-Tag Magic puts library RFID tools behind one FEIG reader or wand:
+> **Unofficial and experimental.** GIFT is an independent project. It is not part of the Koha project, and it is not affiliated with, endorsed by or supported by the Koha community, ByWater Solutions, FEIG or MK Solutions. Their names appear here only to say what GIFT works with. GIFT comes with no warranty (see the [license](LICENSE)): try it with test items and a test Koha before relying on it.
+
+GIFT puts library RFID tools behind one FEIG reader or wand:
 
 - **Retagger** rewrites older library tags (ITG 16, Tech Logic, 3M, the Danish data model and others) as ISO 28560-2, one item at a time, and plays a chime when each tag is done.
 - **Inventory** pulls a shelf list from Koha once, then checks every scan against it. It shows what's missing, which items on the shelf need attention (withdrawn, lost, checked out, damaged, security off and so on), and which scanned items aren't in the report. At the end it saves the missing items, the problem items and every scan as CSV reports, and it can update each scanned item's Last seen date in Koha.
 - **Shelf Order** pulls the call numbers for a run of shelves, then follows the wand along them and flags each item that's out of call number order, saying where it belongs.
 - **Inspector** shows everything on a tag without changing it: the chip, its security and format bytes, every field of its library data and every byte of its memory.
 - **Tag Writer** puts barcodes on new tags: scan an item's barcode, place its tag on the reader, and the barcode is written as ISO 28560-2 and checked. It can show each item's title from Koha first.
+- **Staff Circ** makes the reader the RFID pad of Koha's staff interface, through ByWater Solutions' [Koha RFID plugin](https://github.com/bywatersolutions/koha-plugin-rfid). You check items in and out in Koha as usual; GIFT tells Koha which items are on the reader and turns their security on or off.
 
 It is a portable Windows x64 app built with Qt Quick, in the same style as [Chiroprinter](https://github.com/Ampleforth/Chiroprinter). A Linux build with a simulated reader and a made-up Koha report shows the whole interface without hardware or Koha.
 
-![Start screen with the Retagger, Inventory, Shelf Order, Inspector and Tag Writer tools](docs/screenshots/home.png)
+![Start screen with the Retagger, Inventory, Shelf Order, Inspector, Tag Writer and Staff Circ tools](docs/screenshots/home.png)
 
 ## Inventory
 
-**New inventory** asks what you're checking: a library, then one or more shelving locations from drop-downs filled from Koha's LOC list for that library, and optionally a collection, an item type and a call number range. Tag Magic pulls those items from Koha's REST API in one go, with their status, and keeps the report on disk. From then on every scan is checked against that report without asking Koha again, so scanning is instant and works offline.
+**New inventory** asks what you're checking: a library, then one or more shelving locations from drop-downs filled from Koha's LOC list for that library, and optionally a collection, an item type and a call number range. GIFT pulls those items from Koha's REST API in one go, with their status, and keeps the report on disk. From then on every scan is checked against that report without asking Koha again, so scanning is instant and works offline.
 
 ![Inventory with a problem item just scanned](docs/screenshots/inventory.png)
 
@@ -25,7 +28,7 @@ It is a portable Windows x64 app built with Qt Quick, in the same style as [Chir
 | Not in report | Scanned items that aren't in this report, such as items from another location or library |
 | Found | Scanned items that are in the report and in order |
 
-Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing. **Settings → Inventory** chooses which statuses count as problems. Scans are saved as they happen, so Tag Magic can be closed and the inventory picked up later; ending an inventory keeps its files as the previous one.
+Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing. **Settings → Inventory** chooses which statuses count as problems. Scans are saved as they happen, so GIFT can be closed and the inventory picked up later; ending an inventory keeps its files as the previous one.
 
 The security check reads each tag's AFI as it's scanned. An item whose tag says on loan (the AFI in **Settings → ISO output**, or the common C2, DA, 9D and 91) while Koha says it isn't checked out is a problem: the security gates wouldn't stop it.
 
@@ -39,9 +42,9 @@ The security check reads each tag's AFI as it's scanned. An item whose tag says 
 
 ### Last seen in Koha
 
-**Settings → Inventory → Update each scanned item's Last seen date in Koha** is off by default. When it's on, each item in the report that you scan gets its Koha Last seen date set to when it was scanned, through `PUT /api/v1/biblios/{biblio_id}/items/{item_id}` with only `last_seen_date` in the body (Koha 23.05 and later). That is the only change Tag Magic makes in Koha. Updates go one at a time, a second apart, while you carry on scanning, and are remembered with the inventory, so closing Tag Magic doesn't send any twice. The API key's staff user needs the `edit_items` permission as well as `catalogue`.
+**Settings → Inventory → Update each scanned item's Last seen date in Koha** is off by default. When it's on, each item in the report that you scan gets its Koha Last seen date set to when it was scanned, through `PUT /api/v1/biblios/{biblio_id}/items/{item_id}` with only `last_seen_date` in the body (Koha 23.05 and later). That is the only change GIFT makes in Koha. Updates go one at a time, a second apart, while you carry on scanning, and are remembered with the inventory, so closing GIFT doesn't send any twice. The API key's staff user needs the `edit_items` permission as well as `catalogue`.
 
-Koha's item update sets `extended_subfields` (the item's extra 952 subfields) to empty whenever it changes an item, so Tag Magic skips items that have any, and the scanned report lists them as skipped. If updates stop, because the key lacks the permission or the network is down, the inventory says why and **Try again** carries on.
+Koha's item update sets `extended_subfields` (the item's extra 952 subfields) to empty whenever it changes an item, so GIFT skips items that have any, and the scanned report lists them as skipped. If updates stop, because the key lacks the permission or the network is down, the inventory says why and **Try again** carries on.
 
 ![The New inventory form](docs/screenshots/new-inventory.png)
 
@@ -49,7 +52,7 @@ Koha's item update sets `extended_subfields` (the item's extra 952 subfields) to
 
 Inventory and Shelf Order need a Koha API key for a staff user with the `catalogue` permission. Create one on the staff user's page under **More → Manage API keys**; Koha's `RESTOAuth2ClientCredentials` system preference must be on. In **Settings → Koha**, enter the staff interface's address (for example `https://koha-staff.example.org`), the client ID and the secret, then use **Save and test**. On Windows the secret is encrypted for the current Windows user.
 
-Apart from the optional Last seen updates, Tag Magic only reads from Koha. It sends one request at a time, at least a second apart, pages through items by item number rather than by page offsets, and waits and retries when Koha or a firewall in front of it (such as Cloudflare) asks it to slow down. Code and status names come from a few short lists fetched before the pull rather than from Koha's `+strings` embed, which halves the time each page takes. A pull runs at roughly 500 items every 5 to 6 seconds, so a 25,000-item collection takes about 5 minutes.
+Apart from the optional Last seen updates, GIFT only reads from Koha. It sends one request at a time, at least a second apart, pages through items by item number rather than by page offsets, and waits and retries when Koha or a firewall in front of it (such as Cloudflare) asks it to slow down. Code and status names come from a few short lists fetched before the pull rather than from Koha's `+strings` embed, which halves the time each page takes. A pull runs at roughly 500 items every 5 to 6 seconds, so a 25,000-item collection takes about 5 minutes.
 
 ## Shelf Order
 
@@ -89,7 +92,7 @@ Some library systems lock the blocks that hold their item ID. If those blocks li
 Place a tag on the reader and Inspector reads all of it, writing nothing:
 
 - **Tag**: the UID, the chip's maker and type (NXP ICODE and TI Tag-it families are named), the DSFID and AFI bytes with what they mean, the memory size, which blocks are locked or can't be read, and the reader's ISO 15693 write option.
-- **Format**: the layout Retagger and Inventory see, field by field, with the bytes each field comes from: every ISO 28560-2 data element and its compaction, the Danish data model's version, type of usage, parts, CRC and owner library, 3M's item type, set, branch and library, and so on. For a layout Tag Magic doesn't know, it lists any readable text in the data.
+- **Format**: the layout Retagger and Inventory see, field by field, with the bytes each field comes from: every ISO 28560-2 data element and its compaction, the Danish data model's version, type of usage, parts, CRC and owner library, 3M's item type, set, branch and library, and so on. For a layout GIFT doesn't know, it lists any readable text in the data.
 - **Memory**: every block in hex and as text, with lock state.
 
 Each tag is read when it's placed on the reader; **Read again** (F5) reads the tags on it once more. **Copy** puts one tag's details on the clipboard as text, and **Save all** (Ctrl+E) writes every tag read this session to a text file, which is the easiest way to share a tag from an unsupported system.
@@ -109,26 +112,41 @@ Every tag written is listed with what it held before and saved in `tag-writer-lo
 
 ![Tag Writer about to overwrite a tag that holds an older barcode](docs/screenshots/tag-writer.png)
 
+## Staff Circ
+
+Staff Circ lets Koha's staff interface use the reader as its RFID pad, through ByWater Solutions' [Koha RFID plugin](https://github.com/bywatersolutions/koha-plugin-rfid) (tested with version 0.10.1, for Koha 25.11 and later). The work happens in Koha: on Check out and Check in, the plugin reads the barcodes of the items on the reader, enters them for you, and asks GIFT to turn each item's security off as it's checked out and on as it's checked in.
+
+- **Setting it up**: install the plugin in Koha (**Administration → Plugins**). Open Staff Circ in GIFT, then open Check out or Check in in Koha, or reload it. The first time, GIFT asks whether the Koha site may use the reader: **Allow** it, and reload the page. The Koha address in **Settings → Koha** is allowed without asking. Browsers may also ask whether the site may reach devices on the local network; allow that too.
+- **How it connects**: the plugin looks for a local RFID service on the staff computer. GIFT answers as MK Solutions' StaffStation does, on `127.0.0.1` port 4039, so Koha needs no other setting. It answers only programs on the same computer, and only pages from sites you allowed. Close any other RFID staff program first, since only one can use the port.
+- **Security**: checking in sets the AFI for items in the library and checking out the AFI for items on loan (**Settings → ISO output**). Tags that still use 3M's values (D7 and DA) keep them, and an item with several tags, such as a case and its disc, changes on all of them.
+- **On the reader** lists each item on the reader with its format and security. With a Koha API key in **Settings → Koha**, it also shows whether Koha really checked the item out or in: GIFT asks Koha's REST API a couple of seconds after each change. The plugin turns security off before Koha checks an item out, and checks items out even when their security didn't change, so **Not checked out** (with a sound) points at an item with no security that isn't on loan.
+- **Manual security toggle** opens a window for turning security on or off by hand, without checking anything in or out. Koha can't see the reader while the window is open, and items placed on it meanwhile stay hidden from Koha until they're lifted off.
+- **Rewrite older tags** is off by default. When it's on, Staff Circ rewrites ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as it reads them, before Koha sees their barcodes, and logs them in `retag-log.csv`. Their security stays as it was until Koha changes it.
+
+Nothing about what was checked in or out is kept: the list shows only what's on the reader now.
+
+![Staff Circ with three items just checked out in Koha](docs/screenshots/staff-circ.png)
+
 ## Windows
 
 1. Install FEIG's USB driver for HF readers (`setup_feigidusb`, version 3.26 or later).
-2. Extract the Tag Magic ZIP anywhere, a USB drive included.
-3. Copy the 64-bit `feusb.dll` (version 6 or later) from FEIG's driver package next to `TagMagic.exe`. It is FEIG's file and is not included.
-4. Close other software that uses the reader, then open `TagMagic.exe`. **Settings → Reader → Test connection** shows the reader's firmware.
+2. Extract the GIFT ZIP anywhere, a USB drive included.
+3. Copy the 64-bit `feusb.dll` (version 6 or later) from FEIG's driver package next to `GIFT.exe`. It is FEIG's file and is not included.
+4. Close other software that uses the reader, then open `GIFT.exe`. **Settings → Reader → Test connection** shows the reader's firmware.
 
-The reader connects when a tool opens and is released on the start screen, so other programs can use it in between. Try a few known items in Retagger with **Write ISO data to tags** turned off first: each tag is listed with the ID Retagger would write, and nothing changes. `Tag Magic demo (no reader or Koha).cmd` opens the simulated reader and a made-up Koha report.
+The reader connects when a tool opens and is released on the start screen, so other programs can use it in between. Try a few known items in Retagger with **Write ISO data to tags** turned off first: each tag is listed with the ID Retagger would write, and nothing changes. `GIFT demo (no reader or Koha).cmd` opens the simulated reader and a made-up Koha report.
 
-Settings, `retag-log.csv` (every tag Retagger handled), `tag-writer-log.csv` (every tag Tag Writer wrote) and the inventory in progress live in `%LOCALAPPDATA%\TagMagic`; the first time Tag Magic opens, it copies the settings, log and inventory in progress from Wanddex 0.3 (or the settings and log from Retagger 0.2). **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
+Settings, `retag-log.csv` (every tag Retagger and Staff Circ rewrote), `tag-writer-log.csv` (every tag Tag Writer wrote) and the inventory in progress live in `%LOCALAPPDATA%\GIFT`. GIFT used to be called Tag Magic: the first time it opens, it copies everything from `%LOCALAPPDATA%\TagMagic` (or from Wanddex 0.3 or Retagger 0.2) and leaves the old folder as it was. **Log reader communication** adds `reader-communication.log` with every frame sent to and received from the reader.
 
-Supported readers are FEIG HF readers that speak the ISO host protocol: USB readers such as the ID MR103 and ID ISC.MR102 through FEIG's driver, and network readers such as the ID ISC.PRH200 wand over Wi-Fi or LAN. Tag Magic tries bus addresses FF and 00 and both FEIG frame styles, and uses the one the reader answers; **Test connection** saves every attempt in `connection-test.txt` next to `TagMagic.exe`.
+Supported readers are FEIG HF readers that speak the ISO host protocol: USB readers such as the ID MR103 and ID ISC.MR102 through FEIG's driver, and network readers such as the ID ISC.PRH200 wand over Wi-Fi or LAN. GIFT tries bus addresses FF and 00 and both FEIG frame styles, and uses the one the reader answers; **Test connection** saves every attempt in `connection-test.txt` next to `GIFT.exe`.
 
 ### About and updates
 
-**Settings → About** shows the version and the full GPLv3 license, with a **Check for updates** button. On launch, Tag Magic also checks the latest public GitHub release and offers a link when it is newer; it sends nothing but the request itself. The **More Info** link opens the project on GitHub.
+**Settings → About** shows the version and the full GPLv3 license, with a **Check for updates** button. On launch, GIFT also checks the latest public GitHub release and offers a link when it is newer; it sends nothing but the request itself. The **More Info** link opens the project on GitHub.
 
 ### PRH200 wands
 
-1. Put the wand in ISO Host Mode with FEIG's ISOStart. In Scan, Buffered Read or Notification mode it collects tags on its own and refuses Tag Magic's commands; the Reader panel says so.
+1. Put the wand in ISO Host Mode with FEIG's ISOStart. In Scan, Buffered Read or Notification mode it collects tags on its own and refuses GIFT's commands; the Reader panel says so.
 2. Find its IP address, for example with FEIG's Reader Discovery Tool, and make sure no other software is connected to it.
 3. In **Settings → Reader**, choose **FEIG network reader**, enter the address and port (usually 10001), save, and use **Test connection**.
 
@@ -140,10 +158,10 @@ Linux, with Qt 6.5 or later (`qt6-base qt6-declarative qt6-svg`):
 
 ```bash
 bin/test     # build and run the tests
-bin/demo     # open Tag Magic with the simulated reader and a made-up Koha report
+bin/demo     # open GIFT with the simulated reader and a made-up Koha report
 ```
 
-The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger and Inspector, **Ctrl+1** to **Ctrl+9** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+5** scan an item on the list, a problem item, an item not in the report, a blank tag and an item whose tag says on loan; in Shelf Order, **Ctrl+1** to **Ctrl+4** scan the next item along, one out of place, one not in the report and a blank tag. **Ctrl+0** takes them away. The demo keeps its inventory and shelf report in `inventory-demo` and `shelf-order-demo`, apart from real ones, and pretends to update Last seen. The tests run the Koha client against a small fake Koha server on a local port.
+The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger and Inspector, **Ctrl+1** to **Ctrl+9** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+5** scan an item on the list, a problem item, an item not in the report, a blank tag and an item whose tag says on loan; in Shelf Order, **Ctrl+1** to **Ctrl+4** scan the next item along, one out of place, one not in the report and a blank tag; in Staff Circ, **Ctrl+1** to **Ctrl+3** place an ISO, ITG 16 or 3M tag, and **Ctrl+4** and **Ctrl+5** check everything on the reader out or in as Koha would. **Ctrl+0** takes them away. The demo keeps its inventory and shelf report in `inventory-demo` and `shelf-order-demo`, apart from real ones, and pretends to update Last seen. The tests run the Koha client against a small fake Koha server on a local port.
 
 Windows, with Qt 6.8 for MSVC 2022, the Visual Studio C++ Build Tools and CMake, from a developer prompt with Qt's `bin` on `PATH`:
 
@@ -154,8 +172,8 @@ ctest --test-dir build -C Release --output-on-failure
 ./bin/package-windows.ps1
 ```
 
-The packaging script bundles the Qt and MSVC runtimes and Qt's Schannel TLS plugin for HTTPS, checks the executable is x64, smoke-tests the portable folder and writes `dist/TagMagic-<version>-Windows-x64.zip`. Add `-FeusbDll path\to\feusb.dll` to include FEIG's DLL in a package for your own use. The GitHub Actions workflow builds and tests on Linux and Windows and uploads the ZIP.
+The packaging script bundles the Qt and MSVC runtimes and Qt's Schannel TLS plugin for HTTPS, checks the executable is x64, smoke-tests the portable folder and writes `dist/GIFT-<version>-Windows-x64.zip`. Add `-FeusbDll path\to\feusb.dll` to include FEIG's DLL in a package for your own use. The GitHub Actions workflow builds and tests on Linux and Windows and uploads the ZIP.
 
 ## License
 
-Tag Magic is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
+GIFT is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).

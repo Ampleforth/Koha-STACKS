@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Tag Magic
-Comment=Convert library RFID tags to ISO 28560-2 and check shelves against Koha
-Exec=tagmagic
-Icon=@TAGMAGIC_ICON_PATH@
-Terminal=false
-Categories=Utility;
-StartupWMClass=tagmagic

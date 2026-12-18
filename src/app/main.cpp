@@ -1,4 +1,4 @@
-// Tag Magic desktop entry point.
+// GIFT desktop entry point.
 
 #include <QApplication>
 #include <QIcon>
@@ -15,10 +15,10 @@
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    app.setApplicationName("TagMagic");
-    app.setApplicationVersion(TAGMAGIC_VERSION);
-    app.setDesktopFileName("tagmagic");
-    app.setWindowIcon(QIcon(":/tagmagic.png"));
+    app.setApplicationName("GIFT");
+    app.setApplicationVersion(GIFT_VERSION);
+    app.setDesktopFileName("gift");
+    app.setWindowIcon(QIcon(":/gift.png"));
     QQuickStyle::setStyle("Fusion");
 
     // --demo: use the simulated reader this session, whatever is saved.

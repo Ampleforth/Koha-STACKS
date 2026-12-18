@@ -1,19 +1,19 @@
 param (
-    [string]$Executable = "build/Release/TagMagic.exe",
+    [string]$Executable = "build/Release/GIFT.exe",
     [string]$Output = "dist",
     # Optional: FEIG's 64-bit feusb.dll to include. It is FEIG's file, so it
-    # is never committed; without it, copy it next to TagMagic.exe yourself.
+    # is never committed; without it, copy it next to GIFT.exe yourself.
     [string]$FeusbDll = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(tagmagic VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(gift VERSION ([0-9.]+)').Matches[0].Groups[1].Value
 $outputPath = [IO.Path]::GetFullPath($Output)
-$package = Join-Path $outputPath "TagMagic"
+$package = Join-Path $outputPath "GIFT"
 if (Test-Path $package) { throw "Choose a fresh package output directory." }
 New-Item -ItemType Directory -Path $package | Out-Null
-$app = Join-Path $package "TagMagic.exe"
+$app = Join-Path $package "GIFT.exe"
 Copy-Item $Executable $app
 & windeployqt --release --no-compiler-runtime --qmldir "$root/src" $app
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed." }
@@ -46,7 +46,7 @@ function Test-X64([string]$path) {
         return $reader.ReadUInt32() -eq 0x00004550 -and $reader.ReadUInt16() -eq 0x8664
     } finally { $reader.Dispose() }
 }
-if (-not (Test-X64 $app)) { throw "TagMagic.exe is not a Windows x64 executable." }
+if (-not (Test-X64 $app)) { throw "GIFT.exe is not a Windows x64 executable." }
 if ($FeusbDll) {
     if (-not (Test-X64 $FeusbDll)) { throw "$FeusbDll is not the 64-bit feusb.dll." }
     Copy-Item $FeusbDll (Join-Path $package "feusb.dll")
@@ -57,29 +57,41 @@ foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "Qt6Network.dll
     if (-not (Test-Path (Join-Path $package $file))) { throw "The package is missing $file." }
 }
 
-Copy-Item LICENSE (Join-Path $package "LICENSE-TagMagic.txt")
+Copy-Item LICENSE (Join-Path $package "LICENSE-GIFT.txt")
 Copy-Item THIRD-PARTY-NOTICES (Join-Path $package "THIRD-PARTY-NOTICES.txt")
 foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }
-"@echo off`r`nstart `"`" `"%~dp0TagMagic.exe`" --demo`r`n" | Set-Content (Join-Path $package "Tag Magic demo (no reader or Koha).cmd") -Encoding ascii -NoNewline
+"@echo off`r`nstart `"`" `"%~dp0GIFT.exe`" --demo`r`n" | Set-Content (Join-Path $package "GIFT demo (no reader or Koha).cmd") -Encoding ascii -NoNewline
 @"
-Tag Magic $version for Windows x64
+GIFT (GPL Interface For Tags) $version for Windows x64
+
+UNOFFICIAL AND EXPERIMENTAL. GIFT is an independent project. It isn't part
+of the Koha project, and isn't affiliated with, endorsed by or supported by
+the Koha community, ByWater Solutions, FEIG or MK Solutions; their names
+appear only to say what GIFT works with. It comes with no warranty: try it
+with test items and a test Koha before relying on it.
 
 Library RFID tools for FEIG HF readers: USB readers (ID MR103, ID ISC.MR102
 and similar) or network readers such as the ID ISC.PRH200 wand.
 
-- Retagger rewrites ITG 16 and Tech Logic tags as ISO 28560-2.
+- Retagger rewrites older library tags (ITG 16, Tech Logic, 3M, Danish and
+  others) as ISO 28560-2.
 - Inventory pulls a shelf list from Koha once, then checks every scan against
   it: what's missing, problem items (withdrawn, lost, checked out...), and
   items that aren't in the report. Each list exports to CSV.
+- Shelf Order finds items out of call number order.
+- Inspector shows everything on a tag without changing it.
+- Tag Writer writes barcodes to new tags.
+- Staff Circ makes the reader the RFID pad of Koha's staff interface, through
+  ByWater Solutions' Koha RFID plugin (koha-plugin-rfid).
 
 Reader setup
 1. Install FEIG's USB driver for HF readers (setup_feigidusb, v3.26 or later).
 2. Copy the 64-bit feusb.dll (v6 or later) from that driver package into this
-   folder, next to TagMagic.exe. Tag Magic also finds it on PATH.
+   folder, next to GIFT.exe. GIFT also finds it on PATH.
 3. Close other programs that use the reader (returns machine software,
-   ISOStart), then open TagMagic.exe.
+   ISOStart), then open GIFT.exe.
 
 For a PRH200 wand: put it in ISO Host Mode with ISOStart, then choose
 FEIG network reader in Settings > Reader and enter its IP address and port
@@ -89,19 +101,24 @@ Koha setup (Inventory)
 In Koha, create an API key for a staff user with the catalogue permission
 (the user's page > More > Manage API keys; the RESTOAuth2ClientCredentials
 system preference must be on). Enter the staff interface's address, the
-client ID and the secret in Settings > Koha. Tag Magic only reads from Koha.
+client ID and the secret in Settings > Koha. GIFT only reads from Koha.
+
+Koha setup (Staff Circ)
+Install the Koha RFID plugin in Koha (Administration > Plugins). Open Staff
+Circ in GIFT, then open Check out or Check in in Koha and allow the site when
+GIFT asks. GIFT answers on this computer only, on port 4039.
 
 Keep the DLLs and subfolders with the executable; the folder can live
 anywhere, including a USB drive. Settings, retag-log.csv and the inventory in
-progress are stored for the current user in %LOCALAPPDATA%\TagMagic; the Koha
-secret is encrypted for that Windows user. The first time Tag Magic opens, it
-copies the settings, log and inventory in progress from Wanddex 0.3 (or the
-settings and log from Retagger 0.2).
+progress are stored for the current user in %LOCALAPPDATA%\GIFT; the Koha
+secret is encrypted for that Windows user. The first time GIFT opens, it
+copies the settings, logs and inventories from Tag Magic (GIFT's old name),
+or from Wanddex 0.3 or Retagger 0.2.
 
 To look around without a reader or Koha, open
-"Tag Magic demo (no reader or Koha).cmd".
+"GIFT demo (no reader or Koha).cmd".
 
-Tag Magic is licensed under GPLv3 (LICENSE-TagMagic.txt).
+GIFT is licensed under GPLv3 (LICENSE-GIFT.txt).
 Qt 6.8.3 is dynamically linked under LGPL v3.
 Corresponding Qt source, including Qt Base, Declarative, and SVG:
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
@@ -141,6 +158,6 @@ $unexpected = Get-ChildItem $package -Recurse -File | Where-Object {
 }
 if ($unexpected) { throw "Unexpected local data in the portable package." }
 if (-not $FeusbDll -and (Test-Path (Join-Path $package "feusb.dll"))) { throw "feusb.dll was not requested." }
-$archive = Join-Path $outputPath "TagMagic-$version-Windows-x64.zip"
+$archive = Join-Path $outputPath "GIFT-$version-Windows-x64.zip"
 Compress-Archive -Path $package -DestinationPath $archive
 Get-FileHash -Algorithm SHA256 $archive

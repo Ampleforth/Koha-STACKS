@@ -14,7 +14,7 @@
 class QNetworkReply;
 
 // Koha's REST API: an OAuth2 client-credentials key, the lists the inventory
-// form offers, one paged pull of items, and the one write Tag Magic makes, an
+// form offers, one paged pull of items, and the one write GIFT makes, an
 // item's Last seen date (only when the inventory setting asks for it).
 // Requests go one at a time with a pause between them, and are retried when
 // Koha or a firewall in front of it asks the client to slow down (HTTP 429).

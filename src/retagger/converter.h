@@ -38,6 +38,8 @@ public:
     // Danish tags keep the end of the owner library past the first eight
     // blocks: read one more when the first 32 bytes look like one.
     static void readMoreIfNeeded(FeigReader &reader, const QByteArray &uid, FeigReader::Blocks &blocks);
+    // A conversion of this tag stopped part way this session.
+    bool interrupted(const QByteArray &uid) const { return m_interrupted.contains(uid); }
 
 private:
     // What a write starts from: the tag's first blocks, its AFI (when it

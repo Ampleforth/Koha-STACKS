@@ -18,9 +18,11 @@ class SimulatedTransport;
 
 
 // Watches the reader and handles each tag placed on it: converts it (task
-// "retag"), writes a barcode to it (task "write"), reads its item ID (task
-// "inventory") or reads all of it without writing (task "inspect"). Runs on
-// its own thread; every slot and signal crosses threads as a queued call.
+// "retag"), writes a barcode to it (task "write"), keeps it on the list of
+// items on the reader and sets its security when asked (task "circulate"),
+// reads its item ID (task "inventory") or reads all of it without writing
+// (task "inspect"). Runs on its own thread; every slot and signal crosses
+// threads as a queued call.
 class Station : public QObject {
     Q_OBJECT
 
@@ -39,15 +41,19 @@ public slots:
     void stop();
     void testConnection();
     void simulate(const QString &kind);
-    // Puts a fictional ISO 28560-2 tag for this item ID on the simulated reader.
-    // An ISO 28560-2 tag for the item, with this AFI (hex; empty: secured).
-    void simulateItem(const QString &itemId, const QString &afi = {});
+    // Puts a fictional tag for this item ID on the simulated reader: ISO
+    // 28560-2 or another `kind` (as for simulate), with this AFI (hex; empty:
+    // the kind's usual one).
+    void simulateItem(const QString &itemId, const QString &afi = {}, const QString &kind = QStringLiteral("iso"));
     // Forget the item IDs read this session, so every tag is read again.
     void forgetScans();
     // Retagger: let tags finished this session show up again.
     void forgetFinished();
     // Read the tags on the reader again, as if they had just been placed.
     void readAgain();
+    // Staff Circ: turns the security of every tag holding this item on or
+    // off, and answers with securitySet carrying `id`.
+    void setSecurity(int id, const QString &itemId, bool secure);
     void shutdown();
 
 signals:
@@ -57,6 +63,12 @@ signals:
     void phaseChanged(const QString &phase, const QString &uid);
     void tagFinished(const QVariantMap &result);
     void fieldChanged(int tags);
+    // Staff Circ: the items on the reader, in the order they were placed:
+    // uid, itemId, format, formatName, afi (hex), secured, outcome, message.
+    void padChanged(const QVariantList &items);
+    // Staff Circ: the answer to setSecurity: id, time, itemId, secure,
+    // outcome ("secured", "unsecured" or "failed"), message, uids, afi.
+    void securitySet(const QVariantMap &result);
     // `report` lists every attempt in detail, for connection-test.txt.
     void connectionTested(bool ok, const QString &summary, const QString &report);
 
@@ -79,6 +91,8 @@ private:
     void schedule();
     QVariantMap scan(const FeigReader::InventoryTag &tag);
     QVariantMap inspect(const FeigReader::InventoryTag &tag);
+    QVariantMap circulate(const FeigReader::InventoryTag &tag);
+    void emitPad();
     void setReaderState(const QString &state, const QString &text);
     void logExchange(const QByteArray &request, const QByteArray &response, const QString &error);
 
@@ -106,6 +120,11 @@ private:
     QSet<QByteArray> m_written;
     Converter m_converter;
     QHash<QByteArray, QVariantMap> m_scanned; // UID -> what an inventory read found
+    // Staff Circ: UID -> the tag on the reader (see padChanged), and the list
+    // last sent.
+    QHash<QByteArray, QVariantMap> m_pad;
+    qint64 m_padSerial = 0;
+    QVariantList m_padSent;
     int m_simulatedSerial = 0;
     qint64 m_nextOpenAttempt = 0;
 };

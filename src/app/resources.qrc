@@ -5,12 +5,13 @@
         <file>gear.svg</file>
         <file>help.svg</file>
         <file>back.svg</file>
-        <file alias="tagmagic.png">../../share/tagmagic.png</file>
-        <file alias="tagmagic.svg">../../share/tagmagic.svg</file>
+        <file alias="gift.png">../../share/gift.png</file>
+        <file alias="gift.svg">../../share/gift.svg</file>
         <file alias="retagger.svg">../../share/retagger.svg</file>
         <file alias="inventory.svg">../../share/inventory.svg</file>
         <file alias="inspector.svg">../../share/inspector.svg</file>
         <file alias="shelforder.svg">../../share/shelforder.svg</file>
         <file alias="writer.svg">../../share/writer.svg</file>
+        <file alias="staffcirc.svg">../../share/staffcirc.svg</file>
     </qresource>
 </RCC>

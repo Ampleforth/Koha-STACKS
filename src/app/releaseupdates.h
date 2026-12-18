@@ -1,4 +1,4 @@
-// Checks GitHub for a newer public release of Tag Magic.
+// Checks GitHub for a newer public release of GIFT.
 
 #pragma once
 

@@ -41,6 +41,6 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
-          name: TagMagic-Windows-x64
-          path: dist/TagMagic-*-Windows-x64.zip
+          name: GIFT-Windows-x64
+          path: dist/GIFT-*-Windows-x64.zip
           if-no-files-found: error

@@ -11,11 +11,12 @@ ApplicationWindow {
     minimumWidth: 900
     minimumHeight: 640
     visible: true
-    title: backend.page === "retagger" ? qsTr("Retagger · Tag Magic")
-         : backend.page === "inventory" ? qsTr("Inventory · Tag Magic")
-         : backend.page === "shelforder" ? qsTr("Shelf Order · Tag Magic")
-         : backend.page === "inspector" ? qsTr("Inspector · Tag Magic")
-         : backend.page === "writer" ? qsTr("Tag Writer · Tag Magic") : qsTr("Tag Magic")
+    title: backend.page === "retagger" ? qsTr("Retagger · GIFT")
+         : backend.page === "inventory" ? qsTr("Inventory · GIFT")
+         : backend.page === "shelforder" ? qsTr("Shelf Order · GIFT")
+         : backend.page === "inspector" ? qsTr("Inspector · GIFT")
+         : backend.page === "writer" ? qsTr("Tag Writer · GIFT")
+         : backend.page === "staffcirc" ? qsTr("Staff Circ · GIFT") : qsTr("GIFT")
     readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
     readonly property color backgroundColor: colors.background
     readonly property color surfaceColor: colors.surface
@@ -52,11 +53,12 @@ ApplicationWindow {
     readonly property var inv: backend.inventory
     readonly property var shelf: backend.shelf
     readonly property var writer: backend.writer
+    readonly property var circ: backend.staffCirc
     // The inventory the open page shows: Inventory's or Shelf Order's.
     readonly property var pageInv: backend.page === "shelforder" ? backend.shelf : backend.inventory
     readonly property bool onTool: backend.page !== "home"
     property string dismissedUpdate: ""
-    readonly property bool dialogOpen: settingsEditor.opened || helpDialog.opened || pullDialog.opened
+    readonly property bool dialogOpen: settingsEditor.opened || helpDialog.opened || pullDialog.opened || manualDialog.opened
                                        || clearDialog.opened || quitDialog.opened || endDialog.opened || sweepDialog.opened
 
     function outcomeColor(outcome) {
@@ -94,6 +96,19 @@ ApplicationWindow {
         case "already": return qsTr("Already on tag")
         case "occupied": return qsTr("Holds data")
         default: return qsTr("Failed")
+        }
+    }
+
+    // Staff Circ: the colour of Koha's answer about an item.
+    function kohaColor(state) {
+        switch (state) {
+        case "out":
+        case "in": return successColor
+        case "checking": return secondaryColor
+        case "stillOut":
+        case "error": return warningColor
+        case "unchecked": return infoColor
+        default: return dangerColor
         }
     }
 
@@ -277,7 +292,14 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("shelforder") }
     Shortcut { sequence: "Alt+4"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inspector") }
     Shortcut { sequence: "Alt+5"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("writer") }
+    Shortcut { sequence: "Alt+6"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("staffcirc") }
     Shortcut { sequence: "Ctrl+B"; enabled: backend.page === "writer" && !win.dialogOpen; onActivated: writerBarcode.forceActiveFocus() }
+    readonly property bool circSimulator: backend.simulator && backend.page === "staffcirc"
+    Shortcut { sequence: "Ctrl+1"; enabled: win.circSimulator; onActivated: win.simulate("iso") }
+    Shortcut { sequence: "Ctrl+2"; enabled: win.circSimulator; onActivated: win.simulate("itg16") }
+    Shortcut { sequence: "Ctrl+3"; enabled: win.circSimulator; onActivated: win.simulate("3m") }
+    Shortcut { sequence: "Ctrl+4"; enabled: win.circSimulator; onActivated: win.circ.simulateKoha(false) }
+    Shortcut { sequence: "Ctrl+5"; enabled: win.circSimulator; onActivated: win.circ.simulateKoha(true) }
     readonly property bool writerSimulator: backend.simulator && backend.page === "writer"
     Shortcut { sequence: "Ctrl+1"; enabled: win.writerSimulator; onActivated: win.simulate("blank") }
     Shortcut { sequence: "Ctrl+2"; enabled: win.writerSimulator; onActivated: win.simulate("iso") }
@@ -645,11 +667,9 @@ ApplicationWindow {
         property string note
         property color noteColor: win.secondaryColor
         Layout.preferredWidth: 360
-        Layout.preferredHeight: Math.max(270, implicitContentHeight + topPadding + bottomPadding)
+        Layout.preferredHeight: Math.max(170, implicitContentHeight + topPadding + bottomPadding)
         Layout.fillHeight: true // as tall as the tallest tile in the row
-        // Five tiles share the row: narrower windows get a little less room.
-        readonly property bool narrow: Layout.preferredWidth < 190
-        padding: narrow ? 14 : 20
+        padding: 18
         Accessible.role: Accessible.Button
         Accessible.name: text
         Accessible.description: description
@@ -661,14 +681,18 @@ ApplicationWindow {
         }
         contentItem: ColumnLayout {
             spacing: 10
-            Image {
-                Layout.preferredWidth: 64
-                Layout.preferredHeight: 64
-                sourceSize: Qt.size(128, 128)
-                source: tile.iconSource
-                fillMode: Image.PreserveAspectFit
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 12
+                Image {
+                    Layout.preferredWidth: 52
+                    Layout.preferredHeight: 52
+                    sourceSize: Qt.size(104, 104)
+                    source: tile.iconSource
+                    fillMode: Image.PreserveAspectFit
+                }
+                Label { Layout.fillWidth: true; text: tile.text; font.pixelSize: 22; font.bold: true; wrapMode: Text.Wrap }
             }
-            Label { text: tile.text; font.pixelSize: tile.narrow ? 20 : 24; font.bold: true }
             Caption { Layout.fillWidth: true; text: tile.description }
             Item { Layout.fillHeight: true }
             Label {
@@ -725,16 +749,24 @@ ApplicationWindow {
                           : backend.page === "inventory" ? "qrc:/inventory.svg"
                           : backend.page === "shelforder" ? "qrc:/shelforder.svg"
                           : backend.page === "inspector" ? "qrc:/inspector.svg"
-                          : backend.page === "writer" ? "qrc:/writer.svg" : "qrc:/tagmagic.svg"
+                          : backend.page === "writer" ? "qrc:/writer.svg"
+                          : backend.page === "staffcirc" ? "qrc:/staffcirc.svg" : "qrc:/gift.svg"
                     fillMode: Image.PreserveAspectFit
                 }
                 Label {
                     text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory")
                         : backend.page === "shelforder" ? qsTr("Shelf Order")
                         : backend.page === "inspector" ? qsTr("Inspector")
-                        : backend.page === "writer" ? qsTr("Tag Writer") : qsTr("Tag Magic")
+                        : backend.page === "writer" ? qsTr("Tag Writer")
+                        : backend.page === "staffcirc" ? qsTr("Staff Circ") : qsTr("GIFT")
                     font.pixelSize: 24
                     font.bold: true
+                }
+                Caption {
+                    visible: backend.page === "home"
+                    Layout.alignment: Qt.AlignBaseline
+                    text: qsTr("GPL Interface For Tags")
+                    wrapMode: Text.NoWrap
                 }
                 Item { Layout.fillWidth: true }
                 Chip {
@@ -748,6 +780,12 @@ ApplicationWindow {
                     readonly property bool writing: backend.page === "writer" || backend.writeTags
                     tint: writing ? win.successColor : win.infoColor
                     text: writing ? qsTr("Writing ISO tags") : qsTr("Read only")
+                }
+                Chip {
+                    objectName: "circRetagChip"
+                    visible: backend.page === "staffcirc" && backend.settings.circRetag === true
+                    tint: win.successColor
+                    text: qsTr("Rewriting older tags")
                 }
                 Chip {
                     visible: backend.simulator
@@ -785,7 +823,7 @@ ApplicationWindow {
                 anchors.margins: 8
                 Label {
                     Layout.fillWidth: true
-                    text: qsTr("Tag Magic %1 is available.").arg(updates.latestVersion)
+                    text: qsTr("GIFT %1 is available.").arg(updates.latestVersion)
                 }
                 PrimaryButton {
                     text: qsTr("View release")
@@ -803,7 +841,8 @@ ApplicationWindow {
             Layout.fillWidth: true
             Layout.fillHeight: true
             currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : backend.page === "inspector" ? 3
-                        : backend.page === "shelforder" ? 4 : backend.page === "writer" ? 5 : 0
+                        : backend.page === "shelforder" ? 4 : backend.page === "writer" ? 5
+                        : backend.page === "staffcirc" ? 6 : 0
 
             // ---- Start screen -------------------------------------------------
             Item {
@@ -811,16 +850,18 @@ ApplicationWindow {
                 ColumnLayout {
                     id: homeColumn
                     anchors.centerIn: parent
-                    width: Math.min(parent.width, 1040)
+                    width: Math.min(parent.width, 1000)
                     spacing: 18
-                    readonly property real tileWidth: Math.min(300, (width - 88) / 5)
+                    readonly property real tileWidth: Math.min(310, (width - 44) / 3)
                     Heading {
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Choose a tool")
                     }
-                    RowLayout {
+                    GridLayout {
                         Layout.alignment: Qt.AlignHCenter
-                        spacing: 22
+                        columns: 3
+                        columnSpacing: 22
+                        rowSpacing: 22
                         ToolTile {
                             objectName: "openRetagger"
                             Layout.preferredWidth: homeColumn.tileWidth
@@ -874,6 +915,16 @@ ApplicationWindow {
                                 : qsTr("Alt+5")
                             noteColor: (win.writer.counts.written || 0) > 0 ? win.selectionColor : win.secondaryColor
                             onClicked: backend.openPage("writer")
+                        }
+                        ToolTile {
+                            objectName: "openStaffCirc"
+                            Layout.preferredWidth: homeColumn.tileWidth
+                            text: qsTr("Staff Circ")
+                            iconSource: "qrc:/staffcirc.svg"
+                            description: qsTr("Check items in and out in Koha with this reader as its RFID pad, through Koha's RFID plugin.")
+                            note: win.circ.kohaState === "connected" ? qsTr("Koha is using the reader") : qsTr("Alt+6")
+                            noteColor: win.circ.kohaState === "connected" ? win.successColor : win.secondaryColor
+                            onClicked: backend.openPage("staffcirc")
                         }
                     }
                     Caption {
@@ -1398,8 +1449,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             text: win.inv.kohaConfigured
-                                ? qsTr("Choose the library and shelving location you're checking. Tag Magic pulls those items from Koha once, then checks every scan against that list without asking Koha again.")
-                                : qsTr("Tag Magic needs a Koha API key to pull the list of items. Add it in Settings → Koha.")
+                                ? qsTr("Choose the library and shelving location you're checking. GIFT pulls those items from Koha once, then checks every scan against that list without asking Koha again.")
+                                : qsTr("GIFT needs a Koha API key to pull the list of items. Add it in Settings → Koha.")
                         }
                         Label {
                             Layout.fillWidth: true
@@ -2265,8 +2316,8 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             horizontalAlignment: Text.AlignHCenter
                             text: win.shelf.kohaConfigured
-                                ? qsTr("Choose the library and shelving location you're putting in order. Tag Magic pulls their call numbers from Koha once, then checks each item's place as you sweep, without asking Koha again.")
-                                : qsTr("Tag Magic needs a Koha API key to pull the call numbers. Add it in Settings → Koha.")
+                                ? qsTr("Choose the library and shelving location you're putting in order. GIFT pulls their call numbers from Koha once, then checks each item's place as you sweep, without asking Koha again.")
+                                : qsTr("GIFT needs a Koha API key to pull the call numbers. Add it in Settings → Koha.")
                         }
                         Label {
                             Layout.fillWidth: true
@@ -3182,6 +3233,361 @@ ApplicationWindow {
                     }
                 }
             }
+
+            // ---- Staff Circ ---------------------------------------------------
+            RowLayout {
+                id: staffCircPage
+                objectName: "staffCircPage"
+                spacing: 18
+
+                Panel {
+                    Layout.preferredWidth: 360
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        ReaderStatus { Layout.fillWidth: true }
+
+                        // Koha's side: whether the plugin has found GIFT.
+                        Rectangle {
+                            id: circCard
+                            objectName: "circCard"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: circCardContent.implicitHeight + 32
+                            radius: 4
+                            readonly property string mode: win.circ.kohaState === "off" ? "off"
+                                : win.circ.askingSite.length > 0 ? "ask"
+                                : win.circ.kohaState === "connected" ? "connected" : "waiting"
+                            readonly property color tint: mode === "off" ? win.dangerColor
+                                : mode === "ask" ? win.warningColor
+                                : mode === "connected" ? win.successColor : win.gridColor
+                            readonly property bool tinted: tint !== win.gridColor
+                            // Sites allowed in Staff Circ, besides the one in Settings → Koha.
+                            readonly property bool forgettable: win.circ.sites.length > (win.circ.kohaSettingsSite.length > 0 ? 1 : 0)
+                            color: tinted ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                            border.color: tint
+                            border.width: tinted ? 2 : 1
+
+                            ColumnLayout {
+                                id: circCardContent
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 16
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    BusyIndicator {
+                                        visible: backend.phase !== "idle"
+                                        running: visible
+                                        Layout.preferredWidth: 28
+                                        Layout.preferredHeight: 28
+                                    }
+                                    Label {
+                                        objectName: "circHeadline"
+                                        Layout.fillWidth: true
+                                        text: circCard.mode === "off" ? qsTr("Koha can't reach GIFT")
+                                            : circCard.mode === "ask" ? qsTr("A web page asks for the reader")
+                                            : circCard.mode === "connected" ? qsTr("Koha is using the reader")
+                                            : qsTr("Waiting for Koha")
+                                        font.pixelSize: 19
+                                        font.bold: true
+                                        wrapMode: Text.Wrap
+                                        color: circCard.tinted ? circCard.tint : win.foregroundColor
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: circCard.mode === "off"
+                                    text: win.circ.problem
+                                    wrapMode: Text.Wrap
+                                }
+                                Label {
+                                    objectName: "circAskingSite"
+                                    Layout.fillWidth: true
+                                    visible: circCard.mode === "ask"
+                                    text: win.circ.askingSite
+                                    font.bold: true
+                                    wrapMode: Text.WrapAnywhere
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: circCard.mode === "ask"
+                                    text: qsTr("Allow it only if it's your Koha staff interface, then reload the page in Koha. An allowed site sees the items on the reader and turns their security on and off.")
+                                }
+                                RowLayout {
+                                    visible: circCard.mode === "ask"
+                                    spacing: 10
+                                    PrimaryButton {
+                                        objectName: "allowSite"
+                                        text: qsTr("Allow")
+                                        onClicked: win.circ.allowSite()
+                                    }
+                                    Button {
+                                        text: qsTr("Refuse")
+                                        onClicked: win.circ.refuseSite()
+                                    }
+                                }
+                                Caption {
+                                    objectName: "circSite"
+                                    Layout.fillWidth: true
+                                    visible: circCard.mode === "connected"
+                                    text: win.circ.kohaSite.length > 0 ? win.circ.kohaSite : qsTr("A program on this computer")
+                                    wrapMode: Text.WrapAnywhere
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: circCard.mode === "connected"
+                                    text: qsTr("Check items in and out in Koha as usual.")
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: circCard.mode === "waiting"
+                                    text: qsTr("Open Check out or Check in in Koha, or reload it: Koha's RFID plugin looks for the reader as the page loads.")
+                                }
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    visible: circCard.mode === "waiting"
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: win.circ.sites.length > 0 ? qsTr("Allowed: %1").arg(win.circ.sites.join(", "))
+                                                                       : qsTr("GIFT asks before a site can use the reader.")
+                                    }
+                                    Button {
+                                        visible: circCard.forgettable
+                                        text: qsTr("Forget")
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 600
+                                        ToolTip.text: qsTr("Ask again before these sites use the reader (the Koha staff address in Settings → Koha stays allowed)")
+                                        onClicked: win.circ.forgetSites()
+                                    }
+                                }
+                            }
+                        }
+
+                        Button {
+                            objectName: "manualToggle"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 4
+                            text: qsTr("Manual security toggle")
+                            enabled: win.circ.kohaState !== "closed"
+                            ToolTip.visible: hovered
+                            ToolTip.delay: 600
+                            ToolTip.text: qsTr("Turn security on or off without checking anything in or out: Koha can't see the reader while it's open")
+                            onClicked: manualDialog.open()
+                        }
+
+                        Item { Layout.fillHeight: true }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            OutlinedCheckBox {
+                                objectName: "circRetag"
+                                Layout.fillWidth: true
+                                text: qsTr("Rewrite older tags")
+                                checked: backend.settings.circRetag === true
+                                onToggled: backend.setCircRetag(checked)
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Rewrite ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as they're read, before Koha checks them in or out. Their security stays as it was.")
+                            }
+                            Button {
+                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                onClicked: backend.running ? backend.stop() : backend.start()
+                            }
+                        }
+
+                        Rectangle {
+                            objectName: "circSimulatorPanel"
+                            visible: backend.simulator
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: circSimulatorContent.implicitHeight + 24
+                            radius: 4
+                            color: "transparent"
+                            border.color: Qt.alpha(win.warningColor, 0.6)
+                            ColumnLayout {
+                                id: circSimulatorContent
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 6
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Simulated reader and Koha (Ctrl+1 to Ctrl+5)")
+                                    font.bold: true
+                                    color: win.warningColor
+                                    elide: Text.ElideRight
+                                }
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: 3
+                                    columnSpacing: 6
+                                    rowSpacing: 6
+                                    SimulateButton { kind: "iso"; text: qsTr("ISO tag") }
+                                    SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
+                                    SimulateButton { kind: "3m"; text: qsTr("3M tag") }
+                                    Button {
+                                        objectName: "simulateCheckOut"
+                                        Layout.fillWidth: true
+                                        text: qsTr("Check out")
+                                        enabled: win.circ.items.length > 0
+                                        onClicked: win.circ.simulateKoha(false)
+                                    }
+                                    Button {
+                                        objectName: "simulateCheckIn"
+                                        Layout.fillWidth: true
+                                        text: qsTr("Check in")
+                                        enabled: win.circ.items.length > 0
+                                        onClicked: win.circ.simulateKoha(true)
+                                    }
+                                    Button {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Take off")
+                                        enabled: win.tagPresent
+                                        ToolTip.visible: hovered
+                                        ToolTip.delay: 600
+                                        ToolTip.text: qsTr("Take the tags off the reader (Ctrl+0)")
+                                        onClicked: win.simulate("clear")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Panel {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Heading {
+                                Layout.fillWidth: true
+                                text: qsTr("On the reader")
+                            }
+                            Caption {
+                                visible: circItems.count > 0
+                                text: qsTr("%n item(s)", "", circItems.count)
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: !win.circ.kohaChecks
+                            text: qsTr("To see whether Koha checked each item out or in, add Koha's API key in Settings → Koha.")
+                        }
+
+                        ListView {
+                            id: circItems
+                            objectName: "circItems"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 6
+                            model: win.circ.items
+                            ScrollBar.vertical: ScrollBar {}
+                            delegate: Rectangle {
+                                id: circRow
+                                required property var modelData
+                                readonly property var item: modelData
+                                readonly property bool hasItem: (item.itemId || "").length > 0
+                                readonly property bool failed: item.actionOutcome === "failed"
+                                readonly property bool alarming: failed || item.koha === "notOut" || item.koha === "unknown"
+                                width: ListView.view.width - 12
+                                implicitHeight: circRowContent.implicitHeight + 18
+                                radius: 4
+                                color: win.tableHeaderColor
+                                border.color: alarming ? Qt.alpha(win.dangerColor, 0.7) : "transparent"
+                                ColumnLayout {
+                                    id: circRowContent
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 12
+                                    spacing: 4
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: circRow.hasItem ? circRow.item.itemId : qsTr("No item ID")
+                                            font.bold: true
+                                            font.family: circRow.hasItem ? "monospace" : Qt.application.font.family
+                                            color: circRow.hasItem ? win.foregroundColor : win.secondaryColor
+                                            elide: Text.ElideRight
+                                        }
+                                        Chip {
+                                            objectName: "circKoha"
+                                            visible: text.length > 0
+                                            text: circRow.item.kohaText || ""
+                                            tint: win.kohaColor(circRow.item.koha)
+                                        }
+                                        Chip {
+                                            visible: circRow.hasItem
+                                            text: circRow.item.mixed ? qsTr("Security partly on")
+                                                : circRow.item.secured ? qsTr("Security on") : qsTr("Security off")
+                                            tint: circRow.item.mixed ? win.warningColor
+                                                : circRow.item.secured ? win.successColor : win.selectionColor
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        readonly property string outcome: circRow.item.outcome || ""
+                                        text: [circRow.item.formatName || "",
+                                               outcome === "converted" ? qsTr("was %1").arg(circRow.item.fromName) : "",
+                                               outcome === "unconverted" || outcome === "unreadable" ? (circRow.item.message || "") : "",
+                                               circRow.item.tags > 1 ? qsTr("%n tags", "", circRow.item.tags) : "",
+                                               circRow.item.afi ? qsTr("AFI %1").arg(circRow.item.afi) : "",
+                                               circRow.item.action === "manual" ? qsTr("security changed by hand") : "",
+                                               circRow.item.held && !win.circ.manual ? qsTr("hidden from Koha until it's lifted off") : ""]
+                                              .filter(part => part.length > 0).join(" · ")
+                                        color: outcome === "unconverted" ? win.warningColor
+                                             : outcome === "converted" ? win.infoColor : win.secondaryColor
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: text.length > 0
+                                        text: circRow.failed ? (circRow.item.actionMessage || "") : (circRow.item.kohaMessage || "")
+                                        color: circRow.failed ? win.dangerColor : win.warningColor
+                                    }
+                                }
+                            }
+                            Caption {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 40, 420)
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: circItems.count === 0
+                                text: backend.running ? qsTr("Place items on the reader. Each one is listed here with its security, and whether Koha checked it out or in.")
+                                                      : qsTr("Reading is paused.")
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Caption {
+                                objectName: "circStatus"
+                                Layout.fillWidth: true
+                                text: win.circ.status
+                                elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                            }
+                            Button {
+                                text: qsTr("Open data folder")
+                                onClicked: backend.openDataFolder()
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -3335,15 +3741,15 @@ ApplicationWindow {
                     visible: pullDialog.target.state === "ready"
                     text: pullDialog.target.shelfOrder
                         ? qsTr("This replaces the current report and its sweep (%1 scanned). Export the lists first if you need them.").arg(win.number(pullDialog.target.counts.scans))
-                        : qsTr("This ends the current inventory (%1 scanned). Save its reports first if you need them; Tag Magic keeps its files as the previous inventory.").arg(win.number(pullDialog.target.counts.scans))
+                        : qsTr("This ends the current inventory (%1 scanned). Save its reports first if you need them; GIFT keeps its files as the previous inventory.").arg(win.number(pullDialog.target.counts.scans))
                     color: win.warningColor
                     wrapMode: Text.Wrap
                 }
                 Caption {
                     Layout.fillWidth: true
                     text: pullDialog.target.shelfOrder
-                        ? qsTr("Choose the shelves you're putting in order. Tag Magic pulls their items and call numbers from Koha once, then checks each scan's place along the shelf.")
-                        : qsTr("Choose what you're checking. Tag Magic pulls those items from Koha once, with their status, and checks every scan against that list.")
+                        ? qsTr("Choose the shelves you're putting in order. GIFT pulls their items and call numbers from Koha once, then checks each scan's place along the shelf.")
+                        : qsTr("Choose what you're checking. GIFT pulls those items from Koha once, with their status, and checks every scan against that list.")
                 }
                 RowLayout {
                     visible: pullDialog.loading
@@ -3577,7 +3983,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: readerType.currentValue === "tcp"
                                 ? qsTr("Network readers such as the ID ISC.PRH200 wand must be in ISO Host Mode and reachable from this PC. FEIG's Reader Discovery Tool or ISOStart shows a reader's address. Only one program can be connected to it at a time.")
-                                : qsTr("Tag Magic works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
+                                : qsTr("GIFT works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
                         }
                         GridLayout {
                             columns: 2
@@ -3623,7 +4029,7 @@ ApplicationWindow {
                                 objectName: "libraryLocation"
                                 Layout.fillWidth: true
                                 wrapMode: backend.libraryLocation ? Text.WrapAnywhere : Text.Wrap
-                                text: backend.libraryLocation || qsTr("Not found. Copy the 64-bit feusb.dll from FEIG's USB driver package next to TagMagic.exe.")
+                                text: backend.libraryLocation || qsTr("Not found. Copy the 64-bit feusb.dll from FEIG's USB driver package next to GIFT.exe.")
                                 color: backend.libraryLocation ? win.secondaryColor : win.warningColor
                             }
                             Label { text: qsTr("Bus address") }
@@ -3711,7 +4117,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Inventory and Shelf Order read items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. Tag Magic only reads from Koha, unless you turn on Last seen updates in Settings → Inventory.")
+                            text: qsTr("Inventory and Shelf Order read items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. GIFT only reads from Koha, unless you turn on Last seen updates in Settings → Inventory.")
                         }
                         GridLayout {
                             columns: 2
@@ -3844,7 +4250,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("The only change Tag Magic makes in Koha. Each item on the report you scan gets Last seen set to when you scanned it, one item at a time with a pause between, while you carry on scanning. The API key's staff user needs the edit_items permission (Cataloging). Koha erases an item's extra 952 subfields when its API changes the item, so items that have any are skipped; the scanned report lists them.")
+                            text: qsTr("The only change GIFT makes in Koha. Each item on the report you scan gets Last seen set to when you scanned it, one item at a time with a pause between, while you carry on scanning. The API key's staff user needs the edit_items permission (Cataloging). Koha erases an item's extra 952 subfields when its API changes the item, so items that have any are skipped; the scanned report lists them.")
                         }
                         Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
                         RowLayout {
@@ -3991,7 +4397,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Retagger and Tag Writer write ISO 28560-2 data with DSFID 06: the item ID as the primary item identifier, followed by the owner institution when you enter one. They never lock tag memory. Tag Writer gives new tags the AFI for items in the library, or the one for items on loan when that's chosen below.")
+                            text: qsTr("Retagger and Tag Writer write ISO 28560-2 data with DSFID 06: the item ID as the primary item identifier, followed by the owner institution when you enter one. They never lock tag memory. Tag Writer gives new tags the AFI for items in the library, or the one for items on loan when that's chosen below. Staff Circ sets these two AFIs when Koha checks items in and out.")
                         }
                         GridLayout {
                             columns: 2
@@ -4205,29 +4611,51 @@ ApplicationWindow {
                             Layout.preferredHeight: 36
                             sourceSize: Qt.size(72, 72)
                             fillMode: Image.PreserveAspectFit
-                            source: "qrc:/tagmagic.svg"
+                            source: "qrc:/gift.svg"
                         }
                         Label {
                             objectName: "aboutAppName"
-                            text: qsTr("Tag Magic")
+                            text: qsTr("GIFT")
                             font.pixelSize: 24
                             font.bold: true
                         }
+                    }
+                    Label {
+                        Layout.alignment: Qt.AlignHCenter
+                        text: qsTr("GPL Interface For Tags")
+                        color: win.secondaryColor
                     }
                     Label {
                         objectName: "aboutVersion"
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Version %1").arg(updates.version)
                     }
+                    Rectangle {
+                        objectName: "aboutDisclaimer"
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        implicitHeight: disclaimerText.implicitHeight + 20
+                        radius: 4
+                        color: Qt.alpha(win.warningColor, win.colors.light ? 0.10 : 0.12)
+                        border.color: Qt.alpha(win.warningColor, 0.55)
+                        Label {
+                            id: disclaimerText
+                            objectName: "aboutDisclaimerText"
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            wrapMode: Text.Wrap
+                            text: qsTr("Unofficial and experimental. GIFT is an independent project: it isn't part of the Koha project, and isn't affiliated with, endorsed by or supported by the Koha community, ByWater Solutions, FEIG or MK Solutions, whose names appear only to say what GIFT works with. It comes with no warranty: try it with test items and a test Koha before relying on it.")
+                        }
+                    }
                     Caption {
                         Layout.fillWidth: true
                         Layout.bottomMargin: 8
                         horizontalAlignment: Text.AlignHCenter
-                        text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites older library tags as ISO 28560-2, Tag Writer writes barcodes to new tags, Inventory and Shelf Order check shelves against a report from Koha, and Inspector shows everything on a tag.")
+                        text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites older library tags as ISO 28560-2, Tag Writer writes barcodes to new tags, Inventory and Shelf Order check shelves against a report from Koha, Inspector shows everything on a tag, and Staff Circ lets Koha check items in and out with the reader.")
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Tag Magic is licensed under the GNU General Public License version 3 (GPLv3).")
+                        text: qsTr("GIFT is licensed under the GNU General Public License version 3 (GPLv3).")
                         wrapMode: Text.Wrap
                     }
                     Label {
@@ -4293,15 +4721,15 @@ ApplicationWindow {
                             Layout.preferredHeight: 20
                             sourceSize: Qt.size(40, 40)
                             fillMode: Image.PreserveAspectFit
-                            source: "qrc:/tagmagic.svg"
+                            source: "qrc:/gift.svg"
                         }
                         Label { text: qsTr("More Info:") }
                         Button {
                             id: projectLink
                             objectName: "projectLink"
-                            readonly property url repository: "https://www.github.com/Ampleforth/TagMagic"
-                            text: "www.github.com/Ampleforth/TagMagic"
-                            Accessible.name: qsTr("Open Tag Magic on GitHub")
+                            readonly property url repository: "https://www.github.com/Ampleforth/Koha-GIFT"
+                            text: "www.github.com/Ampleforth/Koha-GIFT"
+                            Accessible.name: qsTr("Open GIFT on GitHub")
                             flat: true
                             onClicked: Qt.openUrlExternally(repository)
                             contentItem: Label {
@@ -4339,6 +4767,131 @@ ApplicationWindow {
         onAccepted: backend.page === "writer" ? win.writer.clearResults() : backend.clearResults()
     }
 
+    // Staff Circ's Manual security toggle: Koha can't see the reader while
+    // this is open.
+    Dialog {
+        id: manualDialog
+        objectName: "manualDialog"
+        title: qsTr("Manual security toggle")
+        width: Math.min(600, win.width - 80)
+        height: Math.min(560, win.height - 80)
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        standardButtons: Dialog.Close
+        onOpened: win.circ.manual = true
+        onClosed: win.circ.manual = false
+        Connections {
+            target: win.circ
+            function onManualChanged() {
+                if (!win.circ.manual && manualDialog.opened)
+                    manualDialog.close()
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Caption {
+                Layout.fillWidth: true
+                text: qsTr("Put items on the reader and turn their security on or off. Nothing is checked in or out: Koha can't see the reader while this window is open, and items put on it now stay hidden from Koha until you lift them off.")
+            }
+            ListView {
+                id: manualList
+                objectName: "manualList"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 120
+                clip: true
+                spacing: 6
+                model: win.circ.items
+                ScrollBar.vertical: ScrollBar {}
+                delegate: Rectangle {
+                    id: manualRow
+                    required property var modelData
+                    readonly property bool hasItem: (modelData.itemId || "").length > 0
+                    readonly property bool failed: modelData.actionOutcome === "failed"
+                    width: ListView.view.width - 12
+                    implicitHeight: manualRowContent.implicitHeight + 16
+                    radius: 4
+                    color: win.tableHeaderColor
+                    RowLayout {
+                        id: manualRowContent
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        spacing: 8
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: manualRow.hasItem ? manualRow.modelData.itemId : qsTr("No item ID")
+                                font.bold: true
+                                font.family: manualRow.hasItem ? "monospace" : Qt.application.font.family
+                                color: manualRow.hasItem ? win.foregroundColor : win.secondaryColor
+                                elide: Text.ElideRight
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                text: manualRow.failed ? (manualRow.modelData.actionMessage || "")
+                                    : [manualRow.modelData.formatName || "",
+                                       manualRow.modelData.afi ? qsTr("AFI %1").arg(manualRow.modelData.afi) : ""]
+                                      .filter(part => part.length > 0).join(" · ")
+                                color: manualRow.failed ? win.dangerColor : win.secondaryColor
+                            }
+                        }
+                        Chip {
+                            visible: manualRow.hasItem
+                            text: manualRow.modelData.mixed ? qsTr("Security partly on")
+                                : manualRow.modelData.secured ? qsTr("Security on") : qsTr("Security off")
+                            tint: manualRow.modelData.mixed ? win.warningColor
+                                : manualRow.modelData.secured ? win.successColor : win.selectionColor
+                        }
+                        Button {
+                            objectName: "manualToggleSecurity"
+                            visible: manualRow.hasItem
+                            enabled: backend.running && backend.readerState === "ready"
+                            text: manualRow.modelData.secured ? qsTr("Turn off") : qsTr("Turn on")
+                            Accessible.name: manualRow.modelData.secured ? qsTr("Turn security off for %1").arg(manualRow.modelData.itemId)
+                                                                         : qsTr("Turn security on for %1").arg(manualRow.modelData.itemId)
+                            onClicked: win.circ.setSecurity(manualRow.modelData.itemId, !manualRow.modelData.secured)
+                        }
+                    }
+                }
+                Caption {
+                    anchors.centerIn: parent
+                    width: parent.width - 40
+                    horizontalAlignment: Text.AlignHCenter
+                    visible: manualList.count === 0
+                    text: backend.running ? qsTr("Put an item on the reader.") : qsTr("Reading is paused: resume reading in Staff Circ.")
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Button {
+                    objectName: "manualAllOn"
+                    text: qsTr("All on")
+                    enabled: manualList.count > 0 && backend.running
+                    onClicked: win.circ.setAllSecurity(true)
+                }
+                Button {
+                    objectName: "manualAllOff"
+                    text: qsTr("All off")
+                    enabled: manualList.count > 0 && backend.running
+                    onClicked: win.circ.setAllSecurity(false)
+                }
+                Caption {
+                    Layout.fillWidth: true
+                    text: win.circ.status
+                    elide: Text.ElideRight
+                    wrapMode: Text.NoWrap
+                }
+            }
+        }
+    }
+
     Dialog {
         id: endDialog
         objectName: "endDialog"
@@ -4352,7 +4905,7 @@ ApplicationWindow {
             spacing: 12
             Caption {
                 Layout.fillWidth: true
-                text: qsTr("Save the reports first: the missing items, the problem items, and every scan with its result, as three CSV files. Ending clears the lists and stops the reader; Tag Magic keeps this inventory's report and scans in the data folder as the previous inventory.")
+                text: qsTr("Save the reports first: the missing items, the problem items, and every scan with its result, as three CSV files. Ending clears the lists and stops the reader; GIFT keeps this inventory's report and scans in the data folder as the previous inventory.")
             }
             Label {
                 objectName: "endWaiting"
@@ -4411,14 +4964,14 @@ ApplicationWindow {
         modal: true
         background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
-        contentItem: Caption { text: qsTr("Quitting now can leave the tag half written. Tag Magic only finishes it if the tag is placed on the reader again before it closes. Quit anyway?") }
+        contentItem: Caption { text: qsTr("Quitting now can leave the tag half written. GIFT only finishes it if the tag is placed on the reader again before it closes. Quit anyway?") }
         onAccepted: Qt.quit()
     }
 
     Dialog {
         id: helpDialog
         objectName: "help"
-        title: qsTr("Tag Magic Help")
+        title: qsTr("GIFT Help")
         width: Math.min(740, win.width - 40)
         height: Math.min(680, win.height - 40)
         focus: true
@@ -4443,25 +4996,31 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, Shelf Order finds items out of call number order, Inspector shows everything on a tag without changing it, and Tag Writer writes barcodes to new tags. All five use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
-                        {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the TagMagic folder, next to TagMagic.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to TagMagic.exe.")},
+                        {heading: qsTr("GIFT"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, Shelf Order finds items out of call number order, Inspector shows everything on a tag without changing it, Tag Writer writes barcodes to new tags, and Staff Circ lets Koha check items in and out with the reader. All six use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
+                        {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the GIFT folder, next to GIFT.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to GIFT.exe.")},
                         {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
                         {heading: qsTr("Retagger"), title: true, body: qsTr("Retagger reads ITG 16, Tech Logic, 3M alphanumeric, Danish data model (ISO 28560-3) and plain text tags; Settings → Tag formats turns each one on or off and sets the barcode rules: length, an optional prefix and the check digit. Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
                         {heading: qsTr("Convert tags"), body: qsTr("Place one item on the reader (or hold the wand still on its tag) and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. Each tag is listed once: reading it again does nothing until you clear the list, except after a failure, which is tried again. If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Every result is saved in retag-log.csv in the data folder.")},
-                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory and Shelf Order need a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission. Tag Magic only reads from Koha, unless you turn on Last seen updates.")},
-                        {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. Tag Magic pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
-                        {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). Tag Magic saves every scan as it happens, so you can close it and carry on later.")},
+                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory and Shelf Order need a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission. GIFT only reads from Koha, unless you turn on Last seen updates.")},
+                        {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. GIFT pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
+                        {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). GIFT saves every scan as it happens, so you can close it and carry on later.")},
                         {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), items whose tag says on loan (security off) though Koha says they aren't checked out, and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
                         {heading: qsTr("Reports"), body: qsTr("Save reports (also offered when you end an inventory) saves three CSV files into a folder: the missing items, the problem items, and every scan with its result, oldest first. Their names start with the date, library and location. Export saves just the list you're looking at. Filters don't affect either.")},
-                        {heading: qsTr("Last seen in Koha"), body: qsTr("Settings → Inventory can update each scanned item's Last seen date in Koha, the one change Tag Magic ever makes there. Items are updated one at a time while you carry on scanning, and the inventory shows how many are done. The API key's staff user needs the edit_items permission. Koha's API erases an item's extra 952 subfields when it changes the item, so items with any are skipped, and the scanned report says why. If updates stop (no permission, no network), Try again carries on; scans made meanwhile wait their turn.")},
+                        {heading: qsTr("Last seen in Koha"), body: qsTr("Settings → Inventory can update each scanned item's Last seen date in Koha, the one change GIFT ever makes there. Items are updated one at a time while you carry on scanning, and the inventory shows how many are done. The API key's staff user needs the edit_items permission. Koha's API erases an item's extra 952 subfields when it changes the item, so items with any are skipped, and the scanned report says why. If updates stop (no permission, no network), Try again carries on; scans made meanwhile wait their turn.")},
                         {heading: qsTr("Shelf Order"), title: true, body: qsTr("Shelf Order checks that items stand in call number order. It has its own report: New shelf report pulls the call numbers of the shelves you're checking, with the same choices as an inventory. Then sweep the wand along the shelves, one tag after the next. Items in order tick; an item out of place buzzes and says where it belongs, between the call numbers around it. Nothing is written to the tags or to Koha.")},
                         {heading: qsTr("Sweeping"), body: qsTr("Tags the wand reads together, in the same moment, are taken to be in either order, so a quick sweep is fine. An item far ahead of its neighbours only shows as out of place once the next item along is read, so the card may point back at it. Items with the same call number are in order whichever way round they stand. Choose Sweeping right to left if call numbers go down the way you sweep. Start a New sweep for each run of shelves you scan in one go: going back to an earlier shelf without one makes everything after it look out of place.")},
                         {heading: qsTr("Inspector"), title: true, body: qsTr("Inspector reads a tag in full and changes nothing: the chip and its maker, the DSFID and AFI (security) bytes, every block with its lock state, and the fields of its data format with the bytes each one comes from. Each tag is read when it's placed on the reader; Read again (F5) reads the tags on the reader once more.")},
-                        {heading: qsTr("Share what's on a tag"), body: qsTr("Copy puts the selected tag's details on the clipboard as text; Save all (Ctrl+E) writes every tag read this session to a text file. Clear starts a new list. A tag in a format Tag Magic doesn't know shows any readable text it holds and its raw bytes, which is enough to work out the layout.")},
+                        {heading: qsTr("Share what's on a tag"), body: qsTr("Copy puts the selected tag's details on the clipboard as text; Save all (Ctrl+E) writes every tag read this session to a text file. Clear starts a new list. A tag in a format GIFT doesn't know shows any readable text it holds and its raw bytes, which is enough to work out the layout.")},
                         {heading: qsTr("Tag Writer"), title: true, body: qsTr("Tag Writer puts barcodes on new tags. Scan or type an item's barcode (Ctrl+B goes to the box; a USB barcode scanner works), then place the item's tag on the reader. The barcode is written in ISO 28560-2 format with DSFID 06 and the AFI for items in the library, read back to check it, and listed with a chime. Each barcode goes on one tag: the next tag waits for the next barcode. Barcodes must pass the barcode rules in Settings → Tag formats. Every result is saved in tag-writer-log.csv in the data folder.")},
                         {heading: qsTr("Tags that already hold data"), body: qsTr("A blank tag is written straight away. A tag that already holds data (another barcode, or an older format) is left alone: the card shows what it holds, and Overwrite writes the new barcode over it. Tag Writer only writes when a single tag is on the reader, so a barcode can't land on the wrong item in a stack.")},
                         {heading: qsTr("Koha lookup"), body: qsTr("Turn on Look up items in Koha to see each barcode's title and call number before its tag is written, and a warning when Koha doesn't know the barcode. It's off by default, because many libraries tag items before they're catalogued; the tag is written either way. It uses the Koha connection in Settings → Koha.")},
-                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1 to Alt+5   Open Retagger, Inventory, Shelf Order, Inspector or Tag Writer\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory or shelf report\nCtrl+B   Type a barcode (Inventory, Shelf Order, Tag Writer)\nCtrl+F   Filter the lists (Inventory, Shelf Order)\nCtrl+E   Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
+                        {heading: qsTr("Staff Circ"), title: true, body: qsTr("Staff Circ makes the reader the RFID pad of Koha's staff interface, through ByWater Solutions' Koha RFID plugin. You check items in and out in Koha as usual: Koha reads the barcodes of the items on the reader, and GIFT turns each item's security (AFI) off when Koha checks it out and on when Koha checks it in. On the reader lists the items on the reader with their security and, when Settings → Koha has an API key, whether Koha checked each one out or in. Keep Staff Circ open while you work in Koha; Koha only finds the reader while it is, and only reads it while Koha's page is showing.")},
+                        {heading: qsTr("Setting it up"), body: qsTr("Koha needs ByWater's RFID plugin (koha-plugin-rfid), installed in Administration → Plugins. Open Staff Circ, then open Check out or Check in in Koha, or reload it. The first time, Staff Circ asks whether the Koha site may use the reader: Allow it, then reload the page in Koha. The Koha staff address in Settings → Koha is allowed without asking. The browser may also ask whether the site may use apps or devices on this computer: allow that too. GIFT answers on this computer only (127.0.0.1, port 4039, where the plugin looks for MK Solutions' StaffStation), so close any other RFID staff program first.")},
+                        {heading: qsTr("Security"), body: qsTr("Checking in sets the AFI for items in the library and checking out the AFI for items on loan (Settings → ISO output); tags that still use 3M's values (D7 and DA) keep them. An item with several tags, such as a case and its disc, changes on all of them. A change that fails shows in red with a sound: that item's security is as it was, so fix it before the item leaves.")},
+                        {heading: qsTr("Koha's answer"), body: qsTr("Koha's plugin turns security off before Koha checks an item out, and checks the item out even when its security didn't change. So, a couple of seconds after each change, GIFT asks Koha's API (the key in Settings → Koha) whether the item really was checked out or in. Checked out and Checked in mean all is well. Not checked out, with a sound, means the item has no security but isn't on loan, for example because Koha refused the checkout: turn its security back on with Manual security toggle. Still checked out means Koha didn't check it in. Koha is asked again for half a minute while the item is on the reader, in case a checkout waits for you to confirm it. Without an API key, the list shows only what Koha asked for.")},
+                        {heading: qsTr("Manual security toggle"), body: qsTr("Manual security toggle opens a window for turning security on or off by hand, without checking anything in or out. While it's open, Koha can't see the reader: put the items on the reader, then use Turn on, Turn off, All on or All off. Items that were on the reader while the window was open stay hidden from Koha until you lift them off, so closing the window doesn't check them in or out.")},
+                        {heading: qsTr("Rewriting older tags"), body: qsTr("With Rewrite older tags on (it's off until you turn it on), Staff Circ rewrites ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as it reads them, before Koha sees their barcodes, the way Retagger does. Their security stays as it was until Koha changes it. A tag that can't be rewritten still circulates with its old data and is listed in orange. Rewrites are saved in retag-log.csv.")},
+                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1 to Alt+6   Open Retagger, Inventory, Shelf Order, Inspector, Tag Writer or Staff Circ\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory or shelf report\nCtrl+B   Type a barcode (Inventory, Shelf Order, Tag Writer)\nCtrl+F   Filter the lists (Inventory, Shelf Order)\nCtrl+E   Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
                     ]
                     delegate: ColumnLayout {
                         required property var modelData

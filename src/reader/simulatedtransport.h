@@ -51,7 +51,8 @@ public:
     // "iso", "blank", "locked" (ITG 16 with a locked block), "unknown", or
     // "sli" and "sli-locked": Tech Logic on an NXP ICODE SLI with "W_OK" in
     // its last block, the second with the Tech Logic blocks (3 and 4) locked.
-    static Tag makeTag(const QString &kind, int serial);
+    // A fictional tag of this kind; it holds `barcode` when one is given.
+    static Tag makeTag(const QString &kind, int serial, const QString &barcode = {});
 
 private:
     QByteArray handle(const feig::Frame &request);

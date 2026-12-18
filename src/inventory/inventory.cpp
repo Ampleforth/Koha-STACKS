@@ -375,7 +375,7 @@ void Inventory::pull(const QVariantMap &scopeMap) {
     setMessage({});
     setState(QStringLiteral("pulling"));
     if (m_demo) {
-        QTimer::singleShot(qEnvironmentVariableIsSet("TAGMAGIC_TEST") ? 0 : 600, this,
+        QTimer::singleShot(qEnvironmentVariableIsSet("GIFT_TEST") ? 0 : 600, this,
                            [this, scope] { useItems(demoItems(scope)); });
         return;
     }
@@ -415,7 +415,7 @@ void Inventory::useItems(const QList<Item> &items) {
     m_lastScan.clear();
     resetLastSeen();
     if (!saveReport())
-        setMessage(tr("The report couldn't be saved in %1, so it will be lost when Tag Magic closes.")
+        setMessage(tr("The report couldn't be saved in %1, so it will be lost when GIFT closes.")
                        .arg(QDir::toNativeSeparators(folder())));
     else
         setMessage(tr("Pulled %n item(s) from Koha.", nullptr, int(m_items.size())));
@@ -859,7 +859,7 @@ void Inventory::nextLastSeen() {
         m_seenCurrent = item;
         const QString when = withOffset(m_scans.at(m_scanOf.value(item)).time);
         if (m_demo)
-            QTimer::singleShot(qEnvironmentVariableIsSet("TAGMAGIC_TEST") ? 0 : 400, this, [this, item] {
+            QTimer::singleShot(qEnvironmentVariableIsSet("GIFT_TEST") ? 0 : 400, this, [this, item] {
                 if (m_seenCurrent == item)
                     recordLastSeen(std::exchange(m_seenCurrent, -1), {});
                 nextLastSeen();
