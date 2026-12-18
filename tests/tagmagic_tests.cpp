@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
@@ -437,6 +439,167 @@ private slots:
         QVERIFY(identify(encodeItg16(Barcode, 0x10), settings).problem.contains("turned off"));
     }
 
+    void danishDataModel() {
+        // Annex D's example.
+        QCOMPARE(danishCrc("RFID tag data model"), quint16(0x1AEE));
+        DecodeSettings settings;
+        const auto reverse = [](QByteArray bytes) {
+            for (int i = 0; i + 4 <= bytes.size(); i += 4)
+                std::reverse(bytes.begin() + i, bytes.begin() + i + 4);
+            return bytes;
+        };
+
+        // A 32-byte tag: a library code of 9 characters or fewer.
+        const QByteArray short32 = encodeDanish(Barcode, "DK", "710100").left(32);
+        Reading reading = identify(short32, settings);
+        QCOMPARE(reading.format, Format::Danish);
+        QCOMPARE(reading.itemId, Barcode);
+        QCOMPARE(reading.ownerInstitution, QString("DK-710100"));
+        QVERIFY(reading.problem.isEmpty());
+        QVERIFY(!mayNeedMoreBlocks(short32));
+
+        // An 11-character code: the CRC needs bytes 32-33.
+        const QByteArray full = encodeDanish(Barcode, "DE", "Hamburg1234") + QByteArray(2, '\0');
+        QVERIFY(!decodeDanish(full.left(32)));
+        QVERIFY(mayNeedMoreBlocks(full.left(32)));
+        QCOMPARE(decodeDanish(full)->owner(), QString("DE-Hamburg1234"));
+
+        // Blocks stored back to front, and both nibble orders of byte 0.
+        const auto backwards = decodeDanish(reverse(full));
+        QVERIFY(backwards);
+        QVERIFY(backwards->reversedBlocks);
+        QCOMPARE(backwards->itemId, Barcode);
+        QCOMPARE(decodeDanish(encodeDanish(Barcode, "DK", "1", 0x12))->itemId, Barcode);
+        QCOMPARE(decodeDanish(encodeDanish(Barcode, "DK", "1", 0x21))->itemId, Barcode);
+        QCOMPARE(identify(encodeDanish(Barcode, "DK", "1", 0x71), settings).itemId, Barcode);
+
+        // Part 2 of 3, and the details say so.
+        QVERIFY(identify(encodeDanish(Barcode, "DK", "1", 0x11, 3, 2), settings).detail.contains("part 2 of 3"));
+
+        // Patron cards are never items, whichever nibble order.
+        for (const quint8 patron : {quint8(0x18), quint8(0x81)}) {
+            const Reading card = identify(encodeDanish("1234567890", "DK", "1", patron), settings);
+            QCOMPARE(card.format, Format::Danish);
+            QVERIFY(card.itemId.isEmpty());
+            QVERIFY(card.problem.contains("patron card"));
+        }
+        // No item ID yet, an ID in an extension block, a non-ISIL library code.
+        QVERIFY(identify(encodeDanish({}, "DK", "1", 0x10), settings).problem.contains("no item ID"));
+        QByteArray extension = encodeDanish(QString(QChar(1)), "DK", "1");
+        QVERIFY(identify(extension, settings).problem.contains("extension"));
+        QCOMPARE(decodeDanish(encodeDanish(Barcode, "DK", QString(QChar(3)) + "LOCAL"))->owner(), QString("DK-LOCAL"));
+
+        // A wrong CRC, or parts that make no sense, isn't Danish.
+        QByteArray damaged = short32;
+        damaged[5] = 'X';
+        QVERIFY(!decodeDanish(damaged));
+        QVERIFY(!decodeDanish(encodeDanish(Barcode, "DK", "1", 0x11, 0, 0)));
+        QVERIFY(!decodeDanish(encodeDanish(Barcode, "DK", "1", 0x11, 1, 2)));
+
+        settings.danish = false;
+        QVERIFY(identify(short32, settings).problem.contains("turned off"));
+    }
+
+    void threeMAlphanumeric() {
+        DecodeSettings settings;
+        Reading reading = identify(encodeThreeM(Barcode), settings);
+        QCOMPARE(reading.format, Format::ThreeM);
+        QCOMPARE(reading.itemId, Barcode);
+        QVERIFY(reading.problem.isEmpty());
+        QVERIFY(reading.detail.contains("book"));
+
+        // Item 2 of 3 in a set; a 12-bit branch and 20-bit library number.
+        QByteArray set = encodeThreeM(Barcode, 2, 3, 9);
+        set[20] = char(0x12);
+        set[21] = char(0x34);
+        set[22] = char(0x56);
+        set[23] = char(0x78);
+        const auto decoded = decodeThreeM(set);
+        QVERIFY(decoded);
+        QCOMPARE(decoded->itemInSet, 2);
+        QCOMPARE(decoded->setSize, 3);
+        QCOMPARE(decoded->branch, 0x123);
+        QCOMPARE(decoded->library, 0x45678);
+        QVERIFY(identify(set, settings).detail.contains("item 2 of 3"));
+        // Tools that leave the set out write 00.
+        QCOMPARE(decodeThreeM(encodeThreeM(Barcode, 0, 0))->setSize, 1);
+
+        // Without a checksum the layout must be exact.
+        QByteArray noisy = encodeThreeM("31234");
+        noisy[12] = 'Z'; // text after the terminating zero
+        QVERIFY(!decodeThreeM(noisy));
+        QVERIFY(!decodeThreeM(encodeThreeM(Barcode, 3, 2)));
+        QByteArray notZero = encodeThreeM(Barcode);
+        notZero[2] = 1;
+        QVERIFY(!decodeThreeM(notZero));
+
+        // 3M's factory blank.
+        QByteArray blank(24, '\x55');
+        blank += QByteArray(8, '\0');
+        QCOMPARE(identify(blank, settings).format, Format::Blank);
+
+        settings.threeM = false;
+        QVERIFY(identify(encodeThreeM(Barcode), settings).problem.contains("turned off"));
+    }
+
+    void plainTextIds() {
+        DecodeSettings settings;
+        QByteArray text = Barcode.toLatin1();
+        text.resize(32, '\0');
+        const Reading reading = identify(text, settings);
+        QCOMPARE(reading.format, Format::PlainText);
+        QCOMPARE(reading.itemId, Barcode);
+        QVERIFY(reading.problem.isEmpty());
+
+        // Text that breaks the barcode rules isn't taken as an item ID.
+        QByteArray wrong = QByteArray("ABCDEFG");
+        wrong.resize(32, '\0');
+        QCOMPARE(identify(wrong, settings).format, Format::Unknown);
+        settings.rules = {0, {}, false};
+        QCOMPARE(identify(wrong, settings).itemId, QString("ABCDEFG"));
+        // Too short, unterminated or not letters and digits.
+        QVERIFY(!decodePlainText(QByteArray("AB1\0", 4)));
+        QVERIFY(!decodePlainText(QByteArray(32, 'A')));
+        QVERIFY(!decodePlainText(QByteArray("12 34 56\0", 9)));
+
+        settings = {};
+        settings.plainText = false;
+        QVERIFY(identify(text, settings).problem.contains("turned off"));
+    }
+
+    // Every format's tags are read as that format and nothing else.
+    void formatsDontOverlap() {
+        const DecodeSettings settings;
+        QByteArray text = Barcode.toLatin1();
+        text.resize(32, '\0');
+        const QList<QPair<QByteArray, Format>> samples{
+            {encodeDanish(Barcode, "DK", "710100").left(32), Format::Danish},
+            {encodeDanish(Barcode, "US", "TAGMAGIC123"), Format::Danish},
+            {encodeIso28560(Barcode, {}) + QByteArray(24, '\0'), Format::Iso28560},
+            {encodeIso28560(Barcode, "US-TM") + QByteArray(24, '\0'), Format::Iso28560},
+            {encodeThreeM(Barcode), Format::ThreeM},
+            {encodeItg16(Barcode, 0x00), Format::Itg16},
+            {encodeItg16(Barcode, 0x10), Format::Itg16},
+            {encodeItg16(Barcode, 0x16), Format::Itg16},
+            {encodeTechLogic(Barcode, false, true), Format::TechLogic},
+            {encodeTechLogic(Barcode, true, false), Format::TechLogic},
+            {text, Format::PlainText},
+        };
+        for (const auto &[memory, format] : samples) {
+            const Reading reading = identify(memory, settings);
+            QCOMPARE(reading.format, format);
+            QCOMPARE(reading.itemId, Barcode);
+        }
+        // Many barcodes in each legacy layout: none passes as Danish.
+        for (int serial = 0; serial < 3000; ++serial) {
+            const QString body = QString("3999900%1").arg(serial * 331 % 1000000, 6, 10, QChar('0'));
+            const QString barcode = body + checkDigitFor(body);
+            for (const QByteArray &memory : {encodeItg16(barcode, 0x10), encodeThreeM(barcode),
+                                             encodeTechLogic(barcode, false, true), encodeIso28560(barcode, {}) + QByteArray(24, '\0')})
+                QVERIFY2(!decodeDanish(memory), qPrintable(barcode));
+        }
+    }
+
     void readerBlockOrder() {
         SimulatedTransport transport;
         QVERIFY(transport.open(nullptr));
@@ -506,6 +669,48 @@ private slots:
             sim->addTag(tag);
             QCOMPARE(pollForResult(station), QVariantMap());
         }
+    }
+
+    void stationConvertsOtherFormats() {
+        for (const QString kind : {"danish", "danish-long", "3m", "text"}) {
+            Station station;
+            station.configure(simulatorSettings());
+            auto *sim = station.simulator();
+            sim->addTag(SimulatedTransport::makeTag(kind, 11));
+            const QString expected = *decodeItg16(SimulatedTransport::makeTag("itg16", 11).memory, {0x00, 0x10});
+            const QVariantMap result = pollForResult(station);
+            QCOMPARE(result.value("outcome").toString(), QString("converted"));
+            QCOMPARE(result.value("itemId").toString(), expected);
+            const auto tag = sim->tags().first();
+            QCOMPARE(tag.dsfid, IsoDsfid);
+            QCOMPARE(decodeIso28560(tag.memory)->itemId, expected);
+            // The old data is gone, including block 8 of the long Danish block.
+            QVERIFY(!decodeDanish(tag.memory));
+            QCOMPARE(tag.memory.mid(32, 4), QByteArray(4, '\0'));
+        }
+
+        // 3M security carries over with "keep": D7 secured, DA checked out.
+        for (const auto &[afi, expected] : {QPair<quint8, quint8>{0xD7, 0x07}, QPair<quint8, quint8>{0xDA, 0xC2}}) {
+            Station station;
+            station.configure(simulatorSettings({{"afiMode", "keep"}}));
+            auto tag = SimulatedTransport::makeTag("3m", 12);
+            tag.afi = afi;
+            station.simulator()->addTag(tag);
+            QCOMPARE(pollForResult(station).value("outcome").toString(), QString("converted"));
+            QCOMPARE(station.simulator()->tags().first().afi, expected);
+        }
+
+        // Inventory reads them too, and a patron card is not an item.
+        Station station;
+        station.configure(simulatorSettings({{"task", "inventory"}}));
+        station.simulator()->addTag(SimulatedTransport::makeTag("danish-long", 13));
+        QCOMPARE(pollForResult(station).value("outcome").toString(), QString("scanned"));
+        auto card = SimulatedTransport::makeTag("blank", 14);
+        card.memory.replace(0, 34, encodeDanish("1234567890", "DK", "1", 0x18));
+        station.simulator()->addTag(card);
+        const QVariantMap patron = pollForResult(station);
+        QCOMPARE(patron.value("outcome").toString(), QString("unreadable"));
+        QVERIFY(patron.value("message").toString().contains("patron card"));
     }
 
     void stationWritesOwnerAndAfi() {

@@ -5,12 +5,13 @@
 #include <QString>
 #include <optional>
 
-// The legacy library tag layouts Tag Magic reads (ITG 16 and Tech Logic Item)
-// and ISO 28560-2, the layout it writes. Memory is always in tag order: byte 0
-// is the first byte of block 0 as ISO 15693 numbers it.
+// The library tag layouts Tag Magic reads (the Danish data model and ISO
+// 28560-3, 3M alphanumeric, ITG 16, Tech Logic Item and plain text) and ISO
+// 28560-2, the layout it writes. Memory is always in tag order: byte 0 is the
+// first byte of block 0 as ISO 15693 numbers it.
 namespace tags {
 
-enum class Format { Unknown, Blank, Iso28560, Itg16, TechLogic };
+enum class Format { Unknown, Blank, Iso28560, Itg16, TechLogic, Danish, ThreeM, PlainText };
 QString formatName(Format format);
 QString formatKey(Format format);
 
@@ -30,6 +31,9 @@ enum class TechLogicLayout { Auto, SixAndHalfBytes, SevenBytes };
 enum class FinalCharacter { Auto, On, Off };
 
 struct DecodeSettings {
+    bool danish = true;
+    bool threeM = true;
+    bool plainText = true;
     bool itg16 = true;
     QList<int> itgHeaders{0x00, 0x10, 0x16};
     bool techLogic = true;
@@ -41,12 +45,63 @@ struct DecodeSettings {
 struct Reading {
     Format format = Format::Unknown;
     QString itemId;
-    QString ownerInstitution; // ISO 28560-2 tags only
+    QString ownerInstitution; // ISO 28560-2 and Danish tags
     QString detail;           // how the tag was decoded
     QString problem;          // why it can't be converted; empty when it can
 };
 
 Reading identify(const QByteArray &memory, const DecodeSettings &settings);
+
+// Danish data model ("RFID Data model for libraries", Danish Standards, 2005),
+// the source of ISO 28560-3's basic block: byte 0 holds the version and the
+// type of usage (vendors disagree on which nibble is which), then the number
+// of parts and this part's number, the primary item ID in bytes 3-18, a CRC in
+// bytes 19-20, the owner library's country in 21-22 and its code in 23-33
+// (23-31 on 32-byte tags). The CRC makes a match certain, so both nibble
+// orders and blocks stored back to front (as some vendors write them) are
+// accepted.
+struct DanishTag {
+    QString itemId;          // empty when the tag has none yet
+    quint8 versionUsage = 0; // byte 0 as stored
+    int parts = 1;
+    int partNumber = 1;
+    QString country;
+    QString library;         // owner library code, without the country
+    bool itemIdInExtension = false;
+    bool reversedBlocks = false;
+    bool patronCard() const { return versionUsage == 0x18 || versionUsage == 0x81; }
+    bool discarded() const { return versionUsage == 0x17 || versionUsage == 0x71; }
+    QString owner() const; // "DK-710100", or the library code alone
+};
+quint16 danishCrc(const QByteArray &bytes);
+std::optional<DanishTag> decodeDanish(const QByteArray &memory);
+// 34 bytes; the last two are zero when the library code fits a 32-byte tag.
+QByteArray encodeDanish(const QString &itemId, const QString &country, const QString &library, quint8 versionUsage = 0x11,
+                        int parts = 1, int partNumber = 1);
+// Eight blocks read and they look like a Danish basic block whose CRC needs
+// bytes 32-33: read one more block before deciding.
+bool mayNeedMoreBlocks(const QByteArray &memory);
+
+// 3M alphanumeric, as Biblio::RFID::RFID501 documents it: byte 0 is 04, byte 1
+// this item's number in its set (high nibble) and the set's size (low), byte
+// 2 is 00, byte 3 the item type, bytes 4-19 the item ID as text, then a 12-bit
+// branch and a 20-bit library number. 3M's factory blank is 55 in bytes 0-23.
+struct ThreeMTag {
+    QString itemId;
+    int itemInSet = 1;
+    int setSize = 1;
+    int itemType = 0;
+    int branch = 0;
+    int library = 0;
+};
+std::optional<ThreeMTag> decodeThreeM(const QByteArray &memory);
+QByteArray encodeThreeM(const QString &itemId, int itemInSet = 1, int setSize = 1, int itemType = 1);
+bool isThreeMBlank(const QByteArray &memory);
+QString threeMItemType(int type);
+
+// Plain text: the item ID as ASCII letters and digits from byte 0, ended by a
+// zero byte. Only accepted when it matches the barcode rules.
+std::optional<QString> decodePlainText(const QByteArray &memory);
 
 // ITG 16: header byte 0, item ID as ASCII in bytes 4-19.
 std::optional<QString> decodeItg16(const QByteArray &memory, const QList<int> &headers);

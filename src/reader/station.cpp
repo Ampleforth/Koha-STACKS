@@ -44,6 +44,9 @@ StationSettings StationSettings::fromMap(const QVariantMap &map) {
     s.reverseBlockBytes = map.value("reverseBlockBytes", s.reverseBlockBytes).toBool();
     s.task = map.value("task", s.task).toString() == u"inventory" ? QStringLiteral("inventory") : QStringLiteral("retag");
     s.writeTags = map.value("writeTags", s.writeTags).toBool();
+    s.decode.danish = map.value("danish", true).toBool();
+    s.decode.threeM = map.value("threeM", true).toBool();
+    s.decode.plainText = map.value("plainText", true).toBool();
     s.decode.itg16 = map.value("itg16", true).toBool();
     QList<int> headers;
     for (const QString &part : map.value("itgHeaders", "00, 10, 16").toString().split(u',', Qt::SkipEmptyParts)) {
@@ -83,7 +86,8 @@ bool sameConversion(const StationSettings &a, const StationSettings &b) {
     const tags::DecodeSettings &y = b.decode;
     return a.writeTags == b.writeTags && a.reverseBlockBytes == b.reverseBlockBytes
         && a.ownerInstitution == b.ownerInstitution && a.afiMode == b.afiMode && a.afiSecured == b.afiSecured
-        && a.afiLoan == b.afiLoan && x.itg16 == y.itg16 && x.itgHeaders == y.itgHeaders && x.techLogic == y.techLogic
+        && a.afiLoan == b.afiLoan && x.danish == y.danish && x.threeM == y.threeM && x.plainText == y.plainText
+        && x.itg16 == y.itg16 && x.itgHeaders == y.itgHeaders && x.techLogic == y.techLogic
         && x.techLogicLayout == y.techLogicLayout && x.finalCharacter == y.finalCharacter
         && x.rules.length == y.rules.length && x.rules.prefix == y.rules.prefix
         && x.rules.checkDigit == y.rules.checkDigit;
@@ -481,13 +485,14 @@ QVariantMap Station::scan(const FeigReader::InventoryTag &tag) {
                        {"detail", QString()}};
     emit phaseChanged(QStringLiteral("reading"), uidText);
     FeigReader::Error error;
-    const auto blocks = m_reader->readBlocks(tag.uid, 0, BlocksToRead, &error);
+    auto blocks = m_reader->readBlocks(tag.uid, 0, BlocksToRead, &error);
     if (!blocks) {
         result.insert(error.lost ? "lost" : "retry", true);
         result.insert("outcome", QStringLiteral("failed"));
         result.insert("message", error.lost ? error.text : tr("Couldn't read the tag: %1.").arg(error.text));
         return result;
     }
+    Converter::readMoreIfNeeded(*m_reader, tag.uid, *blocks);
     const tags::Reading reading = tags::identify(blocks->data, m_settings.decode);
     result.insert("from", tags::formatKey(reading.format));
     result.insert("fromName", tags::formatName(reading.format));

@@ -20,12 +20,24 @@ quint8 Converter::targetAfi(const StationSettings &settings, std::optional<quint
     if (settings.afiMode == u"loan")
         return settings.afiLoan;
     if (settings.afiMode == u"keep" && current) {
-        // Checked-out values of the legacy and ISO data models.
-        static const QList<quint8> onLoan{0x9D, 0xC2, 0x91, 0xD7};
+        // Checked-out values of the legacy and ISO data models. 3M uses DA for
+        // checked out and D7 for secured (Biblio::RFID::RFID501).
+        static const QList<quint8> onLoan{0x9D, 0xC2, 0x91, 0xDA};
         if (onLoan.contains(*current) || *current == settings.afiLoan)
             return settings.afiLoan;
     }
     return settings.afiSecured;
+}
+
+void Converter::readMoreIfNeeded(FeigReader &reader, const QByteArray &uid, FeigReader::Blocks &blocks) {
+    if (!tags::mayNeedMoreBlocks(blocks.data))
+        return;
+    // A tag with only eight blocks refuses, and the 32 bytes are all there is.
+    FeigReader::Error ignored;
+    if (const auto more = reader.readBlocks(uid, int(blocks.locked.size()), 1, &ignored)) {
+        blocks.data += more->data;
+        blocks.locked += more->locked;
+    }
 }
 
 QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTag &tag, const StationSettings &settings,
@@ -56,6 +68,7 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
     auto blocks = reader.readBlocks(tag.uid, 0, BlocksToRead, &error);
     if (!blocks)
         return readerFailure(error, tr("Couldn't read the tag: %1."));
+    readMoreIfNeeded(reader, tag.uid, *blocks);
     FeigReader::Error infoError;
     const auto info = reader.systemInfo(tag.uid, &infoError);
     if (!info && infoError.lost)

@@ -3,6 +3,8 @@
 #include <QCoreApplication>
 #include <QSet>
 
+#include <algorithm>
+
 namespace tags {
 
 namespace {
@@ -79,6 +81,52 @@ bool allZero(const QByteArray &bytes) {
         if (c)
             return false;
     return true;
+}
+
+// Each 4-byte block's bytes in the opposite order.
+QByteArray reversedBlocks(const QByteArray &bytes) {
+    QByteArray out = bytes.left(bytes.size() / 4 * 4);
+    for (int i = 0; i + 4 <= out.size(); i += 4)
+        std::reverse(out.begin() + i, out.begin() + i + 4);
+    return out;
+}
+
+// A fixed-width text field: everything before the first zero byte.
+QByteArray beforeZero(const QByteArray &field) {
+    const auto end = field.indexOf('\0');
+    return end >= 0 ? field.left(end) : field;
+}
+
+bool printableAscii(const QByteArray &text) {
+    for (const char c : text)
+        if (quint8(c) < 0x20 || quint8(c) > 0x7e)
+            return false;
+    return true;
+}
+
+bool printableText(const QString &text) {
+    for (const QChar c : text)
+        if (c.category() == QChar::Other_Control || c.isNonCharacter() || c == QChar::ReplacementCharacter)
+            return false;
+    return true;
+}
+
+// The Danish basic block's fixed fields look right: a version nibble of 1
+// (either nibble, as vendors differ) with a known type of usage, at least one
+// part, a part number within the parts, and a country of two capital letters
+// (or none). ITG 16, Tech Logic and 3M tags all fail this.
+bool plausibleDanishHeader(const QByteArray &block, bool needCountry) {
+    const int high = quint8(block[0]) >> 4;
+    const int low = quint8(block[0]) & 0x0f;
+    if (!((high == 1 && low <= 9) || (low == 1 && high <= 9)))
+        return false;
+    const int parts = quint8(block[1]);
+    const int part = quint8(block[2]);
+    if (parts < 1 || part > parts)
+        return false;
+    const auto letter = [](char c) { return c >= 'A' && c <= 'Z'; };
+    const bool country = letter(block[21]) && letter(block[22]);
+    return country || (!needCountry && block[21] == 0 && block[22] == 0);
 }
 
 // Tech Logic final characters: 1-10 digits, 11-36 letters, then $ % + - . /
@@ -173,6 +221,9 @@ QString hex(const QByteArray &bytes, const QString &separator) {
 QString formatName(Format format) {
     switch (format) {
     case Format::Iso28560: return tr("ISO 28560-2");
+    case Format::Danish: return tr("Danish");
+    case Format::ThreeM: return tr("3M");
+    case Format::PlainText: return tr("Plain text");
     case Format::Itg16: return tr("ITG 16");
     case Format::TechLogic: return tr("Tech Logic");
     case Format::Blank: return tr("Blank");
@@ -184,6 +235,9 @@ QString formatName(Format format) {
 QString formatKey(Format format) {
     switch (format) {
     case Format::Iso28560: return QStringLiteral("iso");
+    case Format::Danish: return QStringLiteral("danish");
+    case Format::ThreeM: return QStringLiteral("3m");
+    case Format::PlainText: return QStringLiteral("text");
     case Format::Itg16: return QStringLiteral("itg16");
     case Format::TechLogic: return QStringLiteral("techlogic");
     case Format::Blank: return QStringLiteral("blank");
@@ -227,6 +281,167 @@ QString barcodeProblem(const QString &barcode, const BarcodeRules &rules) {
     if (rules.checkDigit && !checkDigitValid(barcode))
         return tr("Item ID %1 fails the check digit.").arg(barcode);
     return {};
+}
+
+QString DanishTag::owner() const {
+    if (library.isEmpty())
+        return country;
+    return country.isEmpty() ? library : country + u'-' + library;
+}
+
+// CRC-16 with polynomial x^16 + x^12 + x^5 + 1, starting at FFFF, as the
+// Danish data model's Annex D computes it.
+quint16 danishCrc(const QByteArray &bytes) {
+    quint16 crc = 0xffff;
+    for (const char byte : bytes) {
+        crc ^= quint16(quint8(byte)) << 8;
+        for (int bit = 0; bit < 8; ++bit)
+            crc = (crc & 0x8000) ? quint16((crc << 1) ^ 0x1021) : quint16(crc << 1);
+    }
+    return crc;
+}
+
+std::optional<DanishTag> decodeDanish(const QByteArray &memory) {
+    if (memory.size() < 32)
+        return std::nullopt;
+    for (const bool reversed : {false, true}) {
+        const QByteArray bytes = reversed ? reversedBlocks(memory) : memory;
+        // The CRC covers 34 bytes; a 32-byte tag counts the last two as zero.
+        QList<QByteArray> blocks;
+        if (bytes.size() >= 34)
+            blocks.append(bytes.left(34));
+        blocks.append(bytes.left(32) + QByteArray(2, '\0'));
+        for (const QByteArray &block : blocks) {
+            const quint16 stored = quint16(quint8(block[19]) | quint8(block[20]) << 8);
+            if (danishCrc(block.left(19) + block.mid(21)) != stored || !plausibleDanishHeader(block, false))
+                continue;
+            DanishTag tag;
+            tag.versionUsage = quint8(block[0]);
+            tag.parts = quint8(block[1]);
+            tag.partNumber = quint8(block[2]);
+            tag.reversedBlocks = reversed;
+            const QByteArray id = block.mid(3, 16);
+            if (id[0] == 1) {
+                tag.itemIdInExtension = true;
+            } else {
+                const QString text = QString::fromUtf8(beforeZero(id)).trimmed();
+                if (!printableText(text))
+                    return std::nullopt;
+                tag.itemId = text;
+            }
+            tag.country = QString::fromLatin1(beforeZero(block.mid(21, 2)));
+            QByteArray library = beforeZero(block.mid(23, 11));
+            // 01: the code is in an extension block; 02 and 03: a national or
+            // local code rather than an ISIL.
+            if (!library.isEmpty() && quint8(library[0]) <= 3)
+                library = library[0] == 1 ? QByteArray() : library.mid(1);
+            tag.library = QString::fromUtf8(library).trimmed();
+            if (!printableText(tag.library))
+                tag.library.clear();
+            return tag;
+        }
+    }
+    return std::nullopt;
+}
+
+QByteArray encodeDanish(const QString &itemId, const QString &country, const QString &library, quint8 versionUsage,
+                        int parts, int partNumber) {
+    QByteArray block(34, '\0');
+    block[0] = char(versionUsage);
+    block[1] = char(parts);
+    block[2] = char(partNumber);
+    const QByteArray id = itemId.toUtf8().left(16);
+    block.replace(3, id.size(), id);
+    const QByteArray land = country.toLatin1().left(2);
+    block.replace(21, land.size(), land);
+    const QByteArray code = library.toUtf8().left(11);
+    block.replace(23, code.size(), code);
+    const quint16 crc = danishCrc(block.left(19) + block.mid(21));
+    block[19] = char(crc & 0xff);
+    block[20] = char(crc >> 8);
+    return block;
+}
+
+bool mayNeedMoreBlocks(const QByteArray &memory) {
+    if (memory.size() != 32 || decodeDanish(memory))
+        return false;
+    for (const bool reversed : {false, true})
+        if (plausibleDanishHeader(reversed ? reversedBlocks(memory) : memory, true))
+            return true;
+    return false;
+}
+
+std::optional<ThreeMTag> decodeThreeM(const QByteArray &memory) {
+    if (memory.size() < 24 || quint8(memory[0]) != 0x04 || memory[2] != 0)
+        return std::nullopt;
+    ThreeMTag tag;
+    tag.itemInSet = quint8(memory[1]) >> 4;
+    tag.setSize = quint8(memory[1]) & 0x0f;
+    // 1 of 1 and so on; tools that leave the set out write 00.
+    const bool noSet = tag.itemInSet == 0 && tag.setSize == 0;
+    if (!noSet && (tag.itemInSet < 1 || tag.itemInSet > tag.setSize))
+        return std::nullopt;
+    if (noSet)
+        tag.itemInSet = tag.setSize = 1;
+    tag.itemType = quint8(memory[3]);
+    // No checksum, so the text must be clean: printable, then only zeros.
+    const QByteArray field = memory.mid(4, 16);
+    const QByteArray text = beforeZero(field);
+    if (!printableAscii(text) || !allZero(field.mid(text.size())))
+        return std::nullopt;
+    tag.itemId = QString::fromLatin1(text).trimmed();
+    if (tag.itemId.isEmpty())
+        return std::nullopt;
+    const quint32 word = quint32(quint8(memory[20])) << 24 | quint32(quint8(memory[21])) << 16
+                       | quint32(quint8(memory[22])) << 8 | quint8(memory[23]);
+    tag.branch = int(word >> 20);
+    tag.library = int(word & 0xfffff);
+    return tag;
+}
+
+QByteArray encodeThreeM(const QString &itemId, int itemInSet, int setSize, int itemType) {
+    QByteArray memory(32, '\0');
+    memory[0] = 0x04;
+    memory[1] = char((itemInSet & 0x0f) << 4 | (setSize & 0x0f));
+    memory[3] = char(itemType);
+    const QByteArray text = itemId.toLatin1().left(16);
+    memory.replace(4, text.size(), text);
+    return memory;
+}
+
+bool isThreeMBlank(const QByteArray &memory) {
+    return memory.size() >= 24 && memory.left(24) == QByteArray(24, '\x55');
+}
+
+QString threeMItemType(int type) {
+    switch (type) {
+    case 0: return tr("other");
+    case 1: return tr("book");
+    case 2: return tr("magazine");
+    case 3: return tr("bound journal");
+    case 4: return tr("audio tape");
+    case 5: return tr("video");
+    case 6: return tr("CD or CD-ROM");
+    case 7: return tr("diskette");
+    case 8: return tr("book with diskette");
+    case 9: return tr("book with CD");
+    case 13: return tr("book with audio tape");
+    default: return tr("type %1").arg(type);
+    }
+}
+
+std::optional<QString> decodePlainText(const QByteArray &memory) {
+    const auto end = memory.indexOf('\0');
+    if (end < 4 || end > 32)
+        return std::nullopt;
+    const auto alnum = [](char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); };
+    const QByteArray text = memory.left(end);
+    if (!alnum(text[0]))
+        return std::nullopt;
+    for (const char c : text)
+        if (!alnum(c) && c != '-' && c != '.')
+            return std::nullopt;
+    return QString::fromLatin1(text);
 }
 
 std::optional<QString> decodeItg16(const QByteArray &memory, const QList<int> &headers) {
@@ -636,10 +851,38 @@ std::optional<IsoTag> decodeIso28560(const QByteArray &memory, QString *error) {
 
 Reading identify(const QByteArray &memory, const DecodeSettings &settings) {
     Reading reading;
-    if (allZero(memory)) {
+    if (allZero(memory) || isThreeMBlank(memory)) {
         reading.format = Format::Blank;
-        reading.detail = tr("All bytes read are zero.");
+        reading.detail = allZero(memory) ? tr("All bytes read are zero.") : tr("3M factory blank (55 in every byte).");
         reading.problem = tr("The tag is blank, so there's nothing to convert.");
+        return reading;
+    }
+    // Before ISO 28560-2: a Danish block can start like ISO data, and its CRC
+    // makes the match certain.
+    if (const auto danish = decodeDanish(memory)) {
+        reading.format = Format::Danish;
+        reading.itemId = danish->itemId;
+        reading.ownerInstitution = danish->owner();
+        QStringList notes{tr("Danish data model / ISO 28560-3")};
+        if (!danish->owner().isEmpty())
+            notes << tr("owner %1").arg(danish->owner());
+        if (danish->parts > 1)
+            notes << tr("part %1 of %2").arg(danish->partNumber).arg(danish->parts);
+        if (danish->reversedBlocks)
+            notes << tr("blocks stored back to front");
+        reading.detail = notes.join(QStringLiteral(", "));
+        if (danish->patronCard()) {
+            reading.itemId.clear();
+            reading.problem = tr("This is a patron card, not an item.");
+        } else if (!settings.danish) {
+            reading.problem = tr("Danish data model conversion is turned off in Settings.");
+        } else if (danish->itemIdInExtension) {
+            reading.problem = tr("The item ID is in an extension block, which Tag Magic doesn't read.");
+        } else if (danish->itemId.isEmpty()) {
+            reading.problem = tr("The tag has no item ID yet.");
+        } else {
+            reading.problem = barcodeProblem(danish->itemId, settings.rules);
+        }
         return reading;
     }
     if (const auto iso = decodeIso28560(memory)) {
@@ -649,6 +892,19 @@ Reading identify(const QByteArray &memory, const DecodeSettings &settings) {
         reading.detail = iso->ownerInstitution.isEmpty()
             ? tr("ISO 28560-2")
             : tr("ISO 28560-2, owner institution %1").arg(iso->ownerInstitution);
+        return reading;
+    }
+    if (const auto threeM = decodeThreeM(memory)) {
+        reading.format = Format::ThreeM;
+        reading.itemId = threeM->itemId;
+        QStringList notes{tr("3M alphanumeric, %1").arg(threeMItemType(threeM->itemType))};
+        if (threeM->setSize > 1)
+            notes << tr("item %1 of %2").arg(threeM->itemInSet).arg(threeM->setSize);
+        if (threeM->library || threeM->branch)
+            notes << tr("library %1, branch %2").arg(threeM->library).arg(threeM->branch);
+        reading.detail = notes.join(QStringLiteral(", "));
+        reading.problem = settings.threeM ? barcodeProblem(threeM->itemId, settings.rules)
+                                          : tr("3M conversion is turned off in Settings.");
         return reading;
     }
     if (const auto id = decodeItg16(memory, settings.itgHeaders)) {
@@ -715,9 +971,20 @@ Reading identify(const QByteArray &memory, const DecodeSettings &settings) {
         return reading;
     }
 
+    // Last: the weakest sign, so only an ID that passes the barcode rules
+    // counts; anything else stays unknown.
+    if (const auto text = decodePlainText(memory); text && barcodeProblem(*text, settings.rules).isEmpty()) {
+        reading.format = Format::PlainText;
+        reading.itemId = *text;
+        reading.detail = tr("Plain text item ID from byte 0");
+        if (!settings.plainText)
+            reading.problem = tr("Plain text conversion is turned off in Settings.");
+        return reading;
+    }
+
     reading.format = Format::Unknown;
     reading.detail = tr("First bytes: %1").arg(hex(memory.left(20)));
-    reading.problem = tr("The tag data isn't ITG 16, Tech Logic or ISO 28560-2.");
+    reading.problem = tr("Tag Magic doesn't recognize this tag's data format.");
     return reading;
 }
 

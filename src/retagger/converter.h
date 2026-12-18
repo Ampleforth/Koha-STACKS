@@ -27,6 +27,10 @@ public:
     QVariantMap convert(FeigReader &reader, const FeigReader::InventoryTag &tag, const StationSettings &settings,
                         const PhaseCallback &phase);
 
+    // Danish tags keep the end of the owner library past the first eight
+    // blocks: read one more when the first 32 bytes look like one.
+    static void readMoreIfNeeded(FeigReader &reader, const QByteArray &uid, FeigReader::Blocks &blocks);
+
 private:
     static quint8 targetAfi(const StationSettings &settings, std::optional<quint8> current);
 

@@ -50,6 +50,18 @@ SimulatedTransport::Tag SimulatedTransport::makeTag(const QString &kind, int ser
         memory = tags::encodeIso28560(barcode, {});
         tag.dsfid = tags::IsoDsfid;
         tag.afi = 0x07;
+    } else if (kind == u"danish") {
+        memory = tags::encodeDanish(barcode, QStringLiteral("US"), QStringLiteral("TAGMAGIC"));
+        tag.afi = 0x07;
+    } else if (kind == u"danish-long") {
+        // An owner library code too long for 32 bytes: the CRC needs block 8.
+        memory = tags::encodeDanish(barcode, QStringLiteral("US"), QStringLiteral("TAGMAGIC123"));
+        tag.afi = 0x07;
+    } else if (kind == u"3m") {
+        memory = tags::encodeThreeM(barcode);
+        tag.afi = 0xD7;
+    } else if (kind == u"text") {
+        memory = barcode.toLatin1();
     } else if (kind == u"unknown") {
         memory = QByteArray::fromHex("A55A0F1E2D3C4B5A69788796A5B4C3D2E1F00112");
     }

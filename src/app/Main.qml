@@ -76,6 +76,8 @@ ApplicationWindow {
         switch (key) {
         case "itg16": return colors.fields[1]
         case "techlogic": return colors.edit
+        case "danish": return colors.copy
+        case "3m": return foregroundColor
         case "iso": return selectionColor
         case "interrupted": return warningColor
         default: return secondaryColor
@@ -217,6 +219,9 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+4"; enabled: win.retagSimulator; onActivated: win.simulate("blank") }
     Shortcut { sequence: "Ctrl+5"; enabled: win.retagSimulator; onActivated: win.simulate("locked") }
     Shortcut { sequence: "Ctrl+6"; enabled: win.retagSimulator; onActivated: win.simulate("unknown") }
+    Shortcut { sequence: "Ctrl+7"; enabled: win.retagSimulator; onActivated: win.simulate("danish") }
+    Shortcut { sequence: "Ctrl+8"; enabled: win.retagSimulator; onActivated: win.simulate("3m") }
+    Shortcut { sequence: "Ctrl+9"; enabled: win.retagSimulator; onActivated: win.simulate("text") }
     readonly property bool scanSimulator: backend.simulator && backend.page === "inventory" && inv.state === "ready"
     Shortcut { sequence: "Ctrl+1"; enabled: win.scanSimulator; onActivated: win.simulateScan("shelf") }
     Shortcut { sequence: "Ctrl+2"; enabled: win.scanSimulator; onActivated: win.simulateScan("problem") }
@@ -600,7 +605,7 @@ ApplicationWindow {
                             objectName: "openRetagger"
                             text: qsTr("Retagger")
                             iconSource: "qrc:/retagger.svg"
-                            description: qsTr("Rewrite ITG 16 and Tech Logic item tags as ISO 28560-2, one item at a time.")
+                            description: qsTr("Rewrite older library tags (ITG 16, Tech Logic, 3M, Danish and others) as ISO 28560-2, one item at a time.")
                             note: qsTr("Alt+1")
                             onClicked: backend.openPage("retagger")
                         }
@@ -680,7 +685,7 @@ ApplicationWindow {
                                     Layout.fillWidth: true
                                     visible: !win.hasResult
                                     text: backend.writeTags
-                                        ? qsTr("ITG 16 and Tech Logic tags are rewritten as ISO 28560-2. A chime plays when the tag is done.")
+                                        ? qsTr("Older tags (ITG 16, Tech Logic, 3M, Danish, plain text) are rewritten as ISO 28560-2. A chime plays when the tag is done.")
                                         : qsTr("Read-only mode: tags are read and checked, but nothing is written.")
                                 }
                                 Caption {
@@ -777,7 +782,7 @@ ApplicationWindow {
                                 Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
                                 Caption {
                                     Layout.fillWidth: true
-                                    text: qsTr("Fictional tags (Ctrl+1 to Ctrl+6):")
+                                    text: qsTr("Fictional tags (Ctrl+1 to Ctrl+9):")
                                 }
                                 GridLayout {
                                     Layout.fillWidth: true
@@ -790,6 +795,9 @@ ApplicationWindow {
                                     SimulateButton { kind: "blank"; text: qsTr("Blank tag") }
                                     SimulateButton { kind: "locked"; text: qsTr("Locked tag") }
                                     SimulateButton { kind: "unknown"; text: qsTr("Other data") }
+                                    SimulateButton { kind: "danish"; text: qsTr("Danish") }
+                                    SimulateButton { kind: "3m"; text: qsTr("3M") }
+                                    SimulateButton { kind: "text"; text: qsTr("Plain text") }
                                 }
                                 Button {
                                     objectName: "removeSimulatedTags"
@@ -2092,6 +2100,9 @@ ApplicationWindow {
                         spacing: 10
                         function load() {
                             const s = backend.settings
+                            danish.checked = s.danish
+                            threeM.checked = s.threeM
+                            plainText.checked = s.plainText
                             itg16.checked = s.itg16
                             itgHeaders.text = s.itgHeaders
                             techLogic.checked = s.techLogic
@@ -2102,7 +2113,8 @@ ApplicationWindow {
                             checkDigit.checked = s.checkDigit
                         }
                         function save() {
-                            backend.saveSettings({itg16: itg16.checked, itgHeaders: itgHeaders.text, techLogic: techLogic.checked,
+                            backend.saveSettings({danish: danish.checked, threeM: threeM.checked, plainText: plainText.checked,
+                                                  itg16: itg16.checked, itgHeaders: itgHeaders.text, techLogic: techLogic.checked,
                                                   techLogicLayout: tlLayout.currentValue, finalCharacter: finalCharacter.currentValue,
                                                   barcodeLength: barcodeLength.value, barcodePrefix: barcodePrefix.text,
                                                   checkDigit: checkDigit.checked})
@@ -2110,6 +2122,21 @@ ApplicationWindow {
                         Caption {
                             Layout.fillWidth: true
                             text: qsTr("Barcode rules decide which decoded item IDs Retagger writes, and pick the Tech Logic layout when the bytes can be read more than one way. Inventory reads the same formats.")
+                        }
+                        SettingsGroup {
+                            title: qsTr("Danish data model and ISO 28560-3")
+                            OutlinedCheckBox { id: danish; text: qsTr("Read Danish data model tags") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Used in the Nordic countries, Germany and elsewhere: a fixed layout with the item ID in bytes 3 to 18 and the owner library, checked by a CRC. Retagger rewrites them as ISO 28560-2, so turn this off to leave them as they are. Patron cards are never changed.") }
+                        }
+                        SettingsGroup {
+                            title: qsTr("3M")
+                            OutlinedCheckBox { id: threeM; text: qsTr("Read 3M alphanumeric tags") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Byte 0 is 04 and the item ID is text in bytes 4 to 19. With \"Keep the tag's current state\" (ISO output), 3M's AFI D7 (secured) and DA (checked out) carry over.") }
+                        }
+                        SettingsGroup {
+                            title: qsTr("Plain text")
+                            OutlinedCheckBox { id: plainText; text: qsTr("Read item IDs stored as plain text") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Some systems write the barcode as text from byte 0. Only IDs that match the barcode rules are recognized.") }
                         }
                         SettingsGroup {
                             title: qsTr("ITG 16")
@@ -2431,7 +2458,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         Layout.bottomMargin: 8
                         horizontalAlignment: Text.AlignHCenter
-                        text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites ITG 16 and Tech Logic tags as ISO 28560-2, and Inventory checks shelves against a report from Koha.")
+                        text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites older library tags as ISO 28560-2, and Inventory checks shelves against a report from Koha.")
                     }
                     Label {
                         Layout.fillWidth: true
@@ -2601,14 +2628,14 @@ ApplicationWindow {
                         {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, and Inventory checks shelves against a list from Koha. Both use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
                         {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the TagMagic folder, next to TagMagic.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to TagMagic.exe.")},
                         {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
-                        {heading: qsTr("Retagger"), title: true, body: qsTr("Settings → Tag formats sets the barcode rules: length, an optional prefix and the check digit; Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
+                        {heading: qsTr("Retagger"), title: true, body: qsTr("Retagger reads ITG 16, Tech Logic, 3M alphanumeric, Danish data model (ISO 28560-3) and plain text tags; Settings → Tag formats turns each one on or off and sets the barcode rules: length, an optional prefix and the check digit. Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
                         {heading: qsTr("Convert tags"), body: qsTr("Place one item on the reader (or hold the wand still on its tag) and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. Each tag is listed once: reading it again does nothing until you clear the list, except after a failure, which is tried again. If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Every result is saved in retag-log.csv in the data folder.")},
                         {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory needs a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission; Tag Magic only reads.")},
                         {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. Tag Magic pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
                         {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). Tag Magic saves every scan as it happens, so you can close it and carry on later.")},
                         {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
                         {heading: qsTr("Export"), body: qsTr("Export saves the list you're looking at as a CSV file; Export all lists saves all four into a folder, named after the date, library and location. Filters don't affect exports.")},
-                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1, Alt+2   Open Retagger or Inventory\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory\nCtrl+B   Type a barcode (Inventory)\nCtrl+F   Filter the lists (Inventory)\nCtrl+E   Export the list you're looking at (Inventory)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+6   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
+                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1, Alt+2   Open Retagger or Inventory\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory\nCtrl+B   Type a barcode (Inventory)\nCtrl+F   Filter the lists (Inventory)\nCtrl+E   Export the list you're looking at (Inventory)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
                     ]
                     delegate: ColumnLayout {
                         required property var modelData

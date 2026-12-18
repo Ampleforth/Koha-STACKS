@@ -34,15 +34,20 @@ Tag Magic only reads from Koha. It sends one request at a time, at least a secon
 
 ## Retagger
 
-Place an item on the reader and Retagger reads the tag, decodes the item ID from its ITG 16 or Tech Logic Item layout, writes the same ID back in ISO 28560-2 format, reads the tag again to check it, and plays a chime. Tags that are already ISO, blank, locked or unreadable are listed with what went wrong and a different sound. Each tag is listed once: passing the wand over it again does nothing until you clear the list, though a tag that failed is tried again.
+Place an item on the reader and Retagger reads the tag, decodes the item ID from its old layout (see the table), writes the same ID back in ISO 28560-2 format, reads the tag again to check it, and plays a chime. Tags that are already ISO, blank, locked or unreadable are listed with what went wrong and a different sound. Each tag is listed once: passing the wand over it again does nothing until you clear the list, though a tag that failed is tried again.
 
 ![Retagger session with converted, skipped and failed tags](docs/screenshots/session.png)
 
 | Format | Where the item ID is | Notes |
 | --- | --- | --- |
+| Danish data model / ISO 28560-3 | Text in bytes 3–18 | Used in the Nordic countries, Germany and elsewhere. Byte 0 holds the version and type of usage, then parts in the item and this part's number; a CRC in bytes 19–20 and the owner library (country and code) after it. Both nibble orders of byte 0 and blocks stored back to front are accepted; the CRC decides. Patron cards are left alone. Based on the Danish Standards [RFID data model for libraries](https://bibliotekutvikling.no/content/uploads/2024/11/dansk_rfid_datamodel.pdf) |
+| 3M alphanumeric | Text in bytes 4–19 | Byte 0 is 04, byte 1 the item's place in its set, byte 3 the item type; a branch and library number follow. AFI D7 is secured and DA checked out. As documented by [Biblio::RFID::RFID501](https://metacpan.org/pod/Biblio::RFID::RFID501) |
 | ITG 16 | ASCII in bytes 4–19 | Byte 0 is a header; 00, 10 and 16 are accepted by default |
 | Tech Logic Item | A binary number in bytes 12–19; bytes 0–11 are empty | "6.5 byte" or word-swapped "7 byte" layout, optionally with the last character in the low 6 bits |
+| Plain text | Letters and digits from byte 0, ended by a zero byte | Some systems write the barcode as text. Only IDs that match the barcode rules count |
 | ISO 28560-2 (written) | Primary item identifier, ISO/IEC 15962 compaction | DSFID 06, optional owner institution (ISIL), configurable AFI, nothing locked |
+
+Each format can be turned off in **Settings → Tag formats**, for instance to leave ISO 28560-3 tags as they are. Formats from vendors that haven't published them (Checkpoint and others) aren't supported; a raw dump of a few tags from **Log reader communication** is enough to add one.
 
 Barcode rules (length, optional prefix and the mod-10 library check digit) decide which decoded IDs are written. When a Tech Logic tag could be read more than one way, Automatic layout picks the reading that matches the rules and refuses to guess when several do. Inventory reads tags with the same rules.
 
@@ -84,7 +89,7 @@ bin/test     # build and run the tests
 bin/demo     # open Tag Magic with the simulated reader and a made-up Koha report
 ```
 
-The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger, **Ctrl+1** to **Ctrl+6** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+4** scan an item on the list, a problem item, an item not in the report and a blank tag. **Ctrl+0** takes them away. The demo keeps its inventory in `inventory-demo`, apart from a real one. The tests run the Koha client against a small fake Koha server on a local port.
+The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger, **Ctrl+1** to **Ctrl+9** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+4** scan an item on the list, a problem item, an item not in the report and a blank tag. **Ctrl+0** takes them away. The demo keeps its inventory in `inventory-demo`, apart from a real one. The tests run the Koha client against a small fake Koha server on a local port.
 
 Windows, with Qt 6.8 for MSVC 2022, the Visual Studio C++ Build Tools and CMake, from a developer prompt with Qt's `bin` on `PATH`:
 
