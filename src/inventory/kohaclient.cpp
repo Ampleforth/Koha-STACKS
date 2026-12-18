@@ -181,10 +181,14 @@ void KohaClient::requestToken(const std::function<void()> &next) {
         });
 }
 
+bool KohaClient::needsToken() const {
+    const bool expired = m_tokenAge.isValid() && m_tokenAge.elapsed() > qint64(m_tokenLifetime - 60) * 1000;
+    return m_token.isEmpty() || expired;
+}
+
 void KohaClient::get(const Request &request, const Callback &done, const std::function<void()> &refused,
                      bool tokenRefreshed) {
-    const bool expired = m_tokenAge.isValid() && m_tokenAge.elapsed() > qint64(m_tokenLifetime - 60) * 1000;
-    if (m_token.isEmpty() || expired) {
+    if (needsToken()) {
         requestToken([=] { get(request, done, refused, tokenRefreshed); });
         return;
     }
@@ -252,6 +256,61 @@ QString KohaClient::describeError(QNetworkReply *reply, int status, const QByteA
     default:
         return detail.isEmpty() ? tr("Koha answered HTTP %1.").arg(status) : tr("Koha answered HTTP %1: %2").arg(status).arg(detail);
     }
+}
+
+void KohaClient::updateLastSeen(qint64 biblioId, qint64 itemId, const QString &when) {
+    begin(Operation::Update);
+    if (!configured())
+        return fail(tr("Enter Koha's address, the client ID and the client secret first."));
+    putLastSeen(biblioId, itemId, when, false);
+}
+
+void KohaClient::putLastSeen(qint64 biblioId, qint64 itemId, const QString &when, bool tokenRefreshed) {
+    if (needsToken()) {
+        requestToken([=] { putLastSeen(biblioId, itemId, when, tokenRefreshed); });
+        return;
+    }
+    const QUrl url(m_config.baseUrl + QStringLiteral("/api/v1/biblios/%1/items/%2").arg(biblioId).arg(itemId));
+    // Koha sets only the fields sent. Repeating it after a timeout is safe.
+    const QByteArray body = QJsonDocument(QJsonObject{{"last_seen_date", when}}).toJson(QJsonDocument::Compact);
+    perform(
+        [=] {
+            QNetworkRequest network = networkRequest(url);
+            network.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
+            network.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+            return m_network.put(network, body);
+        },
+        [=](int status, const QByteArray &reply, QNetworkReply *network) {
+            if (status == 401 && !tokenRefreshed) {
+                m_token.clear();
+                putLastSeen(biblioId, itemId, when, true);
+                return;
+            }
+            if (status == 200) {
+                finish();
+                emit lastSeenUpdated(itemId);
+                return;
+            }
+            const QJsonObject json = QJsonDocument::fromJson(reply).object();
+            const QString detail = kohaMessage(reply);
+            // Koha's own "not found" names the record; the API router's
+            // (no such route, before Koha 23.05) comes as an "errors" list.
+            const bool itemGone = (status == 404 && json.value("error").isString())
+                               || (status == 400 && detail.contains(u"not found", Qt::CaseInsensitive));
+            if (itemGone || status == 409) {
+                finish();
+                emit lastSeenSkipped(itemId, itemGone ? tr("Koha no longer has this item.")
+                                                      : tr("Koha refused the update: %1").arg(detail));
+                return;
+            }
+            if (status == 403)
+                return fail(tr("The API key isn't allowed to change items (%1). Its Koha staff user needs the edit_items "
+                               "permission (Cataloging: edit items) to update Last seen.")
+                                .arg(detail.isEmpty() ? tr("HTTP 403") : detail));
+            if (status == 404 || status == 405)
+                return fail(tr("This Koha can't update items through its API (HTTP %1). That came in Koha 23.05.").arg(status));
+            fail(describeError(network, status, reply));
+        });
 }
 
 void KohaClient::test() {

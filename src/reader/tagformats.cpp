@@ -781,6 +781,11 @@ QByteArray encodeIso28560(const QString &itemId, const QString &ownerInstitution
     return out;
 }
 
+bool afiOnLoan(quint8 afi, quint8 settingOnLoan) {
+    static const QList<quint8> known{0x9D, 0xC2, 0x91, 0xDA};
+    return afi == settingOnLoan || known.contains(afi);
+}
+
 QString isoElementName(int oid) {
     switch (oid) {
     case 1: return tr("Primary item identifier");

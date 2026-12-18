@@ -16,6 +16,9 @@ struct StationSettings {
     // "retag" converts tags, "inventory" reads item IDs, "inspect" reads everything; only "retag" writes
     QString task = QStringLiteral("retag");
     bool writeTags = true;
+    // Inventory: also read each tag's AFI (one more command per tag), for the
+    // security check.
+    bool readAfi = false;
     tags::DecodeSettings decode;
     QString ownerInstitution;
     QString afiMode = QStringLiteral("secured"); // "secured", "loan" or "keep"

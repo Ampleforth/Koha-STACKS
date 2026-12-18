@@ -146,6 +146,11 @@ bool validIsil(const QString &isil);
 
 constexpr quint8 IsoDsfid = 0x06;
 
+// AFI values that mean "on loan" (security off): the library's own setting,
+// ISO 28560's C2, 3M's DA and the legacy 9D and 91. Anything else counts as
+// secured.
+bool afiOnLoan(quint8 afi, quint8 settingOnLoan);
+
 // ISO/IEC 15962 compaction schemes, exposed for the tests.
 namespace compaction {
 enum Scheme { ApplicationDefined = 0, Integer = 1, Numeric = 2, FiveBit = 3, SixBit = 4, SevenBit = 5, Octets = 6, Utf8 = 7 };

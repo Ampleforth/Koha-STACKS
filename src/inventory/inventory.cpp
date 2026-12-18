@@ -12,6 +12,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QTextStream>
+#include <QTimeZone>
 #include <QTimer>
 #include <algorithm>
 #include <numeric>
@@ -22,10 +23,28 @@ using Row = InventoryModel::Row;
 namespace {
 
 constexpr int ReportFormat = 1;
-const QStringList ScanColumns{"time", "source", "item_id", "uid", "format", "note"};
-const QStringList Lists{"missing", "problems", "unknown", "found"};
+// Logs from before 0.7 stop after "note".
+const QStringList ScanColumns{"time", "source", "item_id", "uid", "format", "note", "afi", "round"};
+constexpr int OldScanColumns = 6;
+const QStringList SeenColumns{"koha_item_id", "time", "result", "reason"};
 
 QString now() { return QDateTime::currentDateTime().toString(Qt::ISODate); }
+
+QString afiText(int afi) { return afi < 0 ? QString() : QStringLiteral("%1").arg(afi, 2, 16, QChar(u'0')).toUpper(); }
+
+int afiValue(const QString &text) {
+    bool ok = false;
+    const uint value = text.trimmed().toUInt(&ok, 16);
+    return ok && !text.trimmed().isEmpty() && value <= 0xff ? int(value) : -1;
+}
+
+// A scan time (local, as saved) with its UTC offset, as Koha's API wants.
+QString withOffset(const QString &localTime) {
+    QDateTime time = QDateTime::fromString(localTime, Qt::ISODate);
+    if (!time.isValid())
+        time = QDateTime::currentDateTime();
+    return time.toTimeZone(QTimeZone::fromSecondsAheadOfUtc(time.offsetFromUtc())).toString(Qt::ISODate);
+}
 
 // One line written by inventory::csvLine (no line breaks inside fields).
 QStringList parseCsvLine(const QString &line) {
@@ -59,7 +78,8 @@ QStringList parseCsvLine(const QString &line) {
 bool sameRules(const inventory::Rules &a, const inventory::Rules &b) {
     return a.withdrawn == b.withdrawn && a.lost == b.lost && a.checkedOut == b.checkedOut && a.damaged == b.damaged
         && a.notForLoan == b.notForLoan && a.restricted == b.restricted && a.otherLibrary == b.otherLibrary
-        && a.outOfRange == b.outOfRange && a.temporaryLocation == b.temporaryLocation;
+        && a.outOfRange == b.outOfRange && a.temporaryLocation == b.temporaryLocation && a.security == b.security
+        && a.afiLoan == b.afiLoan;
 }
 
 QString callNumberText(const Item &item) {
@@ -75,12 +95,31 @@ QString orCode(const QString &name, const QString &code) { return name.isEmpty()
 
 } // namespace
 
-Inventory::Inventory(const QString &dataFolder, bool demo, QObject *parent)
-    : QObject(parent), m_dataFolder(dataFolder), m_demo(demo),
+Inventory::Inventory(const QString &dataFolder, bool demo, QObject *parent, Mode mode)
+    : QObject(parent), m_dataFolder(dataFolder), m_demo(demo), m_mode(mode),
       m_missing(QStringLiteral("missing"), [this](const QString &l, const Row &r, int role) { return value(l, r, role); }),
       m_problems(QStringLiteral("problems"), [this](const QString &l, const Row &r, int role) { return value(l, r, role); }),
       m_unknown(QStringLiteral("unknown"), [this](const QString &l, const Row &r, int role) { return value(l, r, role); }),
-      m_found(QStringLiteral("found"), [this](const QString &l, const Row &r, int role) { return value(l, r, role); }) {
+      m_found(QStringLiteral("found"), [this](const QString &l, const Row &r, int role) { return value(l, r, role); }),
+      m_sequence(QStringLiteral("sequence"), [this](const QString &l, const Row &r, int role) { return value(l, r, role); }),
+      m_misplaced(QStringLiteral("misplaced"), [this](const QString &l, const Row &r, int role) { return value(l, r, role); }) {
+    connect(&m_updater, &KohaClient::lastSeenUpdated, this, [this](qint64 itemId) {
+        if (m_seenCurrent >= 0 && m_items.at(m_seenCurrent).itemId == itemId)
+            recordLastSeen(std::exchange(m_seenCurrent, -1), {});
+        nextLastSeen();
+    });
+    connect(&m_updater, &KohaClient::lastSeenSkipped, this, [this](qint64 itemId, const QString &reason) {
+        if (m_seenCurrent >= 0 && m_items.at(m_seenCurrent).itemId == itemId)
+            recordLastSeen(std::exchange(m_seenCurrent, -1), reason);
+        nextLastSeen();
+    });
+    connect(&m_updater, &KohaClient::failed, this, [this](const QString &message) {
+        // Stop, and keep the item for when updates start again.
+        if (m_seenCurrent >= 0)
+            m_seenQueue.prepend(std::exchange(m_seenCurrent, -1));
+        m_seenProblem = message;
+        emit lastSeenChanged();
+    });
     connect(&m_client, &KohaClient::progress, this, [this](int done, int total) {
         m_pullDone = done;
         m_pullTotal = total;
@@ -116,18 +155,34 @@ void Inventory::configure(const QVariantMap &settings) {
                                     settings.value("kohaClientSecret").toString()};
     m_client.setConfig(config);
     m_lookup.setConfig(config);
+    m_updater.setConfig(config);
     if (wasConfigured != kohaConfigured())
         emit configuredChanged();
     const inventory::Rules rules = inventory::Rules::fromMap(settings);
-    if (!sameRules(rules, m_rules)) {
+    const bool rightToLeft = settings.value("shelfRightToLeft").toBool();
+    if (!sameRules(rules, m_rules) || rightToLeft != m_rightToLeft) {
         m_rules = rules;
+        m_rightToLeft = rightToLeft;
         rebuild();
     }
+    // Shelf Order only looks; Last seen is the inventory's to update.
+    const bool update = m_mode == Mode::Inventory && settings.value("kohaUpdateLastSeen").toBool();
+    if (update != m_updateLastSeen) {
+        m_updateLastSeen = update;
+        if (!update)
+            m_seenQueue.clear();
+        else
+            queueScanned();
+    }
+    // Saved settings may have fixed whatever stopped the updates.
+    m_seenProblem.clear();
+    nextLastSeen();
 }
 
 // The demo keeps its made-up inventory apart, so it never touches a real one.
 QString Inventory::folder() const {
-    return QDir(m_dataFolder).filePath(m_demo ? QStringLiteral("inventory-demo") : QStringLiteral("inventory"));
+    const QString name = m_mode == Mode::ShelfOrder ? QStringLiteral("shelf-order") : QStringLiteral("inventory");
+    return QDir(m_dataFolder).filePath(m_demo ? name + QStringLiteral("-demo") : name);
 }
 QString Inventory::reportPath() const { return QDir(folder()).filePath(QStringLiteral("report.json")); }
 QString Inventory::scansPath() const { return QDir(folder()).filePath(QStringLiteral("scans.csv")); }
@@ -148,7 +203,7 @@ void Inventory::setSearch(const QString &text) {
     if (text == m_search)
         return;
     m_search = text;
-    for (InventoryModel *list : {&m_missing, &m_problems, &m_unknown, &m_found})
+    for (InventoryModel *list : {&m_missing, &m_problems, &m_unknown, &m_found, &m_sequence, &m_misplaced})
         list->setFilter(text);
     emit searchChanged();
 }
@@ -162,6 +217,10 @@ InventoryModel *Inventory::model(const QString &list) {
         return &m_unknown;
     if (list == u"found")
         return &m_found;
+    if (list == u"sequence")
+        return &m_sequence;
+    if (list == u"misplaced")
+        return &m_misplaced;
     return nullptr;
 }
 
@@ -205,13 +264,18 @@ void Inventory::load() {
         in.readLine(); // header
         while (!in.atEnd()) {
             const QStringList fields = parseCsvLine(in.readLine());
-            if (fields.size() < ScanColumns.size())
+            if (fields.size() < OldScanColumns)
                 continue;
-            apply(Scan{fields[0], fields[1], fields[2], fields[3], fields[4], fields[5]}, false);
+            bool ok = false;
+            const qint64 round = fields.value(7).toLongLong(&ok);
+            apply(Scan{fields[0], fields[1], fields[2], fields[3], fields[4], fields[5], afiValue(fields.value(6)),
+                       ok ? round : -1},
+                  false);
         }
     }
     m_state = QStringLiteral("ready");
     rebuild();
+    loadLastSeen();
 }
 
 bool Inventory::saveReport() {
@@ -224,6 +288,12 @@ bool Inventory::saveReport() {
     if (!file.open(QIODevice::WriteOnly) || file.write(QJsonDocument(json).toJson(QJsonDocument::Compact)) < 0
         || !file.commit())
         return false;
+    return writeScanLogHeader();
+}
+
+// An empty scan log, ready for the first scan.
+bool Inventory::writeScanLogHeader() {
+    QDir().mkpath(folder());
     QSaveFile scans(scansPath());
     if (!scans.open(QIODevice::WriteOnly | QIODevice::Text))
         return false;
@@ -234,7 +304,7 @@ bool Inventory::saveReport() {
 // The previous inventory's files stay until the next one is archived.
 void Inventory::archive() {
     const QDir dir(folder());
-    for (const QString &name : {QStringLiteral("report"), QStringLiteral("scans")}) {
+    for (const QString &name : {QStringLiteral("report"), QStringLiteral("scans"), QStringLiteral("last-seen")}) {
         const QString extension = name == u"report" ? QStringLiteral(".json") : QStringLiteral(".csv");
         const QString current = dir.filePath(name + extension);
         if (!QFileInfo::exists(current))
@@ -254,7 +324,9 @@ void Inventory::appendScanLog(const Scan &scan) {
     QTextStream out(&file);
     if (fresh)
         out << ScanColumns.join(u',') << "\n";
-    out << inventory::csvLine({scan.time, scan.source, scan.itemId, scan.uid, scan.format, scan.note}) << "\n";
+    out << inventory::csvLine({scan.time, scan.source, scan.itemId, scan.uid, scan.format, scan.note, afiText(scan.afi),
+                               scan.round >= 0 ? QString::number(scan.round) : QString()})
+        << "\n";
 }
 
 // ---- Pulling a report ------------------------------------------------------
@@ -341,6 +413,7 @@ void Inventory::useItems(const QList<Item> &items) {
     m_unreadable.clear();
     m_scans.clear();
     m_lastScan.clear();
+    resetLastSeen();
     if (!saveReport())
         setMessage(tr("The report couldn't be saved in %1, so it will be lost when Tag Magic closes.")
                        .arg(QDir::toNativeSeparators(folder())));
@@ -355,6 +428,7 @@ void Inventory::useItems(const QList<Item> &items) {
 
 void Inventory::discard() {
     m_client.cancel();
+    resetLastSeen();
     archive();
     m_scope = {};
     m_items.clear();
@@ -388,9 +462,12 @@ void Inventory::handleTag(const QVariantMap &result) {
         emit scanned(QStringLiteral("failed"), false);
         return;
     }
+    bool ok = false;
+    const qint64 round = result.value("round").toLongLong(&ok);
     apply(Scan{result.value("time", now()).toString(), QStringLiteral("reader"), result.value("itemId").toString().trimmed(),
                result.value("uid").toString(), result.value("fromName").toString(),
-               outcome == u"unreadable" ? result.value("message").toString() : QString()},
+               outcome == u"unreadable" ? result.value("message").toString() : QString(),
+               afiValue(result.value("afi").toString()), ok ? round : -1},
           true);
 }
 
@@ -423,16 +500,18 @@ QString Inventory::apply(const Scan &scan, bool live) {
         }
     } else if (const auto found = m_byBarcode.constFind(inventory::normalizeBarcode(scan.itemId)); found != m_byBarcode.cend()) {
         item = *found;
-        list = isProblem(item) ? QStringLiteral("problems") : QStringLiteral("found");
         if (const auto first = m_scanOf.constFind(item); first != m_scanOf.cend()) {
             repeat = true;
             shown = *first;
+            list = isProblem(item, m_scans.at(shown).afi) ? QStringLiteral("problems") : QStringLiteral("found");
         } else {
+            list = isProblem(item, scan.afi) ? QStringLiteral("problems") : QStringLiteral("found");
             m_scans.append(scan);
             m_scanOf.insert(item, index);
             if (live) {
                 m_missing.removeItem(item);
                 (list == u"problems" ? m_problems : m_found).prepend({item, index});
+                queueLastSeen(item);
             }
         }
     } else {
@@ -450,19 +529,54 @@ QString Inventory::apply(const Scan &scan, bool live) {
     }
     if (!live)
         return list;
+    QVariantList earlier; // Shelf Order: scans before this one that this one shows are out of place
     if (!repeat) {
         appendScanLog(scan);
+        if (m_mode == Mode::ShelfOrder) {
+            const QList<shelforder::Verdict> before = m_verdicts;
+            m_sequence.prepend({item, index});
+            analyseShelf();
+            for (int i = 0; i < index; ++i)
+                if (m_verdicts.at(i).misplaced && (i >= before.size() || !before.at(i).misplaced))
+                    earlier.append(describeScan(QStringLiteral("sequence"), itemOf(m_scans.at(i)), i, false));
+        }
         updateCounts();
+    }
+    if (m_mode == Mode::ShelfOrder) {
+        list = shelfKind(shown);
+        if (!earlier.isEmpty() && list == u"order")
+            list = QStringLiteral("misplaced"); // what the sound should say
     }
     m_lastScan = describeScan(list, item, shown, repeat);
     m_lastScan.insert("time", scan.time);
     m_lastScan.insert("source", scan.source);
+    if (m_mode == Mode::ShelfOrder) {
+        m_lastScan.insert("kind", shelfKind(shown));
+        m_lastScan.insert("earlier", earlier);
+    }
     emit lastScanChanged();
     emit scanned(list, repeat);
     return list;
 }
 
-bool Inventory::isProblem(int item) const { return !inventory::problems(m_items.at(item), m_scope, m_rules).isEmpty(); }
+bool Inventory::isProblem(int item, int afi) const {
+    return !inventory::problems(m_items.at(item), m_scope, m_rules).isEmpty()
+        || !inventory::securityProblem(m_items.at(item), afi, m_rules).isEmpty();
+}
+
+int Inventory::itemOf(const Scan &scan) const {
+    return scan.itemId.isEmpty() ? -1 : m_byBarcode.value(inventory::normalizeBarcode(scan.itemId), -1);
+}
+
+QString Inventory::listOf(int scan) const {
+    const Scan &entry = m_scans.at(scan);
+    if (entry.itemId.isEmpty())
+        return QStringLiteral("problems");
+    const int item = itemOf(entry);
+    if (item < 0)
+        return QStringLiteral("unknown");
+    return isProblem(item, entry.afi) ? QStringLiteral("problems") : QStringLiteral("found");
+}
 
 void Inventory::rebuild() {
     QList<Row> missing, problems, unknown, found;
@@ -470,22 +584,21 @@ void Inventory::rebuild() {
         if (!m_scanOf.contains(item) && inventory::expectedOnShelf(m_items.at(item), m_scope))
             missing.append({item, -1});
     // Scans newest first; m_scans holds each item's or tag's first scan only.
+    QList<Row> sequence;
     for (int scan = int(m_scans.size()) - 1; scan >= 0; --scan) {
-        const Scan &entry = m_scans.at(scan);
-        if (entry.itemId.isEmpty()) {
-            problems.append({-1, scan});
-            continue;
-        }
-        const int item = m_byBarcode.value(inventory::normalizeBarcode(entry.itemId), -1);
-        if (item < 0)
-            unknown.append({-1, scan});
-        else
-            (isProblem(item) ? problems : found).append({item, scan});
+        const int item = itemOf(m_scans.at(scan));
+        const QString list = listOf(scan);
+        (list == u"problems" ? problems : list == u"unknown" ? unknown : found).append({item, scan});
+        sequence.append({item, scan});
     }
     m_missing.reset(missing);
     m_problems.reset(problems);
     m_unknown.reset(unknown);
     m_found.reset(found);
+    if (m_mode == Mode::ShelfOrder) {
+        m_sequence.reset(sequence);
+        analyseShelf();
+    }
     updateCounts();
 }
 
@@ -505,6 +618,15 @@ void Inventory::updateCounts() {
                 {"missing", m_missing.total()},     {"problems", m_problems.total()},
                 {"unknown", m_unknown.total()},     {"found", m_found.total()},
                 {"scans", int(m_scans.size())}};
+    if (m_mode == Mode::ShelfOrder) {
+        QHash<QString, int> kinds;
+        for (int scan = 0; scan < m_scans.size(); ++scan)
+            ++kinds[shelfKind(scan)];
+        m_counts.insert("inOrder", kinds.value(QStringLiteral("order")));
+        m_counts.insert("misplaced", kinds.value(QStringLiteral("misplaced")));
+        m_counts.insert("noCallNumber", kinds.value(QStringLiteral("nocall")));
+        m_counts.insert("unreadable", kinds.value(QStringLiteral("unreadable")));
+    }
     emit countsChanged();
 }
 
@@ -514,8 +636,12 @@ QString Inventory::statusText(const QString &list, const Item *item, const Scan 
     if (list == u"missing")
         return item->lastSeen.isEmpty() ? tr("Never") : item->lastSeen.left(10); // under "Last seen"
     if (list == u"problems") {
-        if (item)
-            return inventory::problems(*item, m_scope, m_rules).join(QStringLiteral("; "));
+        if (item) {
+            QStringList problems = inventory::problems(*item, m_scope, m_rules);
+            if (const QString security = inventory::securityProblem(*item, scan ? scan->afi : -1, m_rules); !security.isEmpty())
+                problems << security;
+            return problems.join(QStringLiteral("; "));
+        }
         if (scan && !scan->note.isEmpty())
             return scan->note;
         return tr("The tag has no item ID (%1).").arg(scan ? scan->format : QString());
@@ -543,7 +669,13 @@ QVariant Inventory::value(const QString &list, const Row &row, int role) const {
     case InventoryModel::LocationRole:
         return item ? orCode(item->locationName, item->location) : QString();
     case InventoryModel::StatusRole:
+        if (m_mode == Mode::ShelfOrder && scan)
+            return shelfStatus(row.scan);
         return statusText(list, item, scan);
+    case InventoryModel::KindRole:
+        return m_mode == Mode::ShelfOrder && scan ? shelfKind(row.scan) : list;
+    case InventoryModel::PositionRole:
+        return row.scan + 1;
     case InventoryModel::TimeRole:
         return scan ? scan->time : QString();
     case InventoryModel::UidRole:
@@ -581,6 +713,225 @@ QVariantMap Inventory::describeScan(const QString &list, int item, int scan, boo
     return map;
 }
 
+// ---- Shelf Order -------------------------------------------------------------
+
+void Inventory::analyseShelf() {
+    if (m_mode != Mode::ShelfOrder)
+        return;
+    QList<shelforder::Entry> entries;
+    entries.reserve(m_scans.size());
+    for (const Scan &scan : std::as_const(m_scans)) {
+        const int item = itemOf(scan);
+        entries.append({item >= 0 ? shelforder::key(m_items.at(item)) : QString(), scan.round});
+    }
+    const QList<shelforder::Verdict> verdicts = shelforder::analyse(entries, m_rightToLeft);
+    auto same = [](const shelforder::Verdict &a, const shelforder::Verdict &b) {
+        return a.misplaced == b.misplaced && a.after == b.after && a.before == b.before;
+    };
+    const bool changed = verdicts.size() != m_verdicts.size()
+                      || !std::equal(verdicts.cbegin(), verdicts.cend(), m_verdicts.cbegin(), same);
+    m_verdicts = verdicts;
+    QList<Row> misplaced;
+    for (int scan = int(m_scans.size()) - 1; scan >= 0; --scan)
+        if (m_verdicts.at(scan).misplaced)
+            misplaced.append({itemOf(m_scans.at(scan)), scan});
+    if (changed || misplaced.size() != m_misplaced.total()) {
+        m_misplaced.reset(misplaced);
+        m_sequence.refresh();
+    }
+}
+
+// "order", "misplaced", "unknown" (not in the report), "nocall" (no call
+// number to place it by) or "unreadable" (no item ID on the tag).
+QString Inventory::shelfKind(int scan) const {
+    const Scan &entry = m_scans.at(scan);
+    if (entry.itemId.isEmpty())
+        return QStringLiteral("unreadable");
+    const int item = itemOf(entry);
+    if (item < 0)
+        return QStringLiteral("unknown");
+    if (shelforder::key(m_items.at(item)).isEmpty())
+        return QStringLiteral("nocall");
+    return scan < m_verdicts.size() && m_verdicts.at(scan).misplaced ? QStringLiteral("misplaced")
+                                                                       : QStringLiteral("order");
+}
+
+// How a scan is named when another belongs next to it.
+QString Inventory::shelfName(int scan) const {
+    const int item = itemOf(m_scans.at(scan));
+    if (item < 0)
+        return m_scans.at(scan).itemId;
+    const QString call = callNumberText(m_items.at(item));
+    return call.isEmpty() ? m_items.at(item).barcode : call;
+}
+
+QString Inventory::shelfStatus(int scan) const {
+    const QString kind = shelfKind(scan);
+    const Scan &entry = m_scans.at(scan);
+    if (kind == u"unreadable")
+        return entry.note.isEmpty() ? tr("The tag has no item ID (%1).").arg(entry.format) : entry.note;
+    if (kind == u"unknown")
+        return tr("Not in this report: it may belong on other shelves.");
+    if (kind == u"nocall")
+        return tr("Koha has no call number for it, so it has no place to check.");
+    if (kind == u"order")
+        return tr("In order");
+    const shelforder::Verdict &verdict = m_verdicts.at(scan);
+    const QString own = shelfName(scan);
+    const QString after = verdict.after >= 0 ? shelfName(verdict.after) : QString();
+    const QString before = verdict.before >= 0 ? shelfName(verdict.before) : QString();
+    if (own == after || own == before)
+        return tr("Out of place: belongs with the other %1").arg(own);
+    if (!after.isEmpty() && !before.isEmpty())
+        return tr("Out of place: belongs between %1 and %2").arg(after, before);
+    if (!after.isEmpty())
+        return tr("Out of place: belongs further along, after %1").arg(after);
+    if (!before.isEmpty())
+        return tr("Out of place: belongs further back, before %1").arg(before);
+    return tr("Out of place");
+}
+
+void Inventory::newSweep() {
+    if (m_state != u"ready")
+        return;
+    // The last sweep's log is kept as the previous one.
+    const QDir dir(folder());
+    QFile::remove(dir.filePath(QStringLiteral("scans-previous.csv")));
+    QFile::rename(scansPath(), dir.filePath(QStringLiteral("scans-previous.csv")));
+    writeScanLogHeader();
+    m_scanOf.clear();
+    m_unknownScans.clear();
+    m_unreadable.clear();
+    m_scans.clear();
+    m_verdicts.clear();
+    m_lastScan.clear();
+    rebuild();
+    setMessage(tr("Started a new sweep with the same report."));
+    emit lastScanChanged();
+    emit reportReady();
+}
+
+// ---- Last seen in Koha ---------------------------------------------------------
+
+QVariantMap Inventory::lastSeenStatus() const {
+    int updated = 0;
+    for (const QString &skipped : m_seenDone)
+        updated += skipped.isEmpty();
+    return {{"enabled", m_updateLastSeen},
+            {"updated", updated},
+            {"skipped", int(m_seenDone.size()) - updated},
+            {"waiting", int(m_seenQueue.size()) + (m_seenCurrent >= 0)},
+            {"working", m_seenCurrent >= 0},
+            {"problem", m_seenProblem}};
+}
+
+void Inventory::queueLastSeen(int item) {
+    if (!m_updateLastSeen || m_seenDone.contains(item) || m_seenCurrent == item || m_seenQueue.contains(item))
+        return;
+    m_seenQueue.append(item);
+    nextLastSeen();
+}
+
+// Every scanned item that hasn't been updated, oldest scan first.
+void Inventory::queueScanned() {
+    QList<int> scanned;
+    for (int scan = 0; scan < m_scans.size(); ++scan)
+        if (const int item = itemOf(m_scans.at(scan)); item >= 0 && m_scanOf.value(item, -1) == scan)
+            scanned.append(item);
+    for (const int item : std::as_const(scanned))
+        if (!m_seenDone.contains(item) && m_seenCurrent != item && !m_seenQueue.contains(item))
+            m_seenQueue.append(item);
+    emit lastSeenChanged();
+}
+
+void Inventory::nextLastSeen() {
+    while (m_updateLastSeen && m_seenCurrent < 0 && m_seenProblem.isEmpty() && !m_seenQueue.isEmpty()) {
+        const int item = m_seenQueue.takeFirst();
+        const Item &entry = m_items.at(item);
+        // Koha's item update erases extra 952 subfields (extended_subfields),
+        // so items that may have them are left alone.
+        if (entry.extendedSubfields != 0) {
+            recordLastSeen(item, entry.extendedSubfields > 0
+                                     ? tr("Koha holds extra subfields for this item, which its API would erase.")
+                                     : tr("Pull the report again to update this item."));
+            continue;
+        }
+        m_seenCurrent = item;
+        const QString when = withOffset(m_scans.at(m_scanOf.value(item)).time);
+        if (m_demo)
+            QTimer::singleShot(qEnvironmentVariableIsSet("TAGMAGIC_TEST") ? 0 : 400, this, [this, item] {
+                if (m_seenCurrent == item)
+                    recordLastSeen(std::exchange(m_seenCurrent, -1), {});
+                nextLastSeen();
+            });
+        else
+            m_updater.updateLastSeen(entry.biblioId, entry.itemId, when);
+    }
+    emit lastSeenChanged();
+}
+
+void Inventory::retryLastSeen() {
+    m_seenProblem.clear();
+    nextLastSeen();
+}
+
+void Inventory::recordLastSeen(int item, const QString &skipped, bool save) {
+    m_seenDone.insert(item, skipped);
+    if (!save)
+        return;
+    QDir().mkpath(folder());
+    QFile file(QDir(folder()).filePath(QStringLiteral("last-seen.csv")));
+    const bool fresh = !file.exists() || file.size() == 0;
+    if (!file.open(QIODevice::Append | QIODevice::Text))
+        return;
+    QTextStream out(&file);
+    if (fresh)
+        out << SeenColumns.join(u',') << "\n";
+    out << inventory::csvLine({QString::number(m_items.at(item).itemId), now(),
+                               skipped.isEmpty() ? QStringLiteral("updated") : QStringLiteral("skipped"), skipped})
+        << "\n";
+}
+
+void Inventory::resetLastSeen() {
+    m_updater.cancel();
+    m_seenQueue.clear();
+    m_seenDone.clear();
+    m_seenCurrent = -1;
+    m_seenProblem.clear();
+    emit lastSeenChanged();
+}
+
+void Inventory::loadLastSeen() {
+    QFile file(QDir(folder()).filePath(QStringLiteral("last-seen.csv")));
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return;
+    QHash<qint64, int> byId;
+    for (int i = 0; i < m_items.size(); ++i)
+        byId.insert(m_items.at(i).itemId, i);
+    QTextStream in(&file);
+    in.readLine(); // header
+    while (!in.atEnd()) {
+        const QStringList fields = parseCsvLine(in.readLine());
+        if (const int item = byId.value(fields.value(0).toLongLong(), -1); item >= 0 && fields.size() >= SeenColumns.size())
+            recordLastSeen(item,
+                           fields.value(2) == u"updated" ? QString()
+                           : fields.value(3).isEmpty()   ? tr("Skipped")
+                                                         : fields.value(3),
+                           false);
+    }
+}
+
+// For the scanned report.
+QString Inventory::lastSeenText(int item) const {
+    if (item < 0)
+        return {};
+    if (const auto done = m_seenDone.constFind(item); done != m_seenDone.cend())
+        return done->isEmpty() ? tr("Updated") : tr("Skipped: %1").arg(*done);
+    if (m_seenCurrent == item || m_seenQueue.contains(item))
+        return tr("Waiting");
+    return {};
+}
+
 // ---- Export ----------------------------------------------------------------
 
 QStringList Inventory::exportHeader(const QString &list) const {
@@ -593,6 +944,13 @@ QStringList Inventory::exportHeader(const QString &list) const {
                 "tag_format", "koha_item_id", "koha_biblio_id"};
     if (list == u"unknown")
         return {"barcode", "scanned_at", "source", "tag_uid", "tag_format"};
+    if (list == u"scanned")
+        return {"scanned_at", "result", "problem", "barcode", "title", "author", "call_number", "location", "collection",
+                "item_type", "home_library", "current_library", "due_date", "last_seen", "source", "tag_uid",
+                "tag_format", "tag_afi", "koha_last_seen_update", "koha_item_id", "koha_biblio_id"};
+    if (list == u"sequence" || list == u"misplaced")
+        return {"position", "result", "barcode", "title", "author", "call_number", "location", "belongs_after",
+                "belongs_before", "scanned_at", "source", "tag_uid", "koha_item_id", "koha_biblio_id"};
     return {"barcode", "title", "author", "call_number", "location", "collection", "item_type", "scanned_at", "source",
             "koha_item_id", "koha_biblio_id"};
 }
@@ -617,11 +975,33 @@ QStringList Inventory::exportRow(const QString &list, const Row &row) const {
                 item.lastSeen.left(10), scan.time, scan.source, scan.uid, scan.format, id, biblio};
     if (list == u"unknown")
         return {scan.itemId, scan.time, scan.source, scan.uid, scan.format};
+    if (list == u"scanned") {
+        const QString kind = listOf(row.scan);
+        const QString result = kind == u"found"   ? tr("On the list")
+                             : kind == u"unknown" ? tr("Not in the report")
+                             : row.item >= 0      ? tr("Problem")
+                                                  : tr("No item ID");
+        const QString problem = kind == u"problems" ? statusText(kind, row.item >= 0 ? &item : nullptr, &scan) : QString();
+        return {scan.time, result, problem, row.item >= 0 ? item.barcode : scan.itemId, item.title, item.author,
+                item.callNumber, location, collection, type, home, current, item.dueDate.left(10), item.lastSeen.left(10),
+                scan.source, scan.uid, scan.format, afiText(scan.afi), lastSeenText(row.item), id, biblio};
+    }
+    if (list == u"sequence" || list == u"misplaced") {
+        const shelforder::Verdict verdict = row.scan < m_verdicts.size() ? m_verdicts.at(row.scan) : shelforder::Verdict{};
+        return {QString::number(row.scan + 1), shelfStatus(row.scan), row.item >= 0 ? item.barcode : scan.itemId,
+                item.title, item.author, item.callNumber, location,
+                verdict.misplaced && verdict.after >= 0 ? shelfName(verdict.after) : QString(),
+                verdict.misplaced && verdict.before >= 0 ? shelfName(verdict.before) : QString(), scan.time, scan.source,
+                scan.uid, id, biblio};
+    }
     return {item.barcode, item.title, item.author, item.callNumber, location, collection, type, scan.time, scan.source, id, biblio};
 }
 
 QString Inventory::suggestedFileName(const QString &list) const {
-    const QString label = list == u"unknown" ? QStringLiteral("not in report") : list;
+    const QString label = list == u"unknown"     ? QStringLiteral("not in report")
+                        : list == u"misplaced" ? QStringLiteral("out of place")
+                        : list == u"sequence"  ? QStringLiteral("shelf order")
+                                               : list;
     QStringList parts{QDate::currentDate().toString(Qt::ISODate), m_scope.library};
     parts << m_scope.locations;
     if (!m_scope.collection.isEmpty())
@@ -634,9 +1014,18 @@ QString Inventory::suggestedFileName(const QString &list) const {
 }
 
 bool Inventory::exportList(const QString &list, const QUrl &file) {
-    InventoryModel *source = model(list);
-    if (!source)
+    QList<Row> rows;
+    if (list == u"scanned" || list == u"sequence") {
+        // Oldest first: the order things happened, or along the shelf.
+        for (int scan = 0; scan < m_scans.size(); ++scan)
+            rows.append({itemOf(m_scans.at(scan)), scan});
+    } else if (InventoryModel *source = model(list)) {
+        rows = source->rows();
+        if (list == u"misplaced")
+            std::reverse(rows.begin(), rows.end());
+    } else {
         return false;
+    }
     const QString path = file.isLocalFile() ? file.toLocalFile() : file.toString();
     QSaveFile out(path);
     if (!out.open(QIODevice::WriteOnly)) {
@@ -646,20 +1035,23 @@ bool Inventory::exportList(const QString &list, const QUrl &file) {
     // A byte order mark so Excel reads the file as UTF-8.
     QByteArray data("\xEF\xBB\xBF");
     data += (inventory::csvLine(exportHeader(list)) + QStringLiteral("\r\n")).toUtf8();
-    for (const Row &row : source->rows())
+    for (const Row &row : std::as_const(rows))
         data += (inventory::csvLine(exportRow(list, row)) + QStringLiteral("\r\n")).toUtf8();
     if (out.write(data) < 0 || !out.commit()) {
         setMessage(tr("Couldn't write %1.").arg(QDir::toNativeSeparators(path)));
         return false;
     }
-    setMessage(tr("Saved %n row(s) to %1.", nullptr, source->total()).arg(QDir::toNativeSeparators(path)));
+    setMessage(tr("Saved %n row(s) to %1.", nullptr, int(rows.size())).arg(QDir::toNativeSeparators(path)));
     return true;
 }
 
 bool Inventory::exportAll(const QUrl &folderUrl) {
     const QString path = folderUrl.isLocalFile() ? folderUrl.toLocalFile() : folderUrl.toString();
     QStringList saved;
-    for (const QString &list : Lists) {
+    const QStringList lists = m_mode == Mode::ShelfOrder
+        ? QStringList{QStringLiteral("misplaced"), QStringLiteral("unknown"), QStringLiteral("sequence")}
+        : QStringList{QStringLiteral("missing"), QStringLiteral("problems"), QStringLiteral("scanned")};
+    for (const QString &list : lists) {
         if (!exportList(list, QUrl::fromLocalFile(QDir(path).filePath(suggestedFileName(list)))))
             return false;
         saved << suggestedFileName(list);
@@ -671,11 +1063,58 @@ bool Inventory::exportAll(const QUrl &folderUrl) {
 // ---- Demo ------------------------------------------------------------------
 
 QString Inventory::sampleBarcode(const QString &kind) const {
+    if (m_mode == Mode::ShelfOrder && (kind == u"shelf" || kind == u"misplaced")) {
+        // Along the shelf from the furthest in-order scan so far: the next
+        // item, leaving every seventh behind as a gap; for "misplaced" one of
+        // those gaps (out of place at once), else one well ahead.
+        QList<int> line; // shelf order, the way the sweep goes
+        for (const int item : m_shelfOrder)
+            if (!m_items.at(item).barcode.isEmpty() && !shelforder::key(m_items.at(item)).isEmpty())
+                line.append(item);
+        if (m_rightToLeft)
+            std::reverse(line.begin(), line.end());
+        // How far along the sweep is: a jump well ahead doesn't count, so the
+        // next item along shows the jump was out of place.
+        QHash<int, int> positionOf;
+        for (int position = 0; position < line.size(); ++position)
+            positionOf.insert(line.at(position), position);
+        int reached = -1;
+        QStringList lastKeys; // of the last two scans along the run
+        for (const Scan &scan : m_scans)
+            if (const int position = positionOf.value(itemOf(scan), -1); position > reached && position <= reached + 8) {
+                reached = position;
+                lastKeys = QStringList{lastKeys.value(1), shelforder::key(m_items.at(line.at(position)))};
+            }
+        int next = reached + 1;
+        while (next < line.size() && (next % 7 == 3 || m_scanOf.contains(line.at(next))))
+            ++next;
+        if (kind == u"shelf")
+            return next < line.size() ? m_items.at(line.at(next)).barcode : QString();
+        // Out of place without doubt: before both of the last two scans, or
+        // after the next one along. Items with the same call number as
+        // their neighbours could be in either order.
+        auto ordered = [this](const QString &a, const QString &b) { return m_rightToLeft ? a > b : a < b; };
+        const QString nextKey = next < line.size() ? shelforder::key(m_items.at(line.at(next))) : QString();
+        QList<int> behind, ahead;
+        for (int position = 0; position < line.size(); ++position) {
+            if (m_scanOf.contains(line.at(position)))
+                continue;
+            const QString key = shelforder::key(m_items.at(line.at(position)));
+            if (position < reached && lastKeys.size() == 2 && ordered(key, lastKeys.at(0)) && ordered(key, lastKeys.at(1)))
+                behind << line.at(position);
+            else if (position > reached + 8 && !nextKey.isEmpty() && ordered(nextKey, key))
+                ahead << line.at(position);
+        }
+        const QList<int> &candidates = behind.isEmpty() ? ahead : behind;
+        if (candidates.isEmpty())
+            return {};
+        return m_items.at(candidates.at(QRandomGenerator::global()->bounded(int(candidates.size())))).barcode;
+    }
     QList<int> candidates;
     for (int i = 0; i < m_items.size(); ++i) {
         if (m_scanOf.contains(i) || m_items[i].barcode.isEmpty())
             continue;
-        const bool problem = isProblem(i);
+        const bool problem = isProblem(i, -1);
         if ((kind == u"shelf" && !problem && inventory::expectedOnShelf(m_items[i], m_scope)) || (kind == u"problem" && problem))
             candidates << i;
     }
@@ -740,6 +1179,7 @@ QList<Item> Inventory::demoItems(const inventory::Scope &scope) const {
         item.title = first.at(int(random.bounded(int(first.size())))) + u' ' + second.at(int(random.bounded(int(second.size()))));
         item.callNumber = QStringLiteral("FIC ") + surname.toUpper();
         item.callNumberSort = QStringLiteral("FIC_") + surname.toUpper();
+        item.extendedSubfields = 0;
         item.homeLibrary = item.holdingLibrary = library;
         item.homeLibraryName = item.holdingLibraryName = libraryName;
         item.location = item.permanentLocation = location;

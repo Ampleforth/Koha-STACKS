@@ -47,6 +47,10 @@ struct Item {
     QString notForLoanName;
     int restricted = 0;
     QString restrictedName;
+    // Whether Koha holds extra 952 subfields for the item (its
+    // extended_subfields): 1 yes, 0 no, -1 unknown (an older saved report).
+    // Koha's item update erases them, so Last seen isn't updated for these.
+    int extendedSubfields = -1;
 
     // Names for codes and statuses come from the item's _strings when Koha
     // embedded them, otherwise from `labels`.
@@ -96,6 +100,10 @@ struct Rules {
     bool otherLibrary = true;
     bool outOfRange = true;
     bool temporaryLocation = false;
+    // The tag's AFI says "on loan" but Koha says the item isn't checked out,
+    // so the security gates wouldn't alarm.
+    bool security = true;
+    quint8 afiLoan = 0xC2; // Settings → ISO output, AFI on loan
 
     static Rules fromMap(const QVariantMap &settings);
     static QVariantMap defaults();
@@ -103,6 +111,9 @@ struct Rules {
 
 // Why an item found on the shelf needs attention; empty when it doesn't.
 QStringList problems(const Item &item, const Scope &scope, const Rules &rules);
+// The tag's security disagreeing with Koha; empty when it agrees, when the
+// rule is off, or when the AFI wasn't read (afi < 0).
+QString securityProblem(const Item &item, int afi, const Rules &rules);
 // Whether Koha says the item should be on these shelves: in the call number
 // range, at this library, not checked out, lost, withdrawn or on order.
 bool expectedOnShelf(const Item &item, const Scope &scope);

@@ -48,10 +48,13 @@ ApplicationWindow {
     readonly property bool hasResult: last.outcome !== undefined
     readonly property bool tagPresent: backend.fieldCount > 0
     readonly property var inv: backend.inventory
+    readonly property var shelf: backend.shelf
+    // The inventory the open page shows: Inventory's or Shelf Order's.
+    readonly property var pageInv: backend.page === "shelforder" ? backend.shelf : backend.inventory
     readonly property bool onTool: backend.page !== "home"
     property string dismissedUpdate: ""
     readonly property bool dialogOpen: settingsEditor.opened || helpDialog.opened || pullDialog.opened
-                                       || clearDialog.opened || quitDialog.opened || endDialog.opened
+                                       || clearDialog.opened || quitDialog.opened || endDialog.opened || sweepDialog.opened
 
     function outcomeColor(outcome) {
         switch (outcome) {
@@ -87,9 +90,12 @@ ApplicationWindow {
 
     function listColor(list) {
         switch (list) {
-        case "found": return successColor
+        case "found":
+        case "order": return successColor
         case "unknown": return warningColor
-        case "missing": return secondaryColor
+        case "missing":
+        case "nocall":
+        case "sequence": return secondaryColor
         default: return dangerColor
         }
     }
@@ -99,6 +105,9 @@ ApplicationWindow {
         case "missing": return qsTr("Missing")
         case "problems": return qsTr("Problems")
         case "unknown": return qsTr("Not in report")
+        case "misplaced": return qsTr("Out of place")
+        case "sequence": return qsTr("All scans")
+        case "scanned": return qsTr("Scanned")
         default: return qsTr("Found")
         }
     }
@@ -173,6 +182,32 @@ ApplicationWindow {
         }
     }
 
+    function shelfHeadline() {
+        const scan = shelf.lastScan
+        if (shelf.state !== "ready")
+            return qsTr("No report yet")
+        if (scan.list === undefined) {
+            if (backend.readerState === "trouble")
+                return qsTr("The reader can't look for tags")
+            if (backend.readerState !== "ready")
+                return backend.running ? qsTr("Waiting for the reader") : qsTr("Reading is paused")
+            return qsTr("Scan the first item on the shelf")
+        }
+        if (scan.list === "failed")
+            return qsTr("Couldn't read the tag")
+        const earlier = (scan.earlier || []).length
+        if (earlier > 0 && scan.kind === "order")
+            return earlier === 1 ? qsTr("An item before this one is out of place") : qsTr("%1 items before this one are out of place").arg(earlier)
+        const again = scan.repeat ? qsTr(" (scanned before)") : ""
+        switch (scan.kind) {
+        case "order": return qsTr("In order") + again
+        case "misplaced": return qsTr("Out of place") + again
+        case "unknown": return qsTr("Not in the report") + again
+        case "nocall": return qsTr("No call number in Koha") + again
+        default: return qsTr("No item ID on the tag") + again
+        }
+    }
+
     function timeOf(iso) {
         const date = new Date(iso)
         return isNaN(date) ? "" : date.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
@@ -188,7 +223,7 @@ ApplicationWindow {
     }
 
     function simulateScan(kind) {
-        if (backend.simulator && inv.state === "ready")
+        if (backend.simulator && pageInv.state === "ready")
             backend.simulateScan(kind)
     }
 
@@ -209,11 +244,12 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+Left"; enabled: win.onTool && !win.dialogOpen; onActivated: win.goHome() }
     Shortcut { sequence: "Alt+1"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("retagger") }
     Shortcut { sequence: "Alt+2"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inventory") }
-    Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inspector") }
+    Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("shelforder") }
+    Shortcut { sequence: "Alt+4"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inspector") }
     Shortcut { sequence: "F5"; enabled: backend.page === "inspector" && !win.dialogOpen; onActivated: backend.readAgain() }
     Shortcut { sequence: "Ctrl+E"; enabled: backend.page === "inspector" && !win.dialogOpen && backend.inspections.length > 0; onActivated: saveInspectionsDialog.open() }
     Shortcut { sequence: "Ctrl+R"; enabled: win.onTool; onActivated: backend.running ? backend.stop() : backend.start() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: settingsEditor.edit(backend.page === "inventory" ? 2 : 0) }
+    Shortcut { sequence: "Ctrl+,"; onActivated: settingsEditor.edit(backend.page === "inventory" || backend.page === "shelforder" ? 2 : 0) }
     Shortcut { sequence: "Ctrl+PgDown"; enabled: settingsEditor.opened; onActivated: settingsTabs.currentIndex = (settingsTabs.currentIndex + 1) % settingsTabs.count }
     Shortcut { sequence: "Ctrl+PgUp"; enabled: settingsEditor.opened; onActivated: settingsTabs.currentIndex = (settingsTabs.currentIndex + settingsTabs.count - 1) % settingsTabs.count }
     readonly property bool retagSimulator: backend.simulator && (backend.page === "retagger" || backend.page === "inspector")
@@ -231,9 +267,20 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+2"; enabled: win.scanSimulator; onActivated: win.simulateScan("problem") }
     Shortcut { sequence: "Ctrl+3"; enabled: win.scanSimulator; onActivated: win.simulateScan("unknown") }
     Shortcut { sequence: "Ctrl+4"; enabled: win.scanSimulator; onActivated: win.simulateScan("unreadable") }
+    Shortcut { sequence: "Ctrl+5"; enabled: win.scanSimulator; onActivated: win.simulateScan("security") }
+    readonly property bool shelfSimulator: backend.simulator && backend.page === "shelforder" && shelf.state === "ready"
+    Shortcut { sequence: "Ctrl+1"; enabled: win.shelfSimulator; onActivated: win.simulateScan("shelf") }
+    Shortcut { sequence: "Ctrl+2"; enabled: win.shelfSimulator; onActivated: win.simulateScan("misplaced") }
+    Shortcut { sequence: "Ctrl+3"; enabled: win.shelfSimulator; onActivated: win.simulateScan("unknown") }
+    Shortcut { sequence: "Ctrl+4"; enabled: win.shelfSimulator; onActivated: win.simulateScan("unreadable") }
+    readonly property bool shelfKeys: backend.page === "shelforder" && !win.dialogOpen
+    Shortcut { sequence: "Ctrl+N"; enabled: win.shelfKeys && shelf.state !== "pulling" && shelf.kohaConfigured; onActivated: pullDialog.start(win.shelf) }
+    Shortcut { sequence: "Ctrl+F"; enabled: win.shelfKeys && shelf.state === "ready"; onActivated: shelfFilter.forceActiveFocus() }
+    Shortcut { sequence: "Ctrl+B"; enabled: win.shelfKeys && shelf.state === "ready"; onActivated: shelfBarcode.forceActiveFocus() }
+    Shortcut { sequence: "Ctrl+E"; enabled: win.shelfKeys && shelf.state === "ready"; onActivated: exportListDialog.start(shelfPage.list) }
     Shortcut { sequence: "Ctrl+0"; enabled: backend.simulator && win.onTool; onActivated: win.simulate("clear") }
     readonly property bool inventoryKeys: backend.page === "inventory" && !win.dialogOpen
-    Shortcut { sequence: "Ctrl+N"; enabled: win.inventoryKeys && inv.state !== "pulling" && inv.kohaConfigured; onActivated: pullDialog.start() }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.inventoryKeys && inv.state !== "pulling" && inv.kohaConfigured; onActivated: pullDialog.start(win.inv) }
     Shortcut { sequence: "Ctrl+F"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: listFilter.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+B"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: barcodeEntry.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+E"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: exportListDialog.start(inventoryPage.list) }
@@ -560,8 +607,9 @@ ApplicationWindow {
         property string note
         property color noteColor: win.secondaryColor
         Layout.preferredWidth: 360
-        Layout.preferredHeight: 270
-        padding: 22
+        Layout.preferredHeight: Math.max(270, implicitContentHeight + topPadding + bottomPadding)
+        Layout.fillHeight: true // as tall as the tallest tile in the row
+        padding: 20
         Accessible.role: Accessible.Button
         Accessible.name: text
         Accessible.description: description
@@ -589,7 +637,7 @@ ApplicationWindow {
                 visible: text.length > 0
                 color: tile.noteColor
                 wrapMode: Text.Wrap
-                maximumLineCount: 2
+                maximumLineCount: 3
                 elide: Text.ElideRight
             }
         }
@@ -635,18 +683,20 @@ ApplicationWindow {
                     sourceSize: Qt.size(64, 64)
                     source: backend.page === "retagger" ? "qrc:/retagger.svg"
                           : backend.page === "inventory" ? "qrc:/inventory.svg"
+                          : backend.page === "shelforder" ? "qrc:/shelforder.svg"
                           : backend.page === "inspector" ? "qrc:/inspector.svg" : "qrc:/tagmagic.svg"
                     fillMode: Image.PreserveAspectFit
                 }
                 Label {
                     text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory")
+                        : backend.page === "shelforder" ? qsTr("Shelf Order")
                         : backend.page === "inspector" ? qsTr("Inspector") : qsTr("Tag Magic")
                     font.pixelSize: 24
                     font.bold: true
                 }
                 Item { Layout.fillWidth: true }
                 Chip {
-                    visible: backend.page === "inspector"
+                    visible: backend.page === "inspector" || backend.page === "shelforder"
                     tint: win.infoColor
                     text: qsTr("Read only")
                 }
@@ -668,7 +718,7 @@ ApplicationWindow {
                     icon.color: win.selectionColor
                     Accessible.name: qsTr("Settings")
                     hint: qsTr("Settings")
-                    onClicked: settingsEditor.edit(backend.page === "inventory" ? 2 : 0)
+                    onClicked: settingsEditor.edit(backend.page === "inventory" || backend.page === "shelforder" ? 2 : 0)
                 }
                 ActionIcon {
                     objectName: "openHelp"
@@ -709,7 +759,8 @@ ApplicationWindow {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : backend.page === "inspector" ? 3 : 0
+            currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : backend.page === "inspector" ? 3
+                        : backend.page === "shelforder" ? 4 : 0
 
             // ---- Start screen -------------------------------------------------
             Item {
@@ -719,7 +770,7 @@ ApplicationWindow {
                     anchors.centerIn: parent
                     width: Math.min(parent.width, 1040)
                     spacing: 18
-                    readonly property real tileWidth: Math.min(330, (width - 44) / 3)
+                    readonly property real tileWidth: Math.min(300, (width - 66) / 4)
                     Heading {
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Choose a tool")
@@ -732,7 +783,7 @@ ApplicationWindow {
                             Layout.preferredWidth: homeColumn.tileWidth
                             text: qsTr("Retagger")
                             iconSource: "qrc:/retagger.svg"
-                            description: qsTr("Rewrite older library tags (ITG 16, Tech Logic, 3M, Danish and others) as ISO 28560-2, one item at a time.")
+                            description: qsTr("Rewrite older library tags (ITG 16, Tech Logic, 3M, Danish and others) as ISO 28560-2.")
                             note: qsTr("Alt+1")
                             onClicked: backend.openPage("retagger")
                         }
@@ -741,7 +792,7 @@ ApplicationWindow {
                             Layout.preferredWidth: homeColumn.tileWidth
                             text: qsTr("Inventory")
                             iconSource: "qrc:/inventory.svg"
-                            description: qsTr("Pull a shelf list from Koha, scan the shelves with the wand, and see what's missing and what needs attention.")
+                            description: qsTr("Pull a shelf list from Koha, scan the shelves, and see what's missing and what needs attention.")
                             note: win.inv.state === "ready"
                                 ? qsTr("In progress: %1 of %2 expected items found").arg(win.number(win.inv.counts.foundExpected)).arg(win.number(win.inv.counts.expected))
                                 : qsTr("Alt+2")
@@ -749,12 +800,24 @@ ApplicationWindow {
                             onClicked: backend.openPage("inventory")
                         }
                         ToolTile {
+                            objectName: "openShelfOrder"
+                            Layout.preferredWidth: homeColumn.tileWidth
+                            text: qsTr("Shelf Order")
+                            iconSource: "qrc:/shelforder.svg"
+                            description: qsTr("Sweep the wand along the shelves and find the items out of call number order.")
+                            note: win.shelf.state === "ready" && (win.shelf.counts.scans || 0) > 0
+                                ? qsTr("In progress: %1 scanned, %2 out of place").arg(win.number(win.shelf.counts.scans)).arg(win.number(win.shelf.counts.misplaced))
+                                : qsTr("Alt+3")
+                            noteColor: win.shelf.state === "ready" && (win.shelf.counts.scans || 0) > 0 ? win.selectionColor : win.secondaryColor
+                            onClicked: backend.openPage("shelforder")
+                        }
+                        ToolTile {
                             objectName: "openInspector"
                             Layout.preferredWidth: homeColumn.tileWidth
                             text: qsTr("Inspector")
                             iconSource: "qrc:/inspector.svg"
-                            description: qsTr("See everything on a tag without changing it: chip, security (AFI), data format, every field and every byte.")
-                            note: qsTr("Alt+3")
+                            description: qsTr("See everything on a tag without changing it: chip, security (AFI), data format, every field and byte.")
+                            note: qsTr("Alt+4")
                             onClicked: backend.openPage("inspector")
                         }
                     }
@@ -1231,7 +1294,7 @@ ApplicationWindow {
                                 Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
                                 Caption {
                                     Layout.fillWidth: true
-                                    text: qsTr("Fictional items (Ctrl+1 to Ctrl+4):")
+                                    text: qsTr("Fictional items (Ctrl+1 to Ctrl+5):")
                                 }
                                 GridLayout {
                                     Layout.fillWidth: true
@@ -1242,6 +1305,7 @@ ApplicationWindow {
                                     SimulateButton { scan: true; kind: "problem"; text: qsTr("Problem item") }
                                     SimulateButton { scan: true; kind: "unknown"; text: qsTr("Not in report") }
                                     SimulateButton { scan: true; kind: "unreadable"; text: qsTr("Blank tag") }
+                                    SimulateButton { scan: true; kind: "security"; text: qsTr("Security off") }
                                 }
                                 Button {
                                     Layout.fillWidth: true
@@ -1294,7 +1358,7 @@ ApplicationWindow {
                             objectName: "newInventory"
                             Layout.alignment: Qt.AlignHCenter
                             text: win.inv.kohaConfigured ? qsTr("New inventory…") : qsTr("Set up Koha…")
-                            onClicked: win.inv.kohaConfigured ? pullDialog.start() : settingsEditor.edit(1)
+                            onClicked: win.inv.kohaConfigured ? pullDialog.start(win.inv) : settingsEditor.edit(1)
                         }
                     }
 
@@ -1344,7 +1408,7 @@ ApplicationWindow {
                             Button {
                                 text: qsTr("New inventory…")
                                 enabled: win.inv.kohaConfigured
-                                onClicked: pullDialog.start()
+                                onClicked: pullDialog.start(win.inv)
                             }
                             Button {
                                 objectName: "endInventory"
@@ -1373,6 +1437,35 @@ ApplicationWindow {
                                   + ((win.inv.counts.away || 0) > 0
                                      ? qsTr(" · %1 more aren't expected on the shelf (checked out, lost, withdrawn or elsewhere)").arg(win.number(win.inv.counts.away)) : "")
                             wrapMode: Text.Wrap
+                        }
+                        RowLayout {
+                            objectName: "lastSeenStatus"
+                            Layout.fillWidth: true
+                            visible: !!win.inv.lastSeen.enabled
+                            spacing: 8
+                            readonly property var seen: win.inv.lastSeen
+                            BusyIndicator {
+                                visible: !!parent.seen.working
+                                running: visible
+                                Layout.preferredWidth: 20
+                                Layout.preferredHeight: 20
+                            }
+                            Caption {
+                                objectName: "lastSeenText"
+                                Layout.fillWidth: true
+                                text: parent.seen.problem
+                                    ? qsTr("Last seen updates stopped: %1").arg(parent.seen.problem)
+                                    : qsTr("Last seen in Koha: %1 updated").arg(win.number(parent.seen.updated))
+                                      + ((parent.seen.waiting || 0) > 0 ? qsTr(" · %1 waiting").arg(win.number(parent.seen.waiting)) : "")
+                                      + ((parent.seen.skipped || 0) > 0 ? qsTr(" · %1 skipped (see the scanned report)").arg(win.number(parent.seen.skipped)) : "")
+                                color: parent.seen.problem ? win.dangerColor : win.secondaryColor
+                                wrapMode: Text.Wrap
+                            }
+                            Button {
+                                visible: !!parent.seen.problem
+                                text: qsTr("Try again")
+                                onClicked: win.inv.retryLastSeen()
+                            }
                         }
 
                         RowLayout {
@@ -1547,8 +1640,11 @@ ApplicationWindow {
                             }
                             Button {
                                 objectName: "exportAll"
-                                text: qsTr("Export all lists…")
-                                onClicked: exportAllDialog.open()
+                                text: qsTr("Save reports…")
+                                onClicked: exportAllDialog.start(false)
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Missing, problems and every scan, as three CSV files in a folder you choose")
                             }
                             Caption {
                                 objectName: "inventoryMessage"
@@ -1878,6 +1974,561 @@ ApplicationWindow {
                     }
                 }
             }
+
+            // ---- Shelf Order --------------------------------------------------
+            RowLayout {
+                id: shelfPage
+                objectName: "shelfPage"
+                property string list: "misplaced"
+                readonly property var model: list === "unknown" ? win.shelf.unknown
+                                           : list === "sequence" ? win.shelf.sequence : win.shelf.misplaced
+                spacing: 18
+
+                Panel {
+                    Layout.preferredWidth: 360
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        ReaderStatus { Layout.fillWidth: true }
+
+                        Rectangle {
+                            id: shelfCard
+                            objectName: "shelfCard"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: shelfCardContent.implicitHeight + 32
+                            radius: 4
+                            readonly property var scan: win.shelf.lastScan
+                            readonly property bool showScan: win.shelf.state === "ready" && scan.list !== undefined
+                            readonly property var earlier: showScan ? (scan.earlier || []) : []
+                            readonly property string kind: scan.list === "failed" ? "problems" : earlier.length > 0 ? "misplaced" : (scan.kind || "")
+                            readonly property color tint: showScan ? win.listColor(kind) : win.gridColor
+                            color: showScan ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                            border.color: tint
+                            border.width: showScan ? 2 : 1
+                            ColumnLayout {
+                                id: shelfCardContent
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.top: parent.top
+                                anchors.margins: 16
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    BusyIndicator {
+                                        visible: backend.phase !== "idle"
+                                        running: visible
+                                        Layout.preferredWidth: 28
+                                        Layout.preferredHeight: 28
+                                    }
+                                    Label {
+                                        objectName: "shelfHeadline"
+                                        Layout.fillWidth: true
+                                        text: win.shelfHeadline()
+                                        font.pixelSize: 19
+                                        font.bold: true
+                                        wrapMode: Text.Wrap
+                                        color: shelfCard.showScan ? shelfCard.tint : win.foregroundColor
+                                    }
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: !shelfCard.showScan
+                                    text: win.shelf.state === "ready"
+                                        ? qsTr("Sweep the wand along the shelves in call number order, one tag after the next. Items in order tick; items out of place buzz.")
+                                        : qsTr("Pull a report from Koha for the shelves you're putting in order, then sweep them.")
+                                }
+                                Label {
+                                    objectName: "shelfCallNumber"
+                                    Layout.fillWidth: true
+                                    visible: shelfCard.showScan && !!shelfCard.scan.callNumber
+                                    text: shelfCard.scan.callNumber || ""
+                                    font.pixelSize: 24
+                                    font.bold: true
+                                    font.family: "monospace"
+                                    elide: Text.ElideRight
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    visible: shelfCard.showScan && shelfCard.scan.list !== "failed"
+                                    text: shelfCard.scan.title || ""
+                                    font.bold: true
+                                    wrapMode: Text.Wrap
+                                    maximumLineCount: 2
+                                    elide: Text.ElideRight
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    visible: text.length > 0 && shelfCard.showScan
+                                    text: [shelfCard.scan.barcode, shelfCard.scan.author].filter(part => !!part).join(" · ")
+                                    elide: Text.ElideRight
+                                    wrapMode: Text.NoWrap
+                                }
+                                Label {
+                                    objectName: "shelfStatus"
+                                    Layout.fillWidth: true
+                                    visible: shelfCard.showScan && shelfCard.scan.kind !== "order"
+                                    text: shelfCard.scan.status || ""
+                                    color: win.listColor(shelfCard.scan.list === "failed" ? "problems" : shelfCard.scan.kind)
+                                    wrapMode: Text.Wrap
+                                }
+                                Repeater {
+                                    model: shelfCard.earlier
+                                    delegate: ColumnLayout {
+                                        required property var modelData
+                                        Layout.fillWidth: true
+                                        Layout.topMargin: 6
+                                        spacing: 2
+                                        Rectangle {
+                                            Layout.fillWidth: true
+                                            Layout.bottomMargin: 4
+                                            implicitHeight: 1
+                                            color: Qt.alpha(win.dangerColor, 0.4)
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData.callNumber || modelData.barcode || ""
+                                            font.family: "monospace"
+                                            font.bold: true
+                                            color: win.dangerColor
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: modelData.title || ""
+                                            elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: modelData.status || ""
+                                            color: win.dangerColor
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            enabled: win.shelf.state === "ready"
+                            OutlinedTextField {
+                                id: shelfBarcode
+                                objectName: "shelfBarcode"
+                                Layout.fillWidth: true
+                                placeholderText: qsTr("Barcode (Ctrl+B)")
+                                Accessible.name: qsTr("Barcode")
+                                onAccepted: {
+                                    win.shelf.addBarcode(text)
+                                    clear()
+                                }
+                            }
+                            Button {
+                                text: qsTr("Add")
+                                enabled: shelfBarcode.text.trim().length > 0
+                                onClicked: shelfBarcode.accepted()
+                            }
+                        }
+
+
+                        Item { Layout.fillHeight: true }
+
+                        Button {
+                            Layout.alignment: Qt.AlignRight
+                            enabled: win.shelf.state === "ready"
+                            text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                            onClicked: backend.running ? backend.stop() : backend.start()
+                        }
+
+                        Rectangle {
+                            objectName: "shelfSimulatorPanel"
+                            visible: backend.simulator && win.shelf.state === "ready"
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            implicitHeight: shelfSimulatorContent.implicitHeight + 24
+                            radius: 4
+                            color: "transparent"
+                            border.color: Qt.alpha(win.warningColor, 0.6)
+                            ColumnLayout {
+                                id: shelfSimulatorContent
+                                anchors.fill: parent
+                                anchors.margins: 12
+                                spacing: 6
+                                Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Fictional items (Ctrl+1 to Ctrl+4):")
+                                }
+                                GridLayout {
+                                    Layout.fillWidth: true
+                                    columns: 2
+                                    columnSpacing: 6
+                                    rowSpacing: 6
+                                    SimulateButton { scan: true; kind: "shelf"; text: qsTr("Next along") }
+                                    SimulateButton { scan: true; kind: "misplaced"; text: qsTr("Out of place") }
+                                    SimulateButton { scan: true; kind: "unknown"; text: qsTr("Not in report") }
+                                    SimulateButton { scan: true; kind: "unreadable"; text: qsTr("Blank tag") }
+                                }
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: qsTr("Take the tags away (Ctrl+0)")
+                                    enabled: win.tagPresent
+                                    onClicked: win.simulate("clear")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Panel {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    // No report yet.
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width - 60, 460)
+                        visible: win.shelf.state === "empty"
+                        spacing: 12
+                        Image {
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredWidth: 72
+                            Layout.preferredHeight: 72
+                            sourceSize: Qt.size(144, 144)
+                            source: "qrc:/shelforder.svg"
+                        }
+                        Heading {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: qsTr("No shelf report yet")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: win.shelf.kohaConfigured
+                                ? qsTr("Choose the library and shelving location you're putting in order. Tag Magic pulls their call numbers from Koha once, then checks each item's place as you sweep, without asking Koha again.")
+                                : qsTr("Tag Magic needs a Koha API key to pull the call numbers. Add it in Settings → Koha.")
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            visible: text.length > 0
+                            text: win.shelf.message
+                            wrapMode: Text.Wrap
+                            color: win.warningColor
+                        }
+                        PrimaryButton {
+                            objectName: "newShelfReport"
+                            Layout.alignment: Qt.AlignHCenter
+                            text: win.shelf.kohaConfigured ? qsTr("New shelf report…") : qsTr("Set up Koha…")
+                            onClicked: win.shelf.kohaConfigured ? pullDialog.start(win.shelf) : settingsEditor.edit(1)
+                        }
+                    }
+
+                    // Pulling.
+                    ColumnLayout {
+                        anchors.centerIn: parent
+                        width: Math.min(parent.width - 60, 460)
+                        visible: win.shelf.state === "pulling"
+                        spacing: 12
+                        Heading {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: qsTr("Pulling the report from Koha…")
+                        }
+                        ProgressBar {
+                            Layout.fillWidth: true
+                            from: 0
+                            to: Math.max(1, win.shelf.pullTotal)
+                            value: win.shelf.pullDone
+                            indeterminate: win.shelf.pullTotal === 0
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignHCenter
+                            text: win.shelf.pullTotal > 0
+                                ? qsTr("%1 of %2 items. Large reports take a few minutes: Koha is asked in small steps so it isn't overloaded.").arg(win.number(win.shelf.pullDone)).arg(win.number(win.shelf.pullTotal))
+                                : qsTr("Asking Koha…")
+                        }
+                        Button {
+                            Layout.alignment: Qt.AlignHCenter
+                            text: qsTr("Cancel")
+                            onClicked: win.shelf.cancelPull()
+                        }
+                    }
+
+                    // The sweep.
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+                        visible: win.shelf.state === "ready"
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Heading { text: qsTr("Shelf order") }
+                            Item { Layout.fillWidth: true }
+                            Button {
+                                text: qsTr("New report…")
+                                enabled: win.shelf.kohaConfigured
+                                onClicked: pullDialog.start(win.shelf)
+                            }
+                            Button {
+                                objectName: "newSweep"
+                                text: qsTr("New sweep…")
+                                enabled: (win.shelf.counts.scans || 0) > 0
+                                onClicked: sweepDialog.open()
+                            }
+                        }
+                        Caption {
+                            objectName: "shelfScope"
+                            Layout.fillWidth: true
+                            text: (win.shelf.scope.description || "") + (win.shelf.scope.pulledAt
+                                  ? qsTr(" · pulled %1").arg(new Date(win.shelf.scope.pulledAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : "")
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Label {
+                                objectName: "shelfProgress"
+                                Layout.fillWidth: true
+                                readonly property var counts: win.shelf.counts
+                                text: qsTr("%1 scanned · %2 in order · %3 out of place").arg(win.number(counts.scans)).arg(win.number(counts.inOrder)).arg(win.number(counts.misplaced))
+                                      + ((counts.unknown || 0) > 0 ? qsTr(" · %1 not in the report").arg(win.number(counts.unknown)) : "")
+                                      + ((counts.noCallNumber || 0) > 0 ? qsTr(" · %1 without a call number").arg(win.number(counts.noCallNumber)) : "")
+                                      + ((counts.unreadable || 0) > 0 ? qsTr(" · %1 without an item ID").arg(win.number(counts.unreadable)) : "")
+                                wrapMode: Text.Wrap
+                            }
+                            OutlinedComboBox {
+                                objectName: "sweepDirection"
+                                Layout.alignment: Qt.AlignTop
+                                Layout.preferredWidth: 190
+                                textRole: "text"
+                                valueRole: "value"
+                                model: [{ text: qsTr("Sweeping left to right"), value: false },
+                                        { text: qsTr("Sweeping right to left"), value: true }]
+                                currentIndex: backend.settings.shelfRightToLeft ? 1 : 0
+                                onActivated: backend.saveSettings({ shelfRightToLeft: currentValue })
+                                Accessible.name: qsTr("Sweep direction")
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Left to right, call numbers go up along the shelf; right to left, they go down")
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: ["misplaced", "unknown", "sequence"]
+                                    delegate: NavigationButton {
+                                        required property string modelData
+                                        objectName: "shelfList-" + modelData
+                                        readonly property var listModel: modelData === "unknown" ? win.shelf.unknown
+                                                                       : modelData === "sequence" ? win.shelf.sequence : win.shelf.misplaced
+                                        text: win.listLabel(modelData) + "  " + win.number(listModel.total)
+                                        checked: shelfPage.list === modelData
+                                        onClicked: shelfPage.list = modelData
+                                    }
+                                }
+                            }
+                            OutlinedTextField {
+                                id: shelfFilter
+                                objectName: "shelfFilter"
+                                Layout.alignment: Qt.AlignTop
+                                Layout.preferredWidth: 160
+                                placeholderText: qsTr("Filter (Ctrl+F)")
+                                Accessible.name: qsTr("Filter the lists")
+                                text: win.shelf.search
+                                onTextEdited: win.shelf.search = text
+                            }
+                        }
+
+                        ListView {
+                            id: shelfList
+                            objectName: "shelfList"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            model: shelfPage.model
+                            // The scan number only when there's room for the titles too.
+                            readonly property bool showPosition: width >= 640
+                            readonly property real positionWidth: 64
+                            readonly property real callWidth: Math.max(110, Math.min(200, (width - 12) * 0.24))
+                            readonly property real statusWidth: Math.max(140, Math.min(340, (width - 12) * 0.34))
+                            ScrollBar.vertical: ScrollBar {}
+                            headerPositioning: ListView.OverlayHeader
+                            header: GridRow {
+                                z: 2
+                                heading: true
+                                width: shelfList.width - 12
+                                implicitHeight: 36
+                                visible: shelfList.count > 0
+                                height: visible ? implicitHeight : 0
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    CellColumn {
+                                        visible: shelfList.showPosition
+                                        columnWidth: shelfList.positionWidth
+                                        Label { text: qsTr("Scan"); color: win.secondaryColor; font.bold: true }
+                                    }
+                                    GridDivider { visible: shelfList.showPosition }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.leftMargin: 12
+                                        text: qsTr("Item")
+                                        color: win.secondaryColor
+                                        font.bold: true
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: shelfList.callWidth
+                                        Label { text: qsTr("Call number"); color: win.secondaryColor; font.bold: true }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: shelfList.statusWidth
+                                        Label { text: qsTr("Place"); color: win.secondaryColor; font.bold: true }
+                                    }
+                                }
+                            }
+                            delegate: GridRow {
+                                id: shelfEntry
+                                required property int index
+                                required property string barcode
+                                required property string title
+                                required property string author
+                                required property string callNumber
+                                required property string location
+                                required property string status
+                                required property string time
+                                required property string kind
+                                required property int position
+                                alternate: index % 2 !== 0
+                                width: ListView.view.width - 12
+                                height: Math.max(56, Math.max(shelfEntryItem.implicitHeight, shelfEntryStatus.implicitHeight) + 16)
+                                RowLayout {
+                                    anchors.fill: parent
+                                    spacing: 0
+                                    CellColumn {
+                                        visible: shelfList.showPosition
+                                        columnWidth: shelfList.positionWidth
+                                        Label {
+                                            text: "#" + shelfEntry.position
+                                            color: win.secondaryColor
+                                            font.family: "monospace"
+                                        }
+                                    }
+                                    GridDivider { visible: shelfList.showPosition }
+                                    ColumnLayout {
+                                        id: shelfEntryItem
+                                        Layout.fillWidth: true
+                                        Layout.preferredWidth: 1
+                                        Layout.leftMargin: 12
+                                        Layout.rightMargin: 12
+                                        spacing: 2
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: shelfEntry.title
+                                            font.bold: true
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: [shelfEntry.barcode, shelfEntry.author].filter(part => !!part).join(" · ")
+                                            elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                        }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        columnWidth: shelfList.callWidth
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: shelfEntry.callNumber
+                                            font.family: "monospace"
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: shelfEntry.location
+                                            elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                        }
+                                    }
+                                    GridDivider {}
+                                    CellColumn {
+                                        id: shelfEntryStatus
+                                        columnWidth: shelfList.statusWidth
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: shelfEntry.status
+                                            color: win.listColor(shelfEntry.kind === "unreadable" ? "problems" : shelfEntry.kind)
+                                            font.bold: shelfEntry.kind !== "order"
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 3
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            visible: shelfEntry.time.length > 0
+                                            text: qsTr("Scanned %1").arg(win.timeOf(shelfEntry.time))
+                                        }
+                                    }
+                                }
+                            }
+                            Caption {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 40, 380)
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: shelfList.count === 0
+                                text: shelfPage.model.total > 0 ? qsTr("Nothing here matches the filter.")
+                                    : shelfPage.list === "misplaced" ? qsTr("Nothing out of place so far. Items out of call number order are listed here, with where each one belongs.")
+                                    : shelfPage.list === "unknown" ? qsTr("Every item scanned so far is in the report. Items from other shelves or collections are listed here.")
+                                    : qsTr("Every item you scan is listed here, newest first, with its place on the shelf.")
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                objectName: "exportShelfList"
+                                text: qsTr("Export %1…").arg(win.listLabel(shelfPage.list).toLowerCase())
+                                onClicked: exportListDialog.start(shelfPage.list)
+                            }
+                            Button {
+                                objectName: "exportShelfAll"
+                                text: qsTr("Save reports…")
+                                onClicked: exportAllDialog.start(false)
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Out of place, not in the report and the whole sweep, as three CSV files in a folder you choose")
+                            }
+                            Caption {
+                                objectName: "shelfMessage"
+                                Layout.fillWidth: true
+                                text: win.shelf.message
+                                elide: Text.ElideMiddle
+                                wrapMode: Text.NoWrap
+                                ToolTip.visible: shelfMessageHover.hovered && truncated
+                                ToolTip.text: text
+                                HoverHandler { id: shelfMessageHover }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1905,21 +2556,30 @@ ApplicationWindow {
         function start(name) {
             list = name
             title = qsTr("Export the %1 list").arg(win.listLabel(name).toLowerCase())
-            selectedFile = currentFolder + "/" + win.inv.suggestedFileName(name)
+            selectedFile = currentFolder + "/" + win.pageInv.suggestedFileName(name)
             open()
         }
         fileMode: FileDialog.SaveFile
         defaultSuffix: "csv"
         nameFilters: [qsTr("CSV files (*.csv)")]
         currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
-        onAccepted: win.inv.exportList(list, selectedFile)
+        onAccepted: win.pageInv.exportList(list, selectedFile)
     }
 
     FolderDialog {
         id: exportAllDialog
-        title: qsTr("Choose a folder for the four lists")
+        // End the inventory once the reports are saved.
+        property bool thenEnd: false
+        function start(end) {
+            thenEnd = end
+            open()
+        }
+        title: qsTr("Choose a folder for the reports")
         currentFolder: StandardPaths.writableLocation(StandardPaths.DocumentsLocation)
-        onAccepted: win.inv.exportAll(selectedFolder)
+        onAccepted: {
+            if (win.pageInv.exportAll(selectedFolder) && thenEnd)
+                win.pageInv.discard()
+        }
     }
 
     FileDialog {
@@ -1935,16 +2595,19 @@ ApplicationWindow {
     EditorDialog {
         id: pullDialog
         objectName: "pullDialog"
-        title: qsTr("New inventory")
+        title: target && target.shelfOrder ? qsTr("New shelf order report") : qsTr("New inventory")
+        // backend.inventory or backend.shelf
+        property var target: backend.inventory
         width: Math.min(win.width - 36, 620)
         height: Math.min(win.height - 36, 660)
         property string library: ""
         property var locationCodes: [""]
-        readonly property var options: win.inv.options
-        readonly property bool loading: win.inv.optionsState === "loading"
+        readonly property var options: pullDialog.target.options
+        readonly property bool loading: pullDialog.target.optionsState === "loading"
 
-        function start() {
-            const last = win.inv.lastScope
+        function start(inventory) {
+            target = inventory
+            const last = pullDialog.target.lastScope
             library = last.library || ""
             locationCodes = last.locations && last.locations.length > 0 ? last.locations.slice() : [""]
             matchBox.currentIndex = last.byHoldingLibrary ? 1 : 0
@@ -1953,7 +2616,7 @@ ApplicationWindow {
             pullForm.pendingCollection = last.collection || ""
             pullForm.pendingItemType = last.itemType || ""
             pullForm.reselect()
-            win.inv.loadOptions(library, win.inv.optionsState === "ready")
+            pullDialog.target.loadOptions(library, pullDialog.target.optionsState === "ready")
             open()
         }
 
@@ -2000,21 +2663,25 @@ ApplicationWindow {
                 }
 
                 Connections {
-                    target: win.inv
+                    target: pullDialog.target
                     // After the boxes have their new lists.
                     function onOptionsChanged() { Qt.callLater(pullForm.reselect) }
                 }
 
                 Label {
                     Layout.fillWidth: true
-                    visible: win.inv.state === "ready"
-                    text: qsTr("This ends the current inventory (%1 scanned). Export its lists first if you need them; Tag Magic keeps its files as the previous inventory.").arg(win.number(win.inv.counts.scans))
+                    visible: pullDialog.target.state === "ready"
+                    text: pullDialog.target.shelfOrder
+                        ? qsTr("This replaces the current report and its sweep (%1 scanned). Export the lists first if you need them.").arg(win.number(pullDialog.target.counts.scans))
+                        : qsTr("This ends the current inventory (%1 scanned). Save its reports first if you need them; Tag Magic keeps its files as the previous inventory.").arg(win.number(pullDialog.target.counts.scans))
                     color: win.warningColor
                     wrapMode: Text.Wrap
                 }
                 Caption {
                     Layout.fillWidth: true
-                    text: qsTr("Choose what you're checking. Tag Magic pulls those items from Koha once, with their status, and checks every scan against that list.")
+                    text: pullDialog.target.shelfOrder
+                        ? qsTr("Choose the shelves you're putting in order. Tag Magic pulls their items and call numbers from Koha once, then checks each scan's place along the shelf.")
+                        : qsTr("Choose what you're checking. Tag Magic pulls those items from Koha once, with their status, and checks every scan against that list.")
                 }
                 RowLayout {
                     visible: pullDialog.loading
@@ -2023,14 +2690,14 @@ ApplicationWindow {
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    visible: win.inv.optionsState === "failed"
+                    visible: pullDialog.target.optionsState === "failed"
                     Label {
                         Layout.fillWidth: true
-                        text: win.inv.optionsMessage
+                        text: pullDialog.target.optionsMessage
                         color: win.dangerColor
                         wrapMode: Text.Wrap
                     }
-                    Button { text: qsTr("Try again"); onClicked: win.inv.loadOptions(pullDialog.library) }
+                    Button { text: qsTr("Try again"); onClicked: pullDialog.target.loadOptions(pullDialog.library) }
                 }
                 GridLayout {
                     columns: 2
@@ -2049,7 +2716,7 @@ ApplicationWindow {
                         displayText: currentIndex < 0 ? qsTr("Choose a library") : currentText
                         onActivated: {
                             pullDialog.library = currentValue
-                            win.inv.loadOptions(currentValue, true)
+                            pullDialog.target.loadOptions(currentValue, true)
                         }
                     }
 
@@ -2156,7 +2823,9 @@ ApplicationWindow {
                 }
                 Caption {
                     Layout.fillWidth: true
-                    text: qsTr("For a section of the shelves, such as FIC A to FIC C. A call number that starts with the \"to\" value counts as inside it. Items outside the range aren't expected; if one turns up on these shelves it's listed as a problem.")
+                    text: pullDialog.target.shelfOrder
+                        ? qsTr("For a section of the shelves, such as FIC A to FIC C. A call number that starts with the \"to\" value counts as inside it.")
+                        : qsTr("For a section of the shelves, such as FIC A to FIC C. A call number that starts with the \"to\" value counts as inside it. Items outside the range aren't expected; if one turns up on these shelves it's listed as a problem.")
                 }
                 RowLayout {
                     Layout.fillWidth: true
@@ -2167,7 +2836,7 @@ ApplicationWindow {
                         text: qsTr("Pull report")
                         enabled: pullDialog.library.length > 0 && !pullDialog.loading
                         onClicked: {
-                            win.inv.pull(pullDialog.scope())
+                            pullDialog.target.pull(pullDialog.scope())
                             pullDialog.close()
                         }
                     }
@@ -2380,7 +3049,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Inventory reads items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. Tag Magic only reads from Koha.")
+                            text: qsTr("Inventory and Shelf Order read items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. Tag Magic only reads from Koha, unless you turn on Last seen updates in Settings → Inventory.")
                         }
                         GridLayout {
                             columns: 2
@@ -2457,7 +3126,8 @@ ApplicationWindow {
                             {key: "problemRestricted", text: qsTr("Restricted")},
                             {key: "problemOtherLibrary", text: qsTr("Koha shows the item at another library")},
                             {key: "problemOutOfRange", text: qsTr("Call number outside the inventory's range")},
-                            {key: "problemTemporaryLocation", text: qsTr("Shelving location isn't its permanent one (such as a shelving cart)")}
+                            {key: "problemTemporaryLocation", text: qsTr("Shelving location isn't its permanent one (such as a shelving cart)")},
+                            {key: "problemSecurity", text: qsTr("Security check: the tag says on loan (its AFI), but Koha says it isn't checked out")}
                         ]
                         property var checks: ({})
                         function load() {
@@ -2467,9 +3137,10 @@ ApplicationWindow {
                                 values[rule.key] = s[rule.key]
                             checks = values
                             inventoryTick.checked = s.inventoryTick
+                            updateLastSeen.checked = s.kohaUpdateLastSeen
                         }
                         function save() {
-                            const changes = {inventoryTick: inventoryTick.checked}
+                            const changes = {inventoryTick: inventoryTick.checked, kohaUpdateLastSeen: updateLastSeen.checked}
                             for (const rule of rules)
                                 changes[rule.key] = !!checks[rule.key]
                             backend.saveSettings(changes)
@@ -2493,11 +3164,25 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing.")
+                            text: qsTr("Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing. The security check reads each tag's AFI, which takes the reader a moment longer per tag; on-loan values are the one in Settings → ISO output and the common C2, DA, 9D and 91.")
                         }
                         OutlinedCheckBox {
                             id: inventoryTick
                             text: qsTr("Tick for each item found (problems always buzz when sounds are on)")
+                        }
+                        Label {
+                            Layout.topMargin: 8
+                            text: qsTr("Last seen in Koha")
+                            font.bold: true
+                        }
+                        OutlinedCheckBox {
+                            id: updateLastSeen
+                            objectName: "updateLastSeen"
+                            text: qsTr("Update each scanned item's Last seen date in Koha")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("The only change Tag Magic makes in Koha. Each item on the report you scan gets Last seen set to when you scanned it, one item at a time with a pause between, while you carry on scanning. The API key's staff user needs the edit_items permission (Cataloging). Koha erases an item's extra 952 subfields when its API changes the item, so items that have any are skipped; the scanned report lists them.")
                         }
                         Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
                         RowLayout {
@@ -2992,15 +3677,64 @@ ApplicationWindow {
         id: endDialog
         objectName: "endDialog"
         title: qsTr("End this inventory?")
+        width: 520
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        background: Panel {}
+        readonly property int waiting: win.inv.lastSeen.waiting || 0
+        contentItem: ColumnLayout {
+            spacing: 12
+            Caption {
+                Layout.fillWidth: true
+                text: qsTr("Save the reports first: the missing items, the problem items, and every scan with its result, as three CSV files. Ending clears the lists and stops the reader; Tag Magic keeps this inventory's report and scans in the data folder as the previous inventory.")
+            }
+            Label {
+                objectName: "endWaiting"
+                Layout.fillWidth: true
+                visible: endDialog.waiting > 0
+                text: endDialog.waiting === 1 ? qsTr("1 item is still waiting for its Last seen update in Koha. Ending now drops it.")
+                                              : qsTr("%1 items are still waiting for their Last seen update in Koha. Ending now drops them.").arg(win.number(endDialog.waiting))
+                color: win.warningColor
+                wrapMode: Text.Wrap
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Cancel"); onClicked: endDialog.close() }
+                Button {
+                    objectName: "endWithoutSaving"
+                    text: qsTr("End without saving")
+                    onClicked: {
+                        endDialog.close()
+                        win.inv.discard()
+                    }
+                }
+                PrimaryButton {
+                    objectName: "saveAndEnd"
+                    text: qsTr("Save reports and end…")
+                    onClicked: {
+                        endDialog.close()
+                        exportAllDialog.start(true)
+                    }
+                }
+            }
+        }
+    }
+
+    Dialog {
+        id: sweepDialog
+        objectName: "sweepDialog"
+        title: qsTr("Start a new sweep?")
         width: 460
         anchors.centerIn: Overlay.overlay
         modal: true
         background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
         contentItem: Caption {
-            text: qsTr("The lists are cleared and the reader stops. Export the lists first if you need them. Tag Magic keeps this inventory's report and scans in the data folder as the previous inventory.")
+            text: qsTr("The scans so far are cleared and every tag counts again; the report stays. Start a new sweep for each run of shelves you scan in one go. Export the lists first if you need them.")
         }
-        onAccepted: win.inv.discard()
+        onAccepted: win.shelf.newSweep()
     }
 
     Dialog {
@@ -3043,19 +3777,22 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, and Inspector shows everything on a tag without changing it. All three use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
+                        {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, Shelf Order finds items out of call number order, and Inspector shows everything on a tag without changing it. All four use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
                         {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the TagMagic folder, next to TagMagic.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to TagMagic.exe.")},
                         {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
                         {heading: qsTr("Retagger"), title: true, body: qsTr("Retagger reads ITG 16, Tech Logic, 3M alphanumeric, Danish data model (ISO 28560-3) and plain text tags; Settings → Tag formats turns each one on or off and sets the barcode rules: length, an optional prefix and the check digit. Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
                         {heading: qsTr("Convert tags"), body: qsTr("Place one item on the reader (or hold the wand still on its tag) and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. Each tag is listed once: reading it again does nothing until you clear the list, except after a failure, which is tried again. If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Every result is saved in retag-log.csv in the data folder.")},
-                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory needs a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission; Tag Magic only reads.")},
+                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory and Shelf Order need a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission. Tag Magic only reads from Koha, unless you turn on Last seen updates.")},
                         {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. Tag Magic pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
                         {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). Tag Magic saves every scan as it happens, so you can close it and carry on later.")},
-                        {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
-                        {heading: qsTr("Export"), body: qsTr("Export saves the list you're looking at as a CSV file; Export all lists saves all four into a folder, named after the date, library and location. Filters don't affect exports.")},
+                        {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), items whose tag says on loan (security off) though Koha says they aren't checked out, and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
+                        {heading: qsTr("Reports"), body: qsTr("Save reports (also offered when you end an inventory) saves three CSV files into a folder: the missing items, the problem items, and every scan with its result, oldest first. Their names start with the date, library and location. Export saves just the list you're looking at. Filters don't affect either.")},
+                        {heading: qsTr("Last seen in Koha"), body: qsTr("Settings → Inventory can update each scanned item's Last seen date in Koha, the one change Tag Magic ever makes there. Items are updated one at a time while you carry on scanning, and the inventory shows how many are done. The API key's staff user needs the edit_items permission. Koha's API erases an item's extra 952 subfields when it changes the item, so items with any are skipped, and the scanned report says why. If updates stop (no permission, no network), Try again carries on; scans made meanwhile wait their turn.")},
+                        {heading: qsTr("Shelf Order"), title: true, body: qsTr("Shelf Order checks that items stand in call number order. It has its own report: New shelf report pulls the call numbers of the shelves you're checking, with the same choices as an inventory. Then sweep the wand along the shelves, one tag after the next. Items in order tick; an item out of place buzzes and says where it belongs, between the call numbers around it. Nothing is written to the tags or to Koha.")},
+                        {heading: qsTr("Sweeping"), body: qsTr("Tags the wand reads together, in the same moment, are taken to be in either order, so a quick sweep is fine. An item far ahead of its neighbours only shows as out of place once the next item along is read, so the card may point back at it. Items with the same call number are in order whichever way round they stand. Choose Sweeping right to left if call numbers go down the way you sweep. Start a New sweep for each run of shelves you scan in one go: going back to an earlier shelf without one makes everything after it look out of place.")},
                         {heading: qsTr("Inspector"), title: true, body: qsTr("Inspector reads a tag in full and changes nothing: the chip and its maker, the DSFID and AFI (security) bytes, every block with its lock state, and the fields of its data format with the bytes each one comes from. Each tag is read when it's placed on the reader; Read again (F5) reads the tags on the reader once more.")},
                         {heading: qsTr("Share what's on a tag"), body: qsTr("Copy puts the selected tag's details on the clipboard as text; Save all (Ctrl+E) writes every tag read this session to a text file. Clear starts a new list. A tag in a format Tag Magic doesn't know shows any readable text it holds and its raw bytes, which is enough to work out the layout.")},
-                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1, Alt+2, Alt+3   Open Retagger, Inventory or Inspector\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory\nCtrl+B   Type a barcode (Inventory)\nCtrl+F   Filter the lists (Inventory)\nCtrl+E   Export the list you're looking at (Inventory) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
+                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1 to Alt+4   Open Retagger, Inventory, Shelf Order or Inspector\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory or shelf report\nCtrl+B   Type a barcode (Inventory, Shelf Order)\nCtrl+F   Filter the lists (Inventory, Shelf Order)\nCtrl+E   Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
                     ]
                     delegate: ColumnLayout {
                         required property var modelData

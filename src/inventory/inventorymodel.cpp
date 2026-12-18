@@ -61,6 +61,16 @@ void InventoryModel::setFilter(const QString &text) {
     reset(QList<Row>(m_all));
 }
 
+void InventoryModel::refresh() {
+    // The filter looks at what the rows show, so it may match other rows now.
+    if (!m_filter.isEmpty()) {
+        reset(QList<Row>(m_all));
+        return;
+    }
+    if (!m_visible.isEmpty())
+        emit dataChanged(index(0), index(int(m_visible.size()) - 1));
+}
+
 int InventoryModel::rowCount(const QModelIndex &parent) const { return parent.isValid() ? 0 : int(m_visible.size()); }
 
 QVariant InventoryModel::data(const QModelIndex &index, int role) const {
@@ -72,5 +82,6 @@ QVariant InventoryModel::data(const QModelIndex &index, int role) const {
 QHash<int, QByteArray> InventoryModel::roleNames() const {
     return {{BarcodeRole, "barcode"},       {TitleRole, "title"},   {AuthorRole, "author"},
             {CallNumberRole, "callNumber"}, {LocationRole, "location"}, {StatusRole, "status"},
-            {TimeRole, "time"},             {UidRole, "uid"},       {DetailRole, "detail"}};
+            {TimeRole, "time"},             {UidRole, "uid"},       {DetailRole, "detail"},
+            {KindRole, "kind"},             {PositionRole, "position"}};
 }

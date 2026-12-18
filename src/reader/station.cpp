@@ -49,6 +49,7 @@ StationSettings StationSettings::fromMap(const QVariantMap &map) {
     const QString task = map.value("task", s.task).toString();
     s.task = task == u"retag" || task == u"inventory" ? task : QStringLiteral("inspect");
     s.writeTags = map.value("writeTags", s.writeTags).toBool();
+    s.readAfi = map.value("readAfi", s.readAfi).toBool();
     s.decode.danish = map.value("danish", true).toBool();
     s.decode.threeM = map.value("threeM", true).toBool();
     s.decode.plainText = map.value("plainText", true).toBool();
@@ -364,12 +365,15 @@ void Station::simulate(const QString &kind) {
         simulated->addTag(SimulatedTransport::makeTag(kind, ++m_simulatedSerial));
 }
 
-void Station::simulateItem(const QString &itemId) {
+void Station::simulateItem(const QString &itemId, const QString &afi) {
     if (auto *simulated = simulator()) {
         SimulatedTransport::Tag tag = SimulatedTransport::makeTag(QStringLiteral("iso"), ++m_simulatedSerial);
         QByteArray memory = tags::encodeIso28560(itemId, {});
         memory.resize(tag.memory.size(), '\0');
         tag.memory = memory;
+        bool ok = false;
+        if (const uint value = afi.toUInt(&ok, 16); ok && value <= 0xff)
+            tag.afi = quint8(value);
         simulated->addTag(tag);
     }
 }
@@ -449,6 +453,10 @@ void Station::pollOnce() {
     }
 
     const bool retagging = m_settings.task == u"retag";
+    // Tags first seen in the same round were in the field together, so their
+    // order along the shelf is unknown. A time, so rounds stay apart across
+    // restarts.
+    const qint64 round = QDateTime::currentMSecsSinceEpoch();
     for (const auto &tag : *found) {
         // Retagger already finished this tag: the wand passing over it again
         // changes nothing, so it isn't read or reported again.
@@ -469,6 +477,8 @@ void Station::pollOnce() {
         if (result.value("retry").toBool() && ++m_attempts[tag.uid] < Attempts)
             continue;
         result.remove("retry");
+        if (!result.contains("round"))
+            result.insert("round", round);
         m_attempts.remove(tag.uid);
         m_handled.insert(tag.uid, 0);
         if (retagging && result.value("outcome").toString() != u"failed")
@@ -584,6 +594,14 @@ QVariantMap Station::scan(const FeigReader::InventoryTag &tag) {
         return result;
     }
     Converter::readMoreIfNeeded(*m_reader, tag.uid, *blocks);
+    if (m_settings.readAfi) {
+        // Without it the security check just skips this tag.
+        FeigReader::Error infoError;
+        if (const auto info = m_reader->systemInfo(tag.uid, &infoError))
+            result.insert("afi", tags::hex(QByteArray(1, char(info->afi)), {}));
+        else if (infoError.lost)
+            return QVariantMap{{"lost", true}, {"outcome", QStringLiteral("failed")}, {"message", infoError.text}};
+    }
     const tags::Reading reading = tags::identify(blocks->data, m_settings.decode);
     result.insert("from", tags::formatKey(reading.format));
     result.insert("fromName", tags::formatName(reading.format));

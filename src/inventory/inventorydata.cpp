@@ -1,5 +1,7 @@
 #include "inventorydata.h"
 
+#include "tagformats.h"
+
 #include <QJsonArray>
 #include <QRegularExpression>
 
@@ -89,6 +91,8 @@ Item Item::fromKoha(const QJsonObject &json, const Labels &labels) {
     item.notForLoanName = label("not_for_loan_status");
     item.restricted = json.value("restricted_status").toInt();
     item.restrictedName = label("restricted_status");
+    if (json.contains("extended_subfields"))
+        item.extendedSubfields = json.value("extended_subfields").toString().trimmed().isEmpty() ? 0 : 1;
     return item;
 }
 
@@ -137,6 +141,8 @@ QJsonObject Item::toJson() const {
     text("nflN", notForLoanName);
     number("rst", restricted);
     text("rstN", restrictedName);
+    if (extendedSubfields >= 0)
+        json.insert("xsf", extendedSubfields);
     return json;
 }
 
@@ -176,6 +182,7 @@ Item Item::fromJson(const QJsonObject &json) {
     item.notForLoan = number("nfl");
     item.notForLoanName = text("nflN");
     item.restricted = number("rst");
+    item.extendedSubfields = json.value("xsf").toInt(-1);
     item.restrictedName = text("rstN");
     return item;
 }
@@ -272,6 +279,11 @@ Rules Rules::fromMap(const QVariantMap &settings) {
     rules.otherLibrary = flag("problemOtherLibrary", rules.otherLibrary);
     rules.outOfRange = flag("problemOutOfRange", rules.outOfRange);
     rules.temporaryLocation = flag("problemTemporaryLocation", rules.temporaryLocation);
+    rules.security = flag("problemSecurity", rules.security);
+    bool ok = false;
+    const uint loan = settings.value("afiLoan").toString().trimmed().remove(QStringLiteral("0x"), Qt::CaseInsensitive).toUInt(&ok, 16);
+    if (ok && loan <= 0xff)
+        rules.afiLoan = quint8(loan);
     return rules;
 }
 
@@ -281,7 +293,17 @@ QVariantMap Rules::defaults() {
             {"problemCheckedOut", rules.checkedOut},   {"problemDamaged", rules.damaged},
             {"problemNotForLoan", rules.notForLoan},   {"problemRestricted", rules.restricted},
             {"problemOtherLibrary", rules.otherLibrary}, {"problemOutOfRange", rules.outOfRange},
-            {"problemTemporaryLocation", rules.temporaryLocation}};
+            {"problemTemporaryLocation", rules.temporaryLocation}, {"problemSecurity", rules.security}};
+}
+
+QString securityProblem(const Item &item, int afi, const Rules &rules) {
+    if (!rules.security || afi < 0 || afi > 0xff || !item.dueDate.isEmpty())
+        return {};
+    if (!tags::afiOnLoan(quint8(afi), rules.afiLoan))
+        return {};
+    const QString hex = QStringLiteral("%1").arg(afi, 2, 16, QChar(u'0')).toUpper();
+    return tr("Security is off: the tag says on loan (AFI %1) but Koha says it isn't checked out, so the gates won't alarm")
+        .arg(hex);
 }
 
 QStringList problems(const Item &item, const Scope &scope, const Rules &rules) {

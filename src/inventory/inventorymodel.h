@@ -24,6 +24,8 @@ public:
         UidRole,
         DetailRole,
         SearchRole, // lower-case text the filter looks in
+        KindRole,   // the row's list, or for Shelf Order its verdict
+        PositionRole, // 1 for the first scan, 2 for the next...
     };
     struct Row {
         int item = -1; // index into the report's items, or -1
@@ -43,6 +45,8 @@ public:
     void prepend(const Row &row);
     void removeItem(int item);
     void setFilter(const QString &text);
+    // What the rows show changed, not which rows there are.
+    void refresh();
 
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;

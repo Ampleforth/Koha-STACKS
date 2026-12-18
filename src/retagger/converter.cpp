@@ -22,8 +22,7 @@ quint8 Converter::targetAfi(const StationSettings &settings, std::optional<quint
     if (settings.afiMode == u"keep" && current) {
         // Checked-out values of the legacy and ISO data models. 3M uses DA for
         // checked out and D7 for secured (Biblio::RFID::RFID501).
-        static const QList<quint8> onLoan{0x9D, 0xC2, 0x91, 0xDA};
-        if (onLoan.contains(*current) || *current == settings.afiLoan)
+        if (tags::afiOnLoan(*current, settings.afiLoan))
             return settings.afiLoan;
     }
     return settings.afiSecured;

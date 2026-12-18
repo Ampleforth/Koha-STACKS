@@ -40,7 +40,8 @@ public slots:
     void testConnection();
     void simulate(const QString &kind);
     // Puts a fictional ISO 28560-2 tag for this item ID on the simulated reader.
-    void simulateItem(const QString &itemId);
+    // An ISO 28560-2 tag for the item, with this AFI (hex; empty: secured).
+    void simulateItem(const QString &itemId, const QString &afi = {});
     // Forget the item IDs read this session, so every tag is read again.
     void forgetScans();
     // Retagger: let tags finished this session show up again.

@@ -16,9 +16,10 @@ class Station;
 // whichever tool is open.
 class Backend : public QObject {
     Q_OBJECT
-    // "home", "retagger", "inventory" or "inspector"
+    // "home", "retagger", "inventory", "shelforder" or "inspector"
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
     Q_PROPERTY(Inventory *inventory READ inventory CONSTANT)
+    Q_PROPERTY(Inventory *shelf READ shelf CONSTANT)
     Q_PROPERTY(QString themeId READ themeId NOTIFY settingsChanged)
     Q_PROPERTY(QVariantList themes READ themes CONSTANT)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
@@ -64,6 +65,7 @@ public:
     bool running() const { return m_readerState != u"stopped"; }
     QString page() const { return m_page; }
     Inventory *inventory() const { return m_inventory; }
+    Inventory *shelf() const { return m_shelf; }
     QString phase() const { return m_phase; }
     int fieldCount() const { return m_fieldCount; }
     QVariantList results() const { return m_results; }
@@ -86,7 +88,9 @@ public:
     Q_INVOKABLE void testConnection();
     Q_INVOKABLE void openPage(const QString &page);
     Q_INVOKABLE void simulate(const QString &kind);
-    // Simulated inventory scans: "shelf", "problem", "unknown" or "unreadable".
+    // Simulated inventory scans: "shelf", "problem", "unknown", "unreadable",
+    // "security" (on the shelf, but the tag says on loan) and for Shelf Order
+    // "misplaced".
     Q_INVOKABLE void simulateScan(const QString &kind);
     Q_INVOKABLE void clearResults();
     Q_INVOKABLE bool exportResults(const QUrl &url);
@@ -118,6 +122,9 @@ private:
     void configureInventory();
     void startForPage();
     void inventoryScanned(const QString &list, bool repeat);
+    void shelfScanned(const QString &list, bool repeat);
+    // The open page's Inventory: the inventory or Shelf Order.
+    Inventory *pageInventory() const;
     bool writeSettings(const QVariantMap &settings);
     void configureStation();
     void report(const QString &message);
@@ -133,6 +140,7 @@ private:
     Station *m_station = nullptr;
     Sounds *m_sounds = nullptr;
     Inventory *m_inventory = nullptr;
+    Inventory *m_shelf = nullptr;
     QString m_page = QStringLiteral("home");
     QString m_readerState = QStringLiteral("stopped");
     QString m_readerText;

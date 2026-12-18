@@ -24,6 +24,7 @@
 #include "inventorydata.h"
 #include "kohaclient.h"
 #include "releaseupdates.h"
+#include "shelforder.h"
 #include "simulatedtransport.h"
 #include "sounds.h"
 #include "station.h"
@@ -158,6 +159,8 @@ public:
     QStringList filters;       // each item request's q
     QStringList locationLibraries; // x-koha-library on each LOC request
     QStringList embeds;        // x-koha-embed on each item request
+    QList<QPair<QString, QJsonObject>> updates; // each item PUT: path and body
+    bool refuseUpdates = false; // answer item PUTs as a key without edit_items
 
     FakeKoha() {
         m_server.listen(QHostAddress::LocalHost, 0);
@@ -175,7 +178,7 @@ public:
                 {"call_number_sort", callNumber}, {"home_library_id", "MAIN"}, {"holding_library_id", "MAIN"},
                 {"location", "FIC"}, {"permanent_location", "FIC"}, {"withdrawn", 0}, {"lost_status", 0},
                 {"damaged_status", 0}, {"not_for_loan_status", 0}, {"restricted_status", 0},
-                {"checked_out_date", QJsonValue()},
+                {"checked_out_date", QJsonValue()}, {"extended_subfields", QJsonValue()},
                 {"biblio", QJsonObject{{"title", "The Quiet Harbor :"}, {"subtitle", "a novel /"}, {"author", "Baker, Ada."}}}};
     }
 
@@ -198,7 +201,7 @@ private:
         const QList<QByteArray> request = lines.first().trimmed().split(' ');
         const QByteArray body = buffer.mid(end + 4, length);
         m_buffers.remove(socket);
-        respond(socket, QUrl(QString::fromLatin1(request.value(1))), headers, body);
+        respond(socket, request.value(0), QUrl(QString::fromLatin1(request.value(1))), headers, body);
     }
 
     void send(QTcpSocket *socket, int status, const QJsonValue &json, const QByteArray &extra = {}) {
@@ -209,7 +212,8 @@ private:
         socket->disconnectFromHost();
     }
 
-    void respond(QTcpSocket *socket, const QUrl &url, const QHash<QByteArray, QByteArray> &headers, const QByteArray &body) {
+    void respond(QTcpSocket *socket, const QByteArray &method, const QUrl &url, const QHash<QByteArray, QByteArray> &headers,
+                 const QByteArray &body) {
         const QString path = url.path();
         if (path == u"/api/v1/oauth/token") {
             ++tokenRequests;
@@ -224,6 +228,18 @@ private:
         if (headers.value("authorization") != "Bearer token-1")
             return send(socket, 401, QJsonObject{{"error", "Authentication failure."}});
         const QUrlQuery query(url);
+        static const QRegularExpression itemPath(QStringLiteral("^/api/v1/biblios/(\\d+)/items/(\\d+)$"));
+        if (const auto match = itemPath.match(path); match.hasMatch()) {
+            if (method != "PUT")
+                return send(socket, 404, QJsonObject{{"errors", QJsonArray{QJsonObject{{"message", "Not Found."}}}}});
+            updates.append({path, QJsonDocument::fromJson(body).object()});
+            if (refuseUpdates)
+                return send(socket, 403, QJsonObject{{"error", "Authorization failure. Missing required permission(s)."}});
+            for (const QJsonObject &item : std::as_const(items))
+                if (item.value("item_id").toInteger() == match.captured(2).toLongLong())
+                    return send(socket, 200, item);
+            return send(socket, 404, QJsonObject{{"error", "Item not found"}, {"error_code", "not_found"}});
+        }
         if (path == u"/api/v1/items") {
             ++itemRequests;
             if (throttle > 0) {
@@ -1405,7 +1421,7 @@ private slots:
             const QString all = QDir(dir.path()).filePath("all");
             QVERIFY(QDir().mkpath(all));
             QVERIFY(inv.exportAll(QUrl::fromLocalFile(all)));
-            QCOMPARE(QDir(all).entryList({"*.csv"}).size(), 4);
+            QCOMPARE(QDir(all).entryList({"*.csv"}).size(), 3);
         }
         QFile file(csv);
         QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1431,6 +1447,311 @@ private slots:
         QCOMPARE(closed.state(), QString("empty"));
         QVERIFY(QFile::exists(QDir(dir.path()).filePath("inventory-demo/report-previous.json")));
         QVERIFY(QFile::exists(QDir(dir.path()).filePath("inventory-demo/scans-previous.csv")));
+    }
+
+    void shelfOrderAnalysis() {
+        auto run = [](const QStringList &keys, const QList<qint64> &rounds = {}, bool descending = false) {
+            QList<shelforder::Entry> entries;
+            for (int i = 0; i < keys.size(); ++i)
+                entries.append({keys.at(i), rounds.isEmpty() ? qint64(i) : rounds.at(i)});
+            return shelforder::analyse(entries, descending);
+        };
+        auto flagged = [](const QList<shelforder::Verdict> &verdicts) {
+            QList<int> list;
+            for (int i = 0; i < verdicts.size(); ++i)
+                if (verdicts.at(i).misplaced)
+                    list << i;
+            return list;
+        };
+        QCOMPARE(flagged(run({"a", "b", "b", "c"})), QList<int>{});
+        // Far ahead: in order until the next scan shows it isn't.
+        QCOMPARE(flagged(run({"a", "b", "c", "x"})), QList<int>{});
+        auto verdicts = run({"a", "b", "c", "x", "d", "e"});
+        QCOMPARE(flagged(verdicts), QList<int>{3});
+        QCOMPARE(verdicts.at(3).after, 5);
+        QCOMPARE(verdicts.at(3).before, -1);
+        // Further back: it belongs between its neighbours along the shelf.
+        verdicts = run({"a", "c", "d", "b", "e"});
+        QCOMPARE(flagged(verdicts), QList<int>{3});
+        QCOMPARE(verdicts.at(3).after, 0);
+        QCOMPARE(verdicts.at(3).before, 1);
+        verdicts = run({"m", "a", "b", "c"});
+        QCOMPARE(flagged(verdicts), QList<int>{0});
+        QCOMPARE(verdicts.at(0).after, 3);
+        verdicts = run({"b", "c", "a"});
+        QCOMPARE(flagged(verdicts), QList<int>{2});
+        QCOMPARE(verdicts.at(2).after, -1);
+        QCOMPARE(verdicts.at(2).before, 0);
+        // Tags read in the same round have no order between them; typed
+        // barcodes (round -1) are never grouped.
+        QCOMPARE(flagged(run({"a", "c", "b", "d"}, {1, 2, 2, 3})), QList<int>{});
+        QCOMPARE(flagged(run({"a", "c", "b", "d"}, {1, 2, 3, 4})).size(), 1);
+        QCOMPARE(flagged(run({"a", "c", "b", "d"}, {-1, -1, -1, -1})).size(), 1);
+        // No key: left out.
+        verdicts = run({"a", "", "c", "b"});
+        QVERIFY(!verdicts.at(1).misplaced);
+        QCOMPARE(flagged(verdicts).size(), 1);
+        // Right to left.
+        QCOMPARE(flagged(run({"d", "c", "b", "a"}, {}, true)), QList<int>{});
+        QCOMPARE(flagged(run({"a", "b", "c", "d"}, {}, true)).size(), 3);
+
+        inventory::Item item;
+        item.callNumber = "FIC  Smith";
+        QCOMPARE(shelforder::key(item), QString("fic smith"));
+        item.callNumberSort = "FIC_SMITH";
+        QCOMPARE(shelforder::key(item), QString("fic_smith"));
+    }
+
+    void shelfOrderSweeps() {
+        QTemporaryDir dir;
+        {
+            Inventory shelf(dir.path(), true, nullptr, Inventory::Mode::ShelfOrder);
+            QVERIFY(shelf.isShelfOrder());
+            // Shelf Order never writes to Koha.
+            shelf.configure({{"kohaUpdateLastSeen", true}});
+            QVERIFY(!shelf.lastSeenStatus().value("enabled").toBool());
+            QSignalSpy ready(&shelf, &Inventory::reportReady);
+            shelf.pull({{"library", "MAIN"}, {"locations", QStringList{"FIC"}}});
+            QTRY_VERIFY_WITH_TIMEOUT(!ready.isEmpty(), 5000);
+            QVERIFY(QFileInfo::exists(QDir(dir.path()).filePath("shelf-order-demo/report.json")));
+
+            QSignalSpy scanned(&shelf, &Inventory::scanned);
+            qint64 round = 1000;
+            auto scan = [&](const QString &barcode) {
+                QVERIFY(!barcode.isEmpty());
+                shelf.handleTag({{"outcome", "scanned"}, {"itemId", barcode}, {"uid", "E004" + barcode},
+                                 {"fromName", "ISO 28560-2"}, {"round", ++round}, {"time", "2026-12-18T09:00:00"}});
+            };
+            // Far enough along that a gap left behind is clearly out of
+            // order (the demo has nine copies under FIC BAKER).
+            for (int i = 0; i < 20; ++i)
+                scan(shelf.sampleBarcode("shelf"));
+            QCOMPARE(scanned.size(), 20);
+            for (const QList<QVariant> &call : std::as_const(scanned))
+                QCOMPARE(call.at(0).toString(), QString("order"));
+            QCOMPARE(shelf.counts().value("inOrder").toInt(), 20);
+            QCOMPARE(shelf.lastScan().value("status").toString(), QString("In order"));
+
+            // One left behind, out of place as soon as it's scanned.
+            scan(shelf.sampleBarcode("misplaced"));
+            QCOMPARE(scanned.last().at(0).toString(), QString("misplaced"));
+            QCOMPARE(shelf.lastScan().value("kind").toString(), QString("misplaced"));
+            QVERIFY2(shelf.lastScan().value("status").toString().startsWith("Out of place: belongs "),
+                     qPrintable(shelf.lastScan().value("status").toString()));
+            QCOMPARE(shelf.misplaced()->total(), 1);
+            QCOMPARE(shelf.sequence()->total(), 21);
+            QCOMPARE(shelf.counts().value("misplaced").toInt(), 1);
+
+            scan(shelf.sampleBarcode("unknown"));
+            QCOMPARE(scanned.last().at(0).toString(), QString("unknown"));
+            QCOMPARE(shelf.unknown()->total(), 1);
+
+            // Far ahead (the last item on the shelves): in order at first,
+            // then out of place once the next item along shows it, and the
+            // scan card says so.
+            QFile saved(QDir(dir.path()).filePath("shelf-order-demo/report.json"));
+            QVERIFY(saved.open(QIODevice::ReadOnly));
+            QString last, lastKey;
+            for (const QJsonValue &value : QJsonDocument::fromJson(saved.readAll()).object().value("items").toArray())
+                if (const QString key = value.toObject().value("cns").toString(); key > lastKey) {
+                    lastKey = key;
+                    last = value.toObject().value("bc").toString();
+                }
+            scan(last);
+            QCOMPARE(scanned.last().at(0).toString(), QString("order"));
+            scan(shelf.sampleBarcode("shelf"));
+            QCOMPARE(scanned.last().at(0).toString(), QString("misplaced")); // the sound
+            QCOMPARE(shelf.lastScan().value("kind").toString(), QString("order"));
+            const QVariantList earlier = shelf.lastScan().value("earlier").toList();
+            QCOMPARE(earlier.size(), 1);
+            QVERIFY2(earlier.first().toMap().value("status").toString().startsWith("Out of place: belongs further along, after FIC "),
+                     qPrintable(earlier.first().toMap().value("status").toString()));
+            QCOMPARE(shelf.misplaced()->total(), 2);
+
+            const QString reports = QDir(dir.path()).filePath("reports");
+            QVERIFY(QDir().mkpath(reports));
+            QVERIFY(shelf.exportAll(QUrl::fromLocalFile(reports)));
+            const QStringList files = QDir(reports).entryList({"*.csv"});
+            QCOMPARE(files.size(), 3);
+            QCOMPARE(files.filter("out of place").size(), 1);
+            QCOMPARE(files.filter("shelf order").size(), 1);
+            QFile misplaced(QDir(reports).filePath(files.filter("out of place").first()));
+            QVERIFY(misplaced.open(QIODevice::ReadOnly));
+            const QByteArray text = misplaced.readAll();
+            QVERIFY(text.startsWith("\xEF\xBB\xBF" "position,result,barcode,"));
+            QCOMPARE(text.count("\r\n"), 3);
+            QVERIFY(text.contains("Out of place: belongs "));
+        }
+        // Reopening rebuilds the verdicts from the scan log, rounds included.
+        {
+            Inventory shelf(dir.path(), true, nullptr, Inventory::Mode::ShelfOrder);
+            QCOMPARE(shelf.state(), QString("ready"));
+            QCOMPARE(shelf.sequence()->total(), 24);
+            QCOMPARE(shelf.misplaced()->total(), 2);
+            QSignalSpy ready(&shelf, &Inventory::reportReady);
+            shelf.newSweep();
+            QCOMPARE(ready.size(), 1);
+            QCOMPARE(shelf.state(), QString("ready"));
+            QCOMPARE(shelf.sequence()->total(), 0);
+            QCOMPARE(shelf.misplaced()->total(), 0);
+            QCOMPARE(shelf.counts().value("items").toInt(), 140);
+        }
+        QVERIFY(QFileInfo::exists(QDir(dir.path()).filePath("shelf-order-demo/scans-previous.csv")));
+        // The inventory's own files are separate.
+        QVERIFY(!QFileInfo::exists(QDir(dir.path()).filePath("inventory-demo/report.json")));
+    }
+
+    void inventorySecurityCheck() {
+        inventory::Item item;
+        item.barcode = "39999000000017";
+        inventory::Rules rules;
+        QVERIFY(inventory::securityProblem(item, 0x07, rules).isEmpty());
+        QVERIFY(inventory::securityProblem(item, -1, rules).isEmpty());
+        QVERIFY(inventory::securityProblem(item, 0xC2, rules).contains("AFI C2"));
+        QVERIFY(!inventory::securityProblem(item, 0xDA, rules).isEmpty()); // 3M: checked out
+        QVERIFY(inventory::securityProblem(item, 0x9E, rules).isEmpty());
+        const inventory::Rules ownLoan = inventory::Rules::fromMap({{"afiLoan", "9e"}});
+        QCOMPARE(ownLoan.afiLoan, quint8(0x9E));
+        QVERIFY(!inventory::securityProblem(item, 0x9E, ownLoan).isEmpty());
+        const inventory::Rules off = inventory::Rules::fromMap({{"problemSecurity", false}});
+        QVERIFY(inventory::securityProblem(item, 0xC2, off).isEmpty());
+        item.dueDate = "2026-12-30";
+        QVERIFY(inventory::securityProblem(item, 0xC2, rules).isEmpty()); // checked out: on loan is right
+
+        QTemporaryDir dir;
+        QString shelfItem, secured;
+        {
+            Inventory inv(dir.path(), true);
+            QSignalSpy ready(&inv, &Inventory::reportReady);
+            inv.pull({{"library", "MAIN"}, {"locations", QStringList{"FIC"}}});
+            QTRY_VERIFY_WITH_TIMEOUT(!ready.isEmpty(), 5000);
+            QSignalSpy scanned(&inv, &Inventory::scanned);
+            shelfItem = inv.sampleBarcode("shelf");
+            inv.handleTag({{"outcome", "scanned"}, {"itemId", shelfItem}, {"uid", "E0040100000000D1"}, {"afi", "C2"},
+                           {"fromName", "ISO 28560-2"}, {"time", "2026-12-18T09:00:00"}});
+            QCOMPARE(scanned.last().at(0).toString(), QString("problems"));
+            QVERIFY(inv.lastScan().value("status").toString().startsWith("Security is off"));
+            secured = inv.sampleBarcode("shelf");
+            inv.handleTag({{"outcome", "scanned"}, {"itemId", secured}, {"uid", "E0040100000000D2"}, {"afi", "07"},
+                           {"fromName", "ISO 28560-2"}, {"time", "2026-12-18T09:01:00"}});
+            QCOMPARE(scanned.last().at(0).toString(), QString("found"));
+            inv.addBarcode("39999019999998");
+
+            // The scanned report: every scan, oldest first, with its result.
+            const QString path = QDir(dir.path()).filePath("scanned.csv");
+            QVERIFY(inv.exportList("scanned", QUrl::fromLocalFile(path)));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QList<QByteArray> lines = file.readAll().split('\n');
+            QVERIFY(lines.at(0).startsWith("\xEF\xBB\xBF" "scanned_at,result,problem,barcode,"));
+            QVERIFY(lines.at(0).contains(",tag_afi,koha_last_seen_update,"));
+            QVERIFY(lines.at(1).startsWith("2026-12-18T09:00:00,Problem,\"Security is off"));
+            QVERIFY(lines.at(1).contains(",C2,"));
+            QVERIFY(lines.at(2).startsWith("2026-12-18T09:01:00,On the list,,"));
+            QVERIFY(lines.at(3).contains(",Not in the report,"));
+
+            // Saving the reports: missing, problems and every scan.
+            const QString reports = QDir(dir.path()).filePath("reports");
+            QVERIFY(QDir().mkpath(reports));
+            QVERIFY(inv.exportAll(QUrl::fromLocalFile(reports)));
+            const QStringList files = QDir(reports).entryList({"*.csv"});
+            QCOMPARE(files.size(), 3);
+            for (const char *name : {"missing.csv", "problems.csv", "scanned.csv"})
+                QCOMPARE(files.filter(QLatin1String(name)).size(), 1);
+        }
+        // The AFI is kept in the scan log, so the problem survives a restart.
+        Inventory again(dir.path(), true);
+        QCOMPARE(again.problems()->total(), 1);
+        QCOMPARE(again.found()->total(), 1);
+        // Turning the check off moves the item back.
+        again.configure({{"problemSecurity", false}});
+        QCOMPARE(again.problems()->total(), 0);
+        QCOMPARE(again.found()->total(), 2);
+    }
+
+    void inventoryUpdatesLastSeen() {
+        FakeKoha koha;
+        for (int id = 1; id <= 4; ++id)
+            koha.items.append(FakeKoha::item(id, QStringLiteral("3999900%1").arg(id), QStringLiteral("FIC %1").arg(id)));
+        koha.items[2].insert("extended_subfields", "<collection><record><datafield tag=\"952\"/></record></collection>");
+        koha.refuseUpdates = true;
+        QTemporaryDir dir;
+        const QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "tagmagic-test"},
+                                   {"kohaClientSecret", "s3cret"}, {"kohaUpdateLastSeen", true}};
+        {
+            Inventory inv(dir.path());
+            inv.client()->setPacing(0, 10);
+            inv.updater()->setPacing(0, 10);
+            inv.configure(settings);
+            QVERIFY(inv.lastSeenStatus().value("enabled").toBool());
+            QSignalSpy ready(&inv, &Inventory::reportReady);
+            inv.pull({{"library", "MAIN"}, {"locations", QStringList{"FIC"}}});
+            QTRY_VERIFY_WITH_TIMEOUT(!ready.isEmpty(), 10000);
+
+            // Refused: the updates stop and the item waits.
+            inv.handleTag({{"outcome", "scanned"}, {"itemId", "39999001"}, {"uid", "E0040100000000E1"},
+                           {"fromName", "ISO 28560-2"}, {"time", "2026-12-17T10:00:00"}});
+            QTRY_VERIFY_WITH_TIMEOUT(!inv.lastSeenStatus().value("problem").toString().isEmpty(), 10000);
+            QVERIFY(inv.lastSeenStatus().value("problem").toString().contains("edit_items"));
+            QCOMPARE(inv.lastSeenStatus().value("waiting").toInt(), 1);
+
+            koha.refuseUpdates = false;
+            inv.addBarcode("39999002 39999003 39999009"); // the last isn't in the report
+            QCOMPARE(inv.lastSeenStatus().value("waiting").toInt(), 3);
+            inv.retryLastSeen();
+            QTRY_COMPARE_WITH_TIMEOUT(inv.lastSeenStatus().value("updated").toInt(), 2, 10000);
+            QCOMPARE(inv.lastSeenStatus().value("skipped").toInt(), 1); // extended subfields
+            QCOMPARE(inv.lastSeenStatus().value("waiting").toInt(), 0);
+            QVERIFY(inv.lastSeenStatus().value("problem").toString().isEmpty());
+
+            const QString path = QDir(dir.path()).filePath("scanned.csv");
+            QVERIFY(inv.exportList("scanned", QUrl::fromLocalFile(path)));
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QByteArray text = file.readAll();
+            QCOMPARE(text.count(",Updated,"), 2);
+            QVERIFY(text.contains(",\"Skipped: Koha holds extra subfields"));
+        }
+        // Only last_seen_date, with a UTC offset, and never for the item
+        // with extended subfields.
+        QStringList paths;
+        for (const auto &update : std::as_const(koha.updates)) {
+            paths << update.first;
+            QCOMPARE(update.second.keys(), QStringList{"last_seen_date"});
+            static const QRegularExpression rfc3339(QStringLiteral("^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(Z|[+-]\\d\\d:\\d\\d)$"));
+            QVERIFY2(rfc3339.match(update.second.value("last_seen_date").toString()).hasMatch(),
+                     qPrintable(update.second.value("last_seen_date").toString()));
+        }
+        QCOMPARE(paths, QStringList({"/api/v1/biblios/101/items/1", "/api/v1/biblios/101/items/1",
+                                     "/api/v1/biblios/102/items/2"}));
+        QVERIFY(koha.updates.first().second.value("last_seen_date").toString().startsWith("2026-12-17T10:00:00"));
+
+        // Reopened, nothing is sent twice.
+        Inventory again(dir.path());
+        again.updater()->setPacing(0, 10);
+        again.configure(settings);
+        QCOMPARE(again.lastSeenStatus().value("updated").toInt(), 2);
+        QCOMPARE(again.lastSeenStatus().value("skipped").toInt(), 1);
+        QCOMPARE(again.lastSeenStatus().value("waiting").toInt(), 0);
+        QTest::qWait(100);
+        QCOMPARE(koha.updates.size(), 3);
+    }
+
+    void stationReadsAfiForSecurity() {
+        Station station;
+        station.configure(simulatorSettings({{"task", "inventory"}, {"readAfi", true}}));
+        station.simulateItem(Barcode, "C2");
+        const QVariantMap result = pollForResult(station);
+        QCOMPARE(result.value("outcome").toString(), QString("scanned"));
+        QCOMPARE(result.value("afi").toString(), QString("C2"));
+        QVERIFY(result.value("round").toLongLong() > 0);
+
+        Station plain;
+        plain.configure(simulatorSettings({{"task", "inventory"}}));
+        plain.simulateItem(Barcode);
+        const QVariantMap second = pollForResult(plain);
+        QVERIFY(!second.contains("afi"));
+        QVERIFY(second.value("round").toLongLong() > 0);
     }
 
     void stationScansForInventory() {
@@ -1501,7 +1822,7 @@ private slots:
         Inventory *inv = backend.inventory();
         auto *pull = window->findChild<QObject *>("pullDialog");
         QVERIFY(pull);
-        QMetaObject::invokeMethod(pull, "start");
+        QMetaObject::invokeMethod(pull, "start", Q_ARG(QVariant, QVariant::fromValue<QObject *>(inv)));
         QTRY_VERIFY(pull->property("opened").toBool());
         QTRY_COMPARE(inv->optionsState(), QString("ready"));
         pull->setProperty("library", "MAIN");
@@ -1531,6 +1852,44 @@ private slots:
         auto *list = window->findChild<QQuickItem *>("inventoryList");
         QVERIFY(list);
         QCOMPARE(list->property("count").toInt(), inv->missing()->count());
+
+        // Ending offers to save the reports first.
+        auto *endDialog = window->findChild<QObject *>("endDialog");
+        QVERIFY(endDialog);
+        QMetaObject::invokeMethod(endDialog, "open");
+        QTRY_VERIFY(endDialog->property("opened").toBool());
+        QVERIFY(findItem(window->contentItem(), "saveAndEnd")->isVisible());
+        QVERIFY(!findItem(window->contentItem(), "endWaiting")->isVisible());
+        QMetaObject::invokeMethod(endDialog, "close");
+        QTRY_VERIFY(!endDialog->property("opened").toBool());
+        QCOMPARE(inv->state(), QString("ready"));
+
+        // Shelf Order: its own report, through the same form, then a sweep.
+        backend.simulate("clear");
+        backend.openPage("shelforder");
+        Inventory *shelf = backend.shelf();
+        QVERIFY(findItem(window->contentItem(), "shelfPage")->isVisible());
+        QMetaObject::invokeMethod(pull, "start", Q_ARG(QVariant, QVariant::fromValue<QObject *>(shelf)));
+        QTRY_VERIFY(pull->property("opened").toBool());
+        QCOMPARE(pull->property("title").toString(), QString("New shelf order report"));
+        QTRY_COMPARE(shelf->optionsState(), QString("ready"));
+        QSignalSpy shelfReady(shelf, &Inventory::reportReady);
+        shelf->pull(scope.toMap());
+        QTRY_VERIFY_WITH_TIMEOUT(!shelfReady.isEmpty(), 5000);
+        QMetaObject::invokeMethod(pull, "close");
+        QTRY_VERIFY(backend.running());
+        QSignalSpy swept(shelf, &Inventory::scanned);
+        backend.simulateScan("shelf");
+        QTRY_VERIFY_WITH_TIMEOUT(!swept.isEmpty(), 5000);
+        QCoreApplication::processEvents();
+        QCOMPARE(window->findChild<QQuickItem *>("shelfHeadline")->property("text").toString(), QString("In order"));
+        QCOMPARE(inv->counts().value("scans").toInt(), 1); // the inventory didn't see it
+        auto *sweepList = window->findChild<QQuickItem *>("shelfList");
+        QVERIFY(sweepList);
+        QCOMPARE(sweepList->property("count").toInt(), 0); // nothing out of place
+        findItem(window->contentItem(), "shelfList-sequence")->setProperty("checked", true);
+        QMetaObject::invokeMethod(findItem(window->contentItem(), "shelfList-sequence"), "clicked");
+        QTRY_COMPARE(sweepList->property("count").toInt(), 1);
 
         // Inspector: the tag in full, nothing written, and its details copied.
         backend.simulate("clear");

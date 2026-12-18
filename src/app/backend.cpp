@@ -120,6 +120,8 @@ QVariantMap Backend::defaultSettings() {
         {"kohaClientId", ""},
         {"kohaClientSecret", ""},
         {"inventoryTick", true},
+        {"kohaUpdateLastSeen", false},
+        {"shelfRightToLeft", false},
     };
     settings.insert(inventory::Rules::defaults());
     return settings;
@@ -163,8 +165,8 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
         }
     });
     connect(m_station, &Station::tagFinished, this, [this](const QVariantMap &result) {
-        if (m_page == u"inventory")
-            m_inventory->handleTag(result);
+        if (Inventory *inventory = pageInventory())
+            inventory->handleTag(result);
         else if (m_page == u"retagger")
             record(result);
         else if (m_page == u"inspector")
@@ -182,18 +184,27 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
     configureStation();
 
     m_inventory = new Inventory(m_dataFolder, m_demo, this);
+    m_shelf = new Inventory(m_dataFolder, m_demo, this, Inventory::Mode::ShelfOrder);
     configureInventory();
     connect(m_inventory, &Inventory::scanned, this, &Backend::inventoryScanned);
-    // A new report: every tag counts again, and reading can start.
-    connect(m_inventory, &Inventory::reportReady, this, [this] {
-        QMetaObject::invokeMethod(m_station, &Station::forgetScans, Qt::QueuedConnection);
-        if (m_page == u"inventory")
+    connect(m_shelf, &Inventory::scanned, this, &Backend::shelfScanned);
+    for (Inventory *inventory : {m_inventory, m_shelf}) {
+        // A new report or sweep: every tag counts again, and reading can start.
+        connect(inventory, &Inventory::reportReady, this, [this, inventory] {
+            if (pageInventory() != inventory)
+                return;
+            QMetaObject::invokeMethod(m_station, &Station::forgetScans, Qt::QueuedConnection);
             startForPage();
-    });
-    connect(m_inventory, &Inventory::stateChanged, this, [this] {
-        if (m_page == u"inventory" && m_inventory->state() == u"empty")
-            stop();
-    });
+        });
+        connect(inventory, &Inventory::stateChanged, this, [this, inventory] {
+            if (pageInventory() == inventory && inventory->state() == u"empty")
+                stop();
+        });
+    }
+}
+
+Inventory *Backend::pageInventory() const {
+    return m_page == u"inventory" ? m_inventory : m_page == u"shelforder" ? m_shelf : nullptr;
 }
 
 Backend::~Backend() {
@@ -215,7 +226,9 @@ QVariantMap Backend::settings() const {
 
 QVariantMap Backend::effectiveSettings() const {
     QVariantMap settings = m_settings;
-    settings.insert("task", m_page == u"inventory" ? "inventory" : m_page == u"inspector" ? "inspect" : "retag");
+    settings.insert("task", pageInventory() ? "inventory" : m_page == u"inspector" ? "inspect" : "retag");
+    // The security check needs each tag's AFI; Shelf Order sweeps faster without.
+    settings.insert("readAfi", m_page == u"inventory" && m_settings.value("problemSecurity").toBool());
     settings.remove("kohaClientSecret");
     if (m_demo)
         settings.insert("reader", "simulator");
@@ -287,10 +300,11 @@ void Backend::configureInventory() {
     QVariantMap settings = m_settings;
     settings.insert("kohaClientSecret", secrets::unprotect(m_settings.value("kohaClientSecret").toString()));
     m_inventory->configure(settings);
+    m_shelf->configure(settings);
 }
 
 void Backend::openPage(const QString &page) {
-    if (page != u"home" && page != u"retagger" && page != u"inventory" && page != u"inspector")
+    if (page != u"home" && page != u"retagger" && page != u"inventory" && page != u"shelforder" && page != u"inspector")
         return;
     if (page == m_page)
         return;
@@ -307,7 +321,7 @@ void Backend::openPage(const QString &page) {
 void Backend::startForPage() {
     if (!m_settings.value("autoStart").toBool())
         return;
-    if (m_page == u"retagger" || m_page == u"inspector" || (m_page == u"inventory" && m_inventory->state() == u"ready"))
+    if (m_page == u"retagger" || m_page == u"inspector" || (pageInventory() && pageInventory()->state() == u"ready"))
         start();
 }
 
@@ -318,6 +332,19 @@ void Backend::inventoryScanned(const QString &list, bool repeat) {
         if (m_settings.value("inventoryTick").toBool())
             playSound(QStringLiteral("tick"));
     } else if (list == u"unknown") {
+        playSound(QStringLiteral("notice"));
+    } else {
+        playSound(QStringLiteral("error"));
+    }
+}
+
+void Backend::shelfScanned(const QString &list, bool repeat) {
+    if (repeat || !m_settings.value("sounds").toBool())
+        return;
+    if (list == u"order") {
+        if (m_settings.value("inventoryTick").toBool())
+            playSound(QStringLiteral("tick"));
+    } else if (list == u"unknown" || list == u"nocall") {
         playSound(QStringLiteral("notice"));
     } else {
         playSound(QStringLiteral("error"));
@@ -442,13 +469,17 @@ void Backend::simulateScan(const QString &kind) {
         simulate(QStringLiteral("blank"));
         return;
     }
-    const QString barcode = m_inventory->sampleBarcode(kind);
+    Inventory *inventory = m_page == u"shelforder" ? m_shelf : m_inventory;
+    const QString barcode = inventory->sampleBarcode(kind == u"security" ? QStringLiteral("shelf") : kind);
     if (barcode.isEmpty()) {
-        report(kind == u"problem" ? tr("Every problem item in this report has been scanned.")
-                                  : tr("Every item expected on the shelf has been scanned."));
+        report(kind == u"problem"     ? tr("Every problem item in this report has been scanned.")
+               : kind == u"misplaced" ? tr("No item in this report is far enough from the last one scanned.")
+                                      : tr("Every item expected on the shelf has been scanned."));
         return;
     }
-    QMetaObject::invokeMethod(m_station, "simulateItem", Qt::QueuedConnection, Q_ARG(QString, barcode));
+    // "security": the tag says on loan though Koha says it's on the shelf.
+    const QString afi = kind == u"security" ? m_settings.value("afiLoan").toString() : QString();
+    QMetaObject::invokeMethod(m_station, "simulateItem", Qt::QueuedConnection, Q_ARG(QString, barcode), Q_ARG(QString, afi));
 }
 
 void Backend::playSound(const QString &kind) {

@@ -10,5 +10,6 @@
         <file alias="retagger.svg">../../share/retagger.svg</file>
         <file alias="inventory.svg">../../share/inventory.svg</file>
         <file alias="inspector.svg">../../share/inspector.svg</file>
+        <file alias="shelforder.svg">../../share/shelforder.svg</file>
     </qresource>
 </RCC>

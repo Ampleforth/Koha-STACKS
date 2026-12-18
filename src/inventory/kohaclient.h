@@ -13,11 +13,13 @@
 
 class QNetworkReply;
 
-// Koha's REST API, read only: an OAuth2 client-credentials key, the lists the
-// inventory form offers, and one paged pull of items. Requests go one at a
-// time with a pause between them, and are retried when Koha or a firewall in
-// front of it asks the client to slow down (HTTP 429). Every operation ends
-// with exactly one of its result signals or failed(), unless it is cancelled.
+// Koha's REST API: an OAuth2 client-credentials key, the lists the inventory
+// form offers, one paged pull of items, and the one write Tag Magic makes, an
+// item's Last seen date (only when the inventory setting asks for it).
+// Requests go one at a time with a pause between them, and are retried when
+// Koha or a firewall in front of it asks the client to slow down (HTTP 429).
+// Every operation ends with exactly one of its result signals or failed(),
+// unless it is cancelled.
 class KohaClient : public QObject {
     Q_OBJECT
 
@@ -51,6 +53,10 @@ public:
     // locations, after another library is chosen.
     void fetchOptions(const QString &library, bool locationsOnly = false);
     void pullItems(const inventory::Scope &scope);
+    // Sets the item's last_seen_date (ISO 8601 with a UTC offset) and nothing
+    // else. Ends with lastSeenUpdated, lastSeenSkipped when Koha can't take
+    // it for this item alone, or failed() when no update would work.
+    void updateLastSeen(qint64 biblioId, qint64 itemId, const QString &when);
     void cancel();
 
 signals:
@@ -58,6 +64,8 @@ signals:
     void optionsReady(const QVariantMap &options);
     void progress(int done, int total);
     void itemsReady(const QList<inventory::Item> &items);
+    void lastSeenUpdated(qint64 itemId);
+    void lastSeenSkipped(qint64 itemId, const QString &reason);
     void failed(const QString &message);
 
 private:
@@ -72,7 +80,7 @@ private:
     };
     using Callback = std::function<void(const Reply &)>;
     using Finished = std::function<void(int status, const QByteArray &body, QNetworkReply *reply)>;
-    enum class Operation { None, Test, Options, Pull };
+    enum class Operation { None, Test, Options, Pull, Update };
 
     void begin(Operation operation);
     void finish();
@@ -84,6 +92,8 @@ private:
     void get(const Request &request, const Callback &done, const std::function<void()> &refused = {},
              bool tokenRefreshed = false);
     void requestToken(const std::function<void()> &next);
+    bool needsToken() const;
+    void putLastSeen(qint64 biblioId, qint64 itemId, const QString &when, bool tokenRefreshed);
     QNetworkRequest networkRequest(const QUrl &url) const;
     QString describeError(QNetworkReply *reply, int status, const QByteArray &body) const;
     // Asks again without the headers if Koha refuses them.
