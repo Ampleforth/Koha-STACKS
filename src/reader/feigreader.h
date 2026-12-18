@@ -31,6 +31,13 @@ public:
     struct SystemInfo {
         quint8 dsfid = 0;
         quint8 afi = 0;
+        // The two memory size bytes as the reader sent them: block size - 1
+        // (low 5 bits) and block count - 1, in an order blockCount() works out.
+        QByteArray memorySize;
+        std::optional<quint8> icReference;
+        // Blocks on the tag, given the block size a read returned; nullopt
+        // when the reply doesn't say.
+        std::optional<int> blockCount(int blockSize) const;
     };
 
     explicit FeigReader(Transport &transport) : m_transport(transport) {}

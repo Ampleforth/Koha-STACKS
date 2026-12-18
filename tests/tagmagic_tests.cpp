@@ -1,5 +1,7 @@
 #include <algorithm>
 
+#include <QClipboard>
+#include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
@@ -25,6 +27,7 @@
 #include "simulatedtransport.h"
 #include "sounds.h"
 #include "station.h"
+#include "taginspection.h"
 #include "tcptransport.h"
 #include "tagformats.h"
 
@@ -669,6 +672,161 @@ private slots:
             sim->addTag(tag);
             QCOMPARE(pollForResult(station), QVariantMap());
         }
+    }
+
+    // Inspector reads every tag in full and never writes, whatever the
+    // settings say about writing.
+    void inspectorNeverWrites() {
+        const QList<QPair<QString, QString>> kinds{
+            {"itg16", "itg16"}, {"techlogic", "techlogic"}, {"iso", "iso"}, {"blank", "blank"},
+            {"locked", "itg16"}, {"unknown", "unknown"}, {"danish", "danish"}, {"danish-long", "danish"},
+            {"3m", "3m"}, {"text", "text"}};
+        for (const auto &[kind, format] : kinds) {
+            Station station;
+            station.configure(simulatorSettings({{"task", "inspect"}, {"writeTags", true}, {"afiMode", "loan"}}));
+            station.simulator()->addTag(SimulatedTransport::makeTag(kind, 21));
+            const auto before = station.simulator()->tags().first();
+            const QVariantMap result = pollForResult(station);
+            QCOMPARE(result.value("outcome").toString(), QString("read"));
+            QCOMPARE(result.value("from").toString(), format);
+            QCOMPARE(result.value("blocks").toList().size(), 28);
+            const auto after = station.simulator()->tags().first();
+            QCOMPARE(after.memory, before.memory);
+            QCOMPARE(after.afi, before.afi);
+            QCOMPARE(after.dsfid, before.dsfid);
+        }
+        // Only an explicit "retag" writes.
+        QCOMPARE(StationSettings::fromMap({{"task", "inspect"}}).task, QString("inspect"));
+        QCOMPARE(StationSettings::fromMap({{"task", "something new"}}).task, QString("inspect"));
+        QCOMPARE(StationSettings::fromMap({{"task", "inventory"}}).task, QString("inventory"));
+        QCOMPARE(StationSettings::fromMap({}).task, QString("retag"));
+    }
+
+    void inspectorReadsAgainAndAroundProtectedBlocks() {
+        Station station;
+        station.configure(simulatorSettings({{"task", "inspect"}}));
+        auto tag = SimulatedTransport::makeTag("iso", 22);
+        tag.readProtected = QList<bool>(28, false);
+        tag.readProtected[10] = tag.readProtected[11] = true;
+        tag.locked[0] = true;
+        station.simulator()->addTag(tag);
+        const QVariantMap first = pollForResult(station);
+        QCOMPARE(first.value("outcome").toString(), QString("read"));
+        const QVariantList blocks = first.value("blocks").toList();
+        QCOMPARE(blocks.size(), 28);
+        QVERIFY(blocks[10].toMap().value("unreadable").toBool());
+        QVERIFY(blocks[11].toMap().value("unreadable").toBool());
+        QVERIFY(!blocks[12].toMap().value("unreadable").toBool());
+        QVERIFY(blocks[0].toMap().value("locked").toBool());
+        // The ISO data in blocks 0-3 still decodes.
+        QCOMPARE(first.value("itemId").toString(), decodeIso28560(tag.memory)->itemId);
+        QString tagText;
+        for (const auto &row : first.value("tag").toList())
+            tagText += row.toMap().value("label").toString() + '=' + row.toMap().value("value").toString() + ';';
+        QVERIFY2(tagText.contains("Unreadable blocks=10–11;"), qPrintable(tagText));
+        QVERIFY2(tagText.contains("Locked blocks=0;"), qPrintable(tagText));
+
+        // A tag that stays on the reader is read once, until Read again.
+        QSignalSpy finished(&station, &Station::tagFinished);
+        station.pollOnce();
+        station.pollOnce();
+        QVERIFY(finished.isEmpty());
+        station.readAgain();
+        station.pollOnce();
+        QCOMPARE(finished.size(), 1);
+    }
+
+    void inspectionDescribesFields() {
+        StationSettings settings;
+        const auto describe = [&](const QByteArray &memory, const QByteArray &uid = QByteArray::fromHex("E004011000310001"),
+                                  quint8 dsfid = 0x00, quint8 afi = 0x07) {
+            inspection::Dump dump;
+            dump.uid = uid;
+            dump.info = FeigReader::SystemInfo{dsfid, afi, QByteArray::fromHex("031B"), quint8(0x01)};
+            dump.memory = memory;
+            dump.memory.resize(112, '\0');
+            dump.locked = QList<bool>(28, false);
+            dump.unreadable = QList<bool>(28, false);
+            dump.blockCountKnown = true;
+            return inspection::describe(dump, settings);
+        };
+        const auto fields = [](const QVariantMap &description) {
+            QHash<QString, QVariantMap> byLabel;
+            for (const auto &row : description.value("sections").toList().first().toMap().value("fields").toList())
+                byLabel.insert(row.toMap().value("label").toString(), row.toMap());
+            for (const auto &row : description.value("tag").toList())
+                byLabel.insert("tag:" + row.toMap().value("label").toString(), row.toMap());
+            return byLabel;
+        };
+
+        // ISO 28560-2 with an owner: every element, and what the content parameter lists.
+        auto iso = fields(describe(encodeIso28560(Barcode, "US-TM"), QByteArray::fromHex("E004011000310001"), IsoDsfid));
+        QCOMPARE(iso.value("Primary item identifier (1)").value("value").toString(), Barcode);
+        QVERIFY(iso.value("Primary item identifier (1)").value("note").toString().contains("integer compaction"));
+        QCOMPARE(iso.value("Owner institution (ISIL) (3)").value("value").toString(), QString("US-TM"));
+        QVERIFY(iso.value("Content parameter (2)").value("note").toString().contains("Owner institution"));
+        QVERIFY(!iso.contains("DSFID")); // 06, so only in the tag rows
+        QCOMPARE(iso.value("tag:Chip").value("value").toString(), QString("ICODE SLIX"));
+        QCOMPARE(iso.value("tag:Manufacturer").value("value").toString(), QString("NXP Semiconductors"));
+        QCOMPARE(iso.value("tag:AFI").value("note").toString(), QString("ISO 28560: in the library, secured"));
+        QCOMPARE(iso.value("tag:Memory").value("value").toString(), QString("28 blocks of 4 bytes, 112 in all"));
+        QVERIFY(fields(describe(encodeIso28560(Barcode, {}))).value("DSFID").value("note").toString().contains("not 06"));
+
+        // Danish: every field of the starting block, with the CRC checked.
+        auto danish = fields(describe(encodeDanish(Barcode, "US", "TAGMAGIC123", 0x21, 2, 1)));
+        QCOMPARE(danish.value("Primary item ID").value("value").toString(), Barcode);
+        QCOMPARE(danish.value("Type of usage").value("value").toString(), QString("2: item not for circulation"));
+        QCOMPARE(danish.value("Parts in item").value("value").toString(), QString("2"));
+        QVERIFY(danish.value("CRC").value("value").toString().endsWith("correct"));
+        QCOMPARE(danish.value("Owner library").value("value").toString(), QString("TAGMAGIC123"));
+        QCOMPARE(danish.value("Layout").value("value").toString(), QString("34-byte starting block"));
+
+        // 3M, with its branch, library and custom value.
+        QByteArray threeM = encodeThreeM(Barcode, 1, 2, 6);
+        threeM.replace(20, 8, QByteArray::fromHex("01200005FFFFFFFE"));
+        auto three = fields(describe(threeM, QByteArray::fromHex("E007C00000000001"), 0, 0xDA));
+        QCOMPARE(three.value("Item ID").value("value").toString(), Barcode);
+        QCOMPARE(three.value("Item in set").value("value").toString(), QString("1 of 2"));
+        QCOMPARE(three.value("Item type").value("value").toString(), QString("6: CD or CD-ROM"));
+        QCOMPARE(three.value("Branch").value("value").toString(), QString("18"));
+        QCOMPARE(three.value("Library").value("value").toString(), QString("5"));
+        QCOMPARE(three.value("Custom value").value("value").toString(), QString("-2"));
+        QCOMPARE(three.value("tag:Chip").value("value").toString(), QString("Tag-it HF-I Standard"));
+        QCOMPARE(three.value("tag:AFI").value("note").toString(), QString("3M: checked out"));
+
+        // Unknown layouts show the text they hold, with where it is.
+        QByteArray unknown = QByteArray::fromHex("A55A0F1E") + "ITEM-0042" + QByteArray::fromHex("FF");
+        const QVariantMap other = describe(unknown);
+        QCOMPARE(other.value("from").toString(), QString("unknown"));
+        auto texts = fields(other);
+        QCOMPARE(texts.value("Text").value("value").toString(), QString("ITEM-0042"));
+        QCOMPARE(texts.value("Text").value("note").toString(), QString("bytes 4–12"));
+
+        // Chips and makers from the UID.
+        QCOMPARE(inspection::chip(QByteArray::fromHex("E004010000000000")), QString("ICODE SLI"));
+        QCOMPARE(inspection::chip(QByteArray::fromHex("E004010800000000")), QString("ICODE SLIX2"));
+        QCOMPARE(inspection::chip(QByteArray::fromHex("E004012000000000")), QString("ICODE 3"));
+        QCOMPARE(inspection::chip(QByteArray::fromHex("E004021000000000")), QString("ICODE SLIX-S"));
+        QCOMPARE(inspection::chip(QByteArray::fromHex("E007C40000000000")), QString("Tag-it HF-I Pro"));
+        QVERIFY(inspection::chip(QByteArray::fromHex("E016000000000000")).isEmpty());
+        QCOMPARE(inspection::manufacturer(0x16), QString("EM Microelectronic-Marin"));
+        QVERIFY(inspection::manufacturer(0xEE).contains("not in"));
+
+        // The memory size bytes come in either order.
+        const auto count = [](const char *hex, int blockSize) {
+            return FeigReader::SystemInfo{0, 0, QByteArray::fromHex(hex), std::nullopt}.blockCount(blockSize);
+        };
+        QCOMPARE(count("031B", 4), std::optional<int>(28));
+        QCOMPARE(count("1B03", 4), std::optional<int>(28));
+        QCOMPARE(count("4303", 4), std::optional<int>(68));
+        QCOMPARE(count("0703", 8), std::optional<int>(4));
+        QCOMPARE(count("071B", 4), std::nullopt);
+
+        // As text: the tag, the fields and every block.
+        const QString text = inspection::text(describe(encodeIso28560(Barcode, {})));
+        QVERIFY(text.contains("Tag E004011000310001"));
+        QVERIFY(text.contains(Barcode));
+        QVERIFY(text.contains(" 27   108  00 00 00 00"));
     }
 
     void stationConvertsOtherFormats() {
@@ -1373,6 +1531,28 @@ private slots:
         auto *list = window->findChild<QQuickItem *>("inventoryList");
         QVERIFY(list);
         QCOMPARE(list->property("count").toInt(), inv->missing()->count());
+
+        // Inspector: the tag in full, nothing written, and its details copied.
+        backend.simulate("clear");
+        backend.openPage("inspector");
+        QTRY_VERIFY(backend.running());
+        backend.simulate("danish");
+        QTRY_VERIFY_WITH_TIMEOUT(!backend.inspections().isEmpty(), 5000);
+        QCoreApplication::processEvents();
+        const QVariantMap inspected = backend.inspections().first().toMap();
+        QCOMPARE(inspected.value("outcome").toString(), QString("read"));
+        QCOMPARE(inspected.value("from").toString(), QString("danish"));
+        auto *inspectedId = findItem(window->contentItem(), "inspectedItemId");
+        QVERIFY(inspectedId);
+        QCOMPARE(inspectedId->property("text").toString(), inspected.value("itemId").toString());
+        QVERIFY(findItem(window->contentItem(), "memoryDump")->isVisible());
+        QVERIFY(backend.copyInspection(0));
+        QCOMPARE(QGuiApplication::clipboard()->text(), backend.inspectionText(0));
+        const QString saved = dir.filePath("tags.txt");
+        QVERIFY(backend.saveInspections(QUrl::fromLocalFile(saved)));
+        QFile savedFile(saved);
+        QVERIFY(savedFile.open(QIODevice::ReadOnly));
+        QVERIFY(savedFile.readAll().contains(inspected.value("uid").toString().toLatin1()));
         backend.openPage("home");
         QTRY_VERIFY(!backend.running());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));

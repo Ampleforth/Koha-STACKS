@@ -121,12 +121,25 @@ QByteArray encodeTechLogic(const QString &barcode, bool sevenBytes, bool finalCh
 // ISO 28560-2 with the ISO/IEC 15962 no-directory access method: the primary
 // item identifier first, then the content parameter and owner institution
 // (ISIL) when an ISIL is given. Nothing is locked, so no block alignment.
+struct IsoElement {
+    int oid = 0;
+    int scheme = 0;      // compaction scheme
+    int offset = 0;      // of the precursor byte
+    int size = 0;        // precursor to the end of the data and padding
+    QByteArray data;     // compacted data
+    QString text;        // decoded, or the bytes in hex when they don't decode
+};
 struct IsoTag {
     QString itemId;
     QString ownerInstitution;
     int elements = 0;
     int length = 0; // bytes used, without the terminating zero
+    QList<IsoElement> elementList;
+    QString unfinished; // why decoding stopped before the terminating zero
 };
+// "Primary item identifier" and so on, by relative OID (ISO 28560-1).
+QString isoElementName(int oid);
+QString compactionName(int scheme);
 std::optional<IsoTag> decodeIso28560(const QByteArray &memory, QString *error = nullptr);
 QByteArray encodeIso28560(const QString &itemId, const QString &ownerInstitution, QString *error = nullptr);
 bool validIsil(const QString &isil);

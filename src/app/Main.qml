@@ -12,7 +12,8 @@ ApplicationWindow {
     minimumHeight: 640
     visible: true
     title: backend.page === "retagger" ? qsTr("Retagger · Tag Magic")
-         : backend.page === "inventory" ? qsTr("Inventory · Tag Magic") : qsTr("Tag Magic")
+         : backend.page === "inventory" ? qsTr("Inventory · Tag Magic")
+         : backend.page === "inspector" ? qsTr("Inspector · Tag Magic") : qsTr("Tag Magic")
     readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
     readonly property color backgroundColor: colors.background
     readonly property color surfaceColor: colors.surface
@@ -208,11 +209,14 @@ ApplicationWindow {
     Shortcut { sequence: "Alt+Left"; enabled: win.onTool && !win.dialogOpen; onActivated: win.goHome() }
     Shortcut { sequence: "Alt+1"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("retagger") }
     Shortcut { sequence: "Alt+2"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inventory") }
+    Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inspector") }
+    Shortcut { sequence: "F5"; enabled: backend.page === "inspector" && !win.dialogOpen; onActivated: backend.readAgain() }
+    Shortcut { sequence: "Ctrl+E"; enabled: backend.page === "inspector" && !win.dialogOpen && backend.inspections.length > 0; onActivated: saveInspectionsDialog.open() }
     Shortcut { sequence: "Ctrl+R"; enabled: win.onTool; onActivated: backend.running ? backend.stop() : backend.start() }
     Shortcut { sequence: "Ctrl+,"; onActivated: settingsEditor.edit(backend.page === "inventory" ? 2 : 0) }
     Shortcut { sequence: "Ctrl+PgDown"; enabled: settingsEditor.opened; onActivated: settingsTabs.currentIndex = (settingsTabs.currentIndex + 1) % settingsTabs.count }
     Shortcut { sequence: "Ctrl+PgUp"; enabled: settingsEditor.opened; onActivated: settingsTabs.currentIndex = (settingsTabs.currentIndex + settingsTabs.count - 1) % settingsTabs.count }
-    readonly property bool retagSimulator: backend.simulator && backend.page === "retagger"
+    readonly property bool retagSimulator: backend.simulator && (backend.page === "retagger" || backend.page === "inspector")
     Shortcut { sequence: "Ctrl+1"; enabled: win.retagSimulator; onActivated: win.simulate("itg16") }
     Shortcut { sequence: "Ctrl+2"; enabled: win.retagSimulator; onActivated: win.simulate("techlogic") }
     Shortcut { sequence: "Ctrl+3"; enabled: win.retagSimulator; onActivated: win.simulate("iso") }
@@ -435,6 +439,119 @@ ApplicationWindow {
         }
     }
 
+    // Fictional tags for the simulated reader (Retagger and Inspector).
+    component TagSimulator: Rectangle {
+        visible: backend.simulator
+        Layout.fillWidth: true
+        Layout.topMargin: 6
+        implicitHeight: simulatorContent.implicitHeight + 24
+        radius: 4
+        color: "transparent"
+        border.color: Qt.alpha(win.warningColor, 0.6)
+        ColumnLayout {
+            id: simulatorContent
+            anchors.fill: parent
+            anchors.margins: 12
+            spacing: 6
+            Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+            Caption {
+                Layout.fillWidth: true
+                text: qsTr("Fictional tags (Ctrl+1 to Ctrl+9):")
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 3
+                columnSpacing: 6
+                rowSpacing: 6
+                SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
+                SimulateButton { kind: "techlogic"; text: qsTr("Tech Logic") }
+                SimulateButton { kind: "iso"; text: qsTr("ISO") }
+                SimulateButton { kind: "blank"; text: qsTr("Blank tag") }
+                SimulateButton { kind: "locked"; text: qsTr("Locked tag") }
+                SimulateButton { kind: "unknown"; text: qsTr("Other data") }
+                SimulateButton { kind: "danish"; text: qsTr("Danish") }
+                SimulateButton { kind: "3m"; text: qsTr("3M") }
+                SimulateButton { kind: "text"; text: qsTr("Plain text") }
+            }
+            Button {
+                objectName: "removeSimulatedTags"
+                Layout.fillWidth: true
+                text: qsTr("Take the tags off the reader (Ctrl+0)")
+                enabled: win.tagPresent
+                onClicked: win.simulate("clear")
+            }
+        }
+    }
+
+    // Inspector: a titled list of fields, each a label, a value and a note.
+    component FieldGroup: Rectangle {
+        id: group
+        property string title
+        property string subtitle
+        property var rows: []
+        property color tint: win.foregroundColor
+        Layout.fillWidth: true
+        implicitHeight: groupContent.implicitHeight + 24
+        radius: 4
+        color: "transparent"
+        border.color: win.gridColor
+        ColumnLayout {
+            id: groupContent
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: 12
+            spacing: 6
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+                Label { text: group.title; font.bold: true; color: group.tint }
+                Caption {
+                    Layout.fillWidth: true
+                    text: group.subtitle
+                    elide: Text.ElideRight
+                    wrapMode: Text.NoWrap
+                }
+            }
+            Repeater {
+                model: group.rows
+                delegate: RowLayout {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: 16
+                    Label {
+                        Layout.preferredWidth: Math.max(140, Math.min(200, group.width * 0.32))
+                        Layout.alignment: Qt.AlignTop
+                        text: modelData.label
+                        color: win.secondaryColor
+                        wrapMode: Text.Wrap
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 1
+                        TextEdit {
+                            Layout.fillWidth: true
+                            text: modelData.value
+                            textFormat: TextEdit.PlainText
+                            readOnly: true
+                            selectByMouse: true
+                            wrapMode: TextEdit.WrapAnywhere
+                            color: win.foregroundColor
+                            selectionColor: win.selectionColor
+                            selectedTextColor: win.colors.highlightText
+                            font: win.font
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: text.length > 0
+                            text: modelData.note
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // A tool on the start screen.
     component ToolTile: AbstractButton {
         id: tile
@@ -443,7 +560,7 @@ ApplicationWindow {
         property string note
         property color noteColor: win.secondaryColor
         Layout.preferredWidth: 360
-        Layout.preferredHeight: 250
+        Layout.preferredHeight: 270
         padding: 22
         Accessible.role: Accessible.Button
         Accessible.name: text
@@ -517,15 +634,22 @@ ApplicationWindow {
                     Layout.preferredHeight: 32
                     sourceSize: Qt.size(64, 64)
                     source: backend.page === "retagger" ? "qrc:/retagger.svg"
-                          : backend.page === "inventory" ? "qrc:/inventory.svg" : "qrc:/tagmagic.svg"
+                          : backend.page === "inventory" ? "qrc:/inventory.svg"
+                          : backend.page === "inspector" ? "qrc:/inspector.svg" : "qrc:/tagmagic.svg"
                     fillMode: Image.PreserveAspectFit
                 }
                 Label {
-                    text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory") : qsTr("Tag Magic")
+                    text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory")
+                        : backend.page === "inspector" ? qsTr("Inspector") : qsTr("Tag Magic")
                     font.pixelSize: 24
                     font.bold: true
                 }
                 Item { Layout.fillWidth: true }
+                Chip {
+                    visible: backend.page === "inspector"
+                    tint: win.infoColor
+                    text: qsTr("Read only")
+                }
                 Chip {
                     objectName: "modeChip"
                     visible: backend.page === "retagger"
@@ -585,15 +709,17 @@ ApplicationWindow {
         StackLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : 0
+            currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : backend.page === "inspector" ? 3 : 0
 
             // ---- Start screen -------------------------------------------------
             Item {
                 objectName: "homePage"
                 ColumnLayout {
+                    id: homeColumn
                     anchors.centerIn: parent
-                    width: Math.min(parent.width, 780)
+                    width: Math.min(parent.width, 1040)
                     spacing: 18
+                    readonly property real tileWidth: Math.min(330, (width - 44) / 3)
                     Heading {
                         Layout.alignment: Qt.AlignHCenter
                         text: qsTr("Choose a tool")
@@ -603,6 +729,7 @@ ApplicationWindow {
                         spacing: 22
                         ToolTile {
                             objectName: "openRetagger"
+                            Layout.preferredWidth: homeColumn.tileWidth
                             text: qsTr("Retagger")
                             iconSource: "qrc:/retagger.svg"
                             description: qsTr("Rewrite older library tags (ITG 16, Tech Logic, 3M, Danish and others) as ISO 28560-2, one item at a time.")
@@ -611,6 +738,7 @@ ApplicationWindow {
                         }
                         ToolTile {
                             objectName: "openInventory"
+                            Layout.preferredWidth: homeColumn.tileWidth
                             text: qsTr("Inventory")
                             iconSource: "qrc:/inventory.svg"
                             description: qsTr("Pull a shelf list from Koha, scan the shelves with the wand, and see what's missing and what needs attention.")
@@ -619,6 +747,15 @@ ApplicationWindow {
                                 : qsTr("Alt+2")
                             noteColor: win.inv.state === "ready" ? win.selectionColor : win.secondaryColor
                             onClicked: backend.openPage("inventory")
+                        }
+                        ToolTile {
+                            objectName: "openInspector"
+                            Layout.preferredWidth: homeColumn.tileWidth
+                            text: qsTr("Inspector")
+                            iconSource: "qrc:/inspector.svg"
+                            description: qsTr("See everything on a tag without changing it: chip, security (AFI), data format, every field and every byte.")
+                            note: qsTr("Alt+3")
+                            onClicked: backend.openPage("inspector")
                         }
                     }
                     Caption {
@@ -765,49 +902,7 @@ ApplicationWindow {
                             }
                         }
 
-                        Rectangle {
-                            objectName: "simulatorPanel"
-                            visible: backend.simulator
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: simulatorContent.implicitHeight + 24
-                            radius: 4
-                            color: "transparent"
-                            border.color: Qt.alpha(win.warningColor, 0.6)
-                            ColumnLayout {
-                                id: simulatorContent
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 6
-                                Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Fictional tags (Ctrl+1 to Ctrl+9):")
-                                }
-                                GridLayout {
-                                    Layout.fillWidth: true
-                                    columns: 3
-                                    columnSpacing: 6
-                                    rowSpacing: 6
-                                    SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
-                                    SimulateButton { kind: "techlogic"; text: qsTr("Tech Logic") }
-                                    SimulateButton { kind: "iso"; text: qsTr("ISO") }
-                                    SimulateButton { kind: "blank"; text: qsTr("Blank tag") }
-                                    SimulateButton { kind: "locked"; text: qsTr("Locked tag") }
-                                    SimulateButton { kind: "unknown"; text: qsTr("Other data") }
-                                    SimulateButton { kind: "danish"; text: qsTr("Danish") }
-                                    SimulateButton { kind: "3m"; text: qsTr("3M") }
-                                    SimulateButton { kind: "text"; text: qsTr("Plain text") }
-                                }
-                                Button {
-                                    objectName: "removeSimulatedTags"
-                                    Layout.fillWidth: true
-                                    text: qsTr("Take the tags off the reader (Ctrl+0)")
-                                    enabled: win.tagPresent
-                                    onClicked: win.simulate("clear")
-                                }
-                            }
-                        }
+                        TagSimulator { objectName: "simulatorPanel" }
                     }
                 }
 
@@ -1469,7 +1564,330 @@ ApplicationWindow {
                     }
                 }
             }
+
+            // ---- Inspector ----------------------------------------------------
+            RowLayout {
+                id: inspectorPage
+                objectName: "inspectorPage"
+                property int selected: 0
+                readonly property var current: selected < backend.inspections.length ? backend.inspections[selected] : null
+                readonly property bool readOk: current !== null && current.outcome === "read"
+                spacing: 18
+
+                // A new tag is shown as soon as it's read.
+                Connections {
+                    target: backend
+                    function onInspectionsChanged() { inspectorPage.selected = 0 }
+                }
+
+                Panel {
+                    Layout.preferredWidth: 360
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 10
+
+                        ReaderStatus { Layout.fillWidth: true }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: qsTr("Inspector only reads: nothing on the tag is changed.")
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: 6
+                            Label { text: qsTr("Tags read"); font.bold: true }
+                            Item { Layout.fillWidth: true }
+                            Caption { text: win.number(backend.inspections.length) }
+                        }
+
+                        ListView {
+                            id: inspectedList
+                            objectName: "inspectedList"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            spacing: 2
+                            model: backend.inspections
+                            ScrollBar.vertical: ScrollBar {}
+                            delegate: Rectangle {
+                                id: inspectedRow
+                                required property var modelData
+                                required property int index
+                                readonly property bool chosen: index === inspectorPage.selected
+                                width: ListView.view.width - 12
+                                height: inspectedRowContent.implicitHeight + 14
+                                radius: 4
+                                color: chosen ? Qt.alpha(win.selectionColor, 0.16) : rowHover.hovered ? win.activeColor : "transparent"
+                                border.color: chosen ? win.selectionColor : "transparent"
+                                ColumnLayout {
+                                    id: inspectedRowContent
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 10
+                                    anchors.rightMargin: 10
+                                    spacing: 1
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: inspectedRow.modelData.outcome !== "read" ? qsTr("Couldn't read")
+                                                : inspectedRow.modelData.itemId || qsTr("No item ID")
+                                            font.bold: true
+                                            font.family: inspectedRow.modelData.itemId ? "monospace" : win.font.family
+                                            elide: Text.ElideRight
+                                        }
+                                        Label {
+                                            text: inspectedRow.modelData.fromName || ""
+                                            color: win.formatColor(inspectedRow.modelData.from)
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: qsTr("%1 · UID %2").arg(win.timeOf(inspectedRow.modelData.time)).arg(inspectedRow.modelData.uid)
+                                        elide: Text.ElideRight
+                                        wrapMode: Text.NoWrap
+                                    }
+                                }
+                                HoverHandler { id: rowHover }
+                                TapHandler { onTapped: inspectorPage.selected = inspectedRow.index }
+                            }
+                            Caption {
+                                anchors.centerIn: parent
+                                width: Math.min(parent.width - 40, 280)
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: inspectedList.count === 0
+                                text: qsTr("Each tag you place on the reader is listed here.")
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                objectName: "readAgain"
+                                Layout.fillWidth: true
+                                text: qsTr("Read again")
+                                enabled: win.tagPresent && backend.running
+                                onClicked: backend.readAgain()
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Read the tags on the reader once more (F5)")
+                            }
+                            Button {
+                                Layout.fillWidth: true
+                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                onClicked: backend.running ? backend.stop() : backend.start()
+                            }
+                        }
+
+                        TagSimulator {}
+                    }
+                }
+
+                Panel {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 20
+                        spacing: 8
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 10
+                            BusyIndicator {
+                                visible: backend.phase === "reading"
+                                running: visible
+                                Layout.preferredWidth: 28
+                                Layout.preferredHeight: 28
+                            }
+                            Label {
+                                objectName: "inspectedItemId"
+                                Layout.fillWidth: true
+                                text: !inspectorPage.current ? qsTr("Place a tag on the reader")
+                                    : !inspectorPage.readOk ? qsTr("Couldn't read the tag")
+                                    : inspectorPage.current.itemId || qsTr("No item ID")
+                                font.pixelSize: 24
+                                font.bold: true
+                                font.family: inspectorPage.readOk && inspectorPage.current.itemId ? "monospace" : win.font.family
+                                elide: Text.ElideRight
+                            }
+                            Chip {
+                                visible: inspectorPage.readOk
+                                text: inspectorPage.readOk ? inspectorPage.current.fromName : ""
+                                tint: win.formatColor(inspectorPage.readOk ? inspectorPage.current.from : "")
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: inspectorPage.current !== null
+                            text: inspectorPage.current ? qsTr("UID %1 · read at %2").arg(inspectorPage.current.uid).arg(win.timeOf(inspectorPage.current.time)) : ""
+                        }
+                        Label {
+                            objectName: "inspectedMessage"
+                            Layout.fillWidth: true
+                            visible: text.length > 0
+                            text: inspectorPage.current ? inspectorPage.current.message || "" : ""
+                            color: inspectorPage.readOk ? win.warningColor : win.dangerColor
+                            wrapMode: Text.Wrap
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            visible: inspectorPage.current === null
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            text: qsTr("Every tag placed on the reader is read in full: the chip, its security (AFI) and data format bytes, every block, and each field of its library data. Nothing is written.")
+                        }
+
+                        ScrollView {
+                            id: inspectorScroll
+                            objectName: "inspectorDetails"
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            Layout.topMargin: 6
+                            visible: inspectorPage.readOk
+                            clip: true
+                            contentWidth: availableWidth
+                            ColumnLayout {
+                                width: inspectorScroll.availableWidth - 12
+                                spacing: 12
+                                FieldGroup {
+                                    objectName: "tagFields"
+                                    title: qsTr("Tag")
+                                    rows: inspectorPage.readOk ? inspectorPage.current.tag : []
+                                }
+                                Repeater {
+                                    model: inspectorPage.readOk ? inspectorPage.current.sections : []
+                                    delegate: FieldGroup {
+                                        required property var modelData
+                                        objectName: "formatFields"
+                                        title: modelData.title
+                                        subtitle: modelData.detail !== modelData.title ? modelData.detail : ""
+                                        rows: modelData.fields
+                                        tint: win.formatColor(modelData.key)
+                                    }
+                                }
+                                Rectangle {
+                                    objectName: "memoryDump"
+                                    Layout.fillWidth: true
+                                    implicitHeight: memoryContent.implicitHeight + 24
+                                    radius: 4
+                                    color: "transparent"
+                                    border.color: win.gridColor
+                                    ColumnLayout {
+                                        id: memoryContent
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 12
+                                        spacing: 3
+                                        Label { text: qsTr("Memory"); font.bold: true }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            Layout.bottomMargin: 4
+                                            text: qsTr("Every block, in tag order. If each block's bytes look back to front, change Settings → Reader → Block byte order.")
+                                        }
+                                        RowLayout {
+                                            spacing: 16
+                                            Label { Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight; text: qsTr("Block"); color: win.secondaryColor }
+                                            Label { Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight; text: qsTr("Byte"); color: win.secondaryColor }
+                                            Label { Layout.preferredWidth: hexMetrics.advanceWidth * (inspectorPage.readOk ? inspectorPage.current.blockSize * 3 : 12); text: qsTr("Data"); color: win.secondaryColor }
+                                            Label { text: qsTr("Text"); color: win.secondaryColor }
+                                        }
+                                        TextMetrics { id: hexMetrics; font.family: "monospace"; text: "0" }
+                                        Repeater {
+                                            model: inspectorPage.readOk ? inspectorPage.current.blocks : []
+                                            delegate: RowLayout {
+                                                required property var modelData
+                                                spacing: 16
+                                                Label {
+                                                    Layout.preferredWidth: 44
+                                                    horizontalAlignment: Text.AlignRight
+                                                    text: modelData.index
+                                                    font.family: "monospace"
+                                                    color: win.secondaryColor
+                                                }
+                                                Label {
+                                                    Layout.preferredWidth: 44
+                                                    horizontalAlignment: Text.AlignRight
+                                                    text: modelData.offset
+                                                    font.family: "monospace"
+                                                    color: win.secondaryColor
+                                                }
+                                                TextEdit {
+                                                    Layout.preferredWidth: hexMetrics.advanceWidth * inspectorPage.current.blockSize * 3
+                                                    text: modelData.hex
+                                                    readOnly: true
+                                                    selectByMouse: true
+                                                    font.family: "monospace"
+                                                    font.pixelSize: win.font.pixelSize
+                                                    color: modelData.unreadable ? win.dangerColor : win.foregroundColor
+                                                    selectionColor: win.selectionColor
+                                                    selectedTextColor: win.colors.highlightText
+                                                }
+                                                Label {
+                                                    Layout.preferredWidth: hexMetrics.advanceWidth * (inspectorPage.current.blockSize + 1)
+                                                    text: modelData.text
+                                                    textFormat: Text.PlainText
+                                                    font.family: "monospace"
+                                                }
+                                                Label {
+                                                    visible: modelData.locked || modelData.unreadable
+                                                    text: modelData.unreadable ? qsTr("unreadable") : qsTr("locked")
+                                                    color: modelData.unreadable ? win.dangerColor : win.warningColor
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Button {
+                                objectName: "copyInspection"
+                                text: qsTr("Copy")
+                                enabled: inspectorPage.current !== null
+                                onClicked: backend.copyInspection(inspectorPage.selected)
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Copy this tag's details as text")
+                            }
+                            Button {
+                                objectName: "saveInspections"
+                                text: qsTr("Save all…")
+                                enabled: backend.inspections.length > 0
+                                onClicked: saveInspectionsDialog.open()
+                            }
+                            Button {
+                                text: qsTr("Clear")
+                                enabled: backend.inspections.length > 0
+                                onClicked: backend.clearInspections()
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                text: backend.status
+                                elide: Text.ElideRight
+                                wrapMode: Text.NoWrap
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    FileDialog {
+        id: saveInspectionsDialog
+        title: qsTr("Save the tags read")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "txt"
+        nameFilters: [qsTr("Text files (*.txt)")]
+        onAccepted: backend.saveInspections(selectedFile)
     }
 
     FileDialog {
@@ -2625,7 +3043,7 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, and Inventory checks shelves against a list from Koha. Both use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
+                        {heading: qsTr("Tag Magic"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, and Inspector shows everything on a tag without changing it. All three use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
                         {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the TagMagic folder, next to TagMagic.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to TagMagic.exe.")},
                         {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
                         {heading: qsTr("Retagger"), title: true, body: qsTr("Retagger reads ITG 16, Tech Logic, 3M alphanumeric, Danish data model (ISO 28560-3) and plain text tags; Settings → Tag formats turns each one on or off and sets the barcode rules: length, an optional prefix and the check digit. Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
@@ -2635,7 +3053,9 @@ ApplicationWindow {
                         {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). Tag Magic saves every scan as it happens, so you can close it and carry on later.")},
                         {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
                         {heading: qsTr("Export"), body: qsTr("Export saves the list you're looking at as a CSV file; Export all lists saves all four into a folder, named after the date, library and location. Filters don't affect exports.")},
-                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1, Alt+2   Open Retagger or Inventory\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory\nCtrl+B   Type a barcode (Inventory)\nCtrl+F   Filter the lists (Inventory)\nCtrl+E   Export the list you're looking at (Inventory)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
+                        {heading: qsTr("Inspector"), title: true, body: qsTr("Inspector reads a tag in full and changes nothing: the chip and its maker, the DSFID and AFI (security) bytes, every block with its lock state, and the fields of its data format with the bytes each one comes from. Each tag is read when it's placed on the reader; Read again (F5) reads the tags on the reader once more.")},
+                        {heading: qsTr("Share what's on a tag"), body: qsTr("Copy puts the selected tag's details on the clipboard as text; Save all (Ctrl+E) writes every tag read this session to a text file. Clear starts a new list. A tag in a format Tag Magic doesn't know shows any readable text it holds and its raw bytes, which is enough to work out the layout.")},
+                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1, Alt+2, Alt+3   Open Retagger, Inventory or Inspector\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory\nCtrl+B   Type a barcode (Inventory)\nCtrl+F   Filter the lists (Inventory)\nCtrl+E   Export the list you're looking at (Inventory) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
                     ]
                     delegate: ColumnLayout {
                         required property var modelData

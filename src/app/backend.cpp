@@ -6,10 +6,13 @@
 #include "secrets.h"
 #include "sounds.h"
 #include "station.h"
+#include "taginspection.h"
 #include "tagformats.h"
 
 #include <QCoreApplication>
+#include <QClipboard>
 #include <QDesktopServices>
+#include <QGuiApplication>
 #include <algorithm>
 #include <QDir>
 #include <QFile>
@@ -164,6 +167,8 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
             m_inventory->handleTag(result);
         else if (m_page == u"retagger")
             record(result);
+        else if (m_page == u"inspector")
+            recordInspection(result);
     });
     connect(m_station, &Station::connectionTested, this,
             [this](bool, const QString &summary, const QString &report) {
@@ -210,7 +215,7 @@ QVariantMap Backend::settings() const {
 
 QVariantMap Backend::effectiveSettings() const {
     QVariantMap settings = m_settings;
-    settings.insert("task", m_page == u"inventory" ? "inventory" : "retag");
+    settings.insert("task", m_page == u"inventory" ? "inventory" : m_page == u"inspector" ? "inspect" : "retag");
     settings.remove("kohaClientSecret");
     if (m_demo)
         settings.insert("reader", "simulator");
@@ -285,7 +290,7 @@ void Backend::configureInventory() {
 }
 
 void Backend::openPage(const QString &page) {
-    if (page != u"home" && page != u"retagger" && page != u"inventory")
+    if (page != u"home" && page != u"retagger" && page != u"inventory" && page != u"inspector")
         return;
     if (page == m_page)
         return;
@@ -302,7 +307,7 @@ void Backend::openPage(const QString &page) {
 void Backend::startForPage() {
     if (!m_settings.value("autoStart").toBool())
         return;
-    if (m_page == u"retagger" || (m_page == u"inventory" && m_inventory->state() == u"ready"))
+    if (m_page == u"retagger" || m_page == u"inspector" || (m_page == u"inventory" && m_inventory->state() == u"ready"))
         start();
 }
 
@@ -472,6 +477,64 @@ void Backend::record(const QVariantMap &result) {
     } else {
         playSound(QStringLiteral("error"));
     }
+}
+
+void Backend::recordInspection(const QVariantMap &result) {
+    m_inspections.prepend(result);
+    while (m_inspections.size() > MaxResults)
+        m_inspections.removeLast();
+    emit inspectionsChanged();
+    if (m_settings.value("sounds").toBool())
+        playSound(result.value("outcome").toString() == u"read" ? QStringLiteral("tick") : QStringLiteral("error"));
+}
+
+void Backend::readAgain() {
+    QMetaObject::invokeMethod(m_station, &Station::readAgain, Qt::QueuedConnection);
+}
+
+QString Backend::inspectionText(int index) const {
+    if (index < 0 || index >= m_inspections.size())
+        return {};
+    const QVariantMap inspection = m_inspections.at(index).toMap();
+    if (inspection.value("outcome").toString() != u"read")
+        return tr("Tag %1: %2").arg(inspection.value("uid").toString(), inspection.value("message").toString()) + u'\n';
+    return inspection::text(inspection);
+}
+
+bool Backend::copyInspection(int index) {
+    const QString text = inspectionText(index);
+    if (text.isEmpty())
+        return false;
+    QGuiApplication::clipboard()->setText(text);
+    report(tr("Copied tag %1 to the clipboard.").arg(m_inspections.at(index).toMap().value("uid").toString()));
+    return true;
+}
+
+bool Backend::saveInspections(const QUrl &url) {
+    const QString path = url.isLocalFile() ? url.toLocalFile() : url.toString();
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        report(tr("Couldn't write %1.").arg(QDir::toNativeSeparators(path)));
+        return false;
+    }
+    QTextStream out(&file);
+    out << tr("Tag Magic %1 Inspector, %n tag(s)", nullptr, int(m_inspections.size())).arg(version()) << "\n";
+    // Oldest first, the order they were read.
+    for (qsizetype i = m_inspections.size() - 1; i >= 0; --i)
+        out << "\n" << QString(60, u'-') << "\n" << inspectionText(int(i));
+    out.flush();
+    if (!file.commit()) {
+        report(tr("Couldn't write %1.").arg(QDir::toNativeSeparators(path)));
+        return false;
+    }
+    report(tr("Saved %n tag(s) to %1.", nullptr, int(m_inspections.size())).arg(QDir::toNativeSeparators(path)));
+    return true;
+}
+
+void Backend::clearInspections() {
+    m_inspections.clear();
+    emit inspectionsChanged();
+    report({});
 }
 
 void Backend::appendLog(const QVariantMap &result) {

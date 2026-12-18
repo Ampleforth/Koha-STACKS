@@ -13,7 +13,8 @@ struct StationSettings {
     quint8 address = 0xFF;
     int pollInterval = 250;
     bool reverseBlockBytes = true;
-    QString task = QStringLiteral("retag"); // "retag" converts tags, "inventory" only reads them
+    // "retag" converts tags, "inventory" reads item IDs, "inspect" reads everything; only "retag" writes
+    QString task = QStringLiteral("retag");
     bool writeTags = true;
     tags::DecodeSettings decode;
     QString ownerInstitution;

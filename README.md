@@ -2,12 +2,13 @@
 
 Tag Magic puts library RFID tools behind one FEIG reader or wand:
 
-- **Retagger** rewrites legacy ITG 16 and Tech Logic item tags as ISO 28560-2, one item at a time, and plays a chime when each tag is done.
+- **Retagger** rewrites older library tags (ITG 16, Tech Logic, 3M, the Danish data model and others) as ISO 28560-2, one item at a time, and plays a chime when each tag is done.
 - **Inventory** pulls a shelf list from Koha once, then checks every scan against it. It shows what's missing, which items on the shelf need attention (withdrawn, lost, checked out, damaged and so on), and which scanned items aren't in the report. Each list exports to CSV.
+- **Inspector** shows everything on a tag without changing it: the chip, its security and format bytes, every field of its library data and every byte of its memory.
 
 It is a portable Windows x64 app built with Qt Quick, in the same style as [Chiroprinter](https://github.com/Ampleforth/Chiroprinter). A Linux build with a simulated reader and a made-up Koha report shows the whole interface without hardware or Koha.
 
-![Start screen with the Retagger and Inventory tools](docs/screenshots/home.png)
+![Start screen with the Retagger, Inventory and Inspector tools](docs/screenshots/home.png)
 
 ## Inventory
 
@@ -47,13 +48,25 @@ Place an item on the reader and Retagger reads the tag, decodes the item ID from
 | Plain text | Letters and digits from byte 0, ended by a zero byte | Some systems write the barcode as text. Only IDs that match the barcode rules count |
 | ISO 28560-2 (written) | Primary item identifier, ISO/IEC 15962 compaction | DSFID 06, optional owner institution (ISIL), configurable AFI, nothing locked |
 
-Each format can be turned off in **Settings → Tag formats**, for instance to leave ISO 28560-3 tags as they are. Formats from vendors that haven't published them (Checkpoint and others) aren't supported; a raw dump of a few tags from **Log reader communication** is enough to add one.
+Each format can be turned off in **Settings → Tag formats**, for instance to leave ISO 28560-3 tags as they are. Formats from vendors that haven't published them (Checkpoint and others) aren't supported; a few tags saved with **Inspector** are enough to add one.
 
 Barcode rules (length, optional prefix and the mod-10 library check digit) decide which decoded IDs are written. When a Tech Logic tag could be read more than one way, Automatic layout picks the reading that matches the rules and refuses to guess when several do. Inventory reads tags with the same rules.
 
 Writes are ordered so a tag lifted part way through never passes as finished: data blocks from the highest down to block 0, then the AFI, then DSFID 06. Put the item back and Retagger finishes the conversion.
 
 ![Tag format settings](docs/screenshots/tag-formats.png)
+
+## Inspector
+
+Place a tag on the reader and Inspector reads all of it, writing nothing:
+
+- **Tag**: the UID, the chip's maker and type (NXP ICODE and TI Tag-it families are named), the DSFID and AFI bytes with what they mean, the memory size, and which blocks are locked or can't be read.
+- **Format**: the layout Retagger and Inventory see, field by field, with the bytes each field comes from: every ISO 28560-2 data element and its compaction, the Danish data model's version, type of usage, parts, CRC and owner library, 3M's item type, set, branch and library, and so on. For a layout Tag Magic doesn't know, it lists any readable text in the data.
+- **Memory**: every block in hex and as text, with lock state.
+
+Each tag is read when it's placed on the reader; **Read again** (F5) reads the tags on it once more. **Copy** puts one tag's details on the clipboard as text, and **Save all** (Ctrl+E) writes every tag read this session to a text file, which is the easiest way to share a tag from an unsupported system.
+
+![Inspector showing a Danish data model tag](docs/screenshots/inspector.png)
 
 ## Windows
 
@@ -89,7 +102,7 @@ bin/test     # build and run the tests
 bin/demo     # open Tag Magic with the simulated reader and a made-up Koha report
 ```
 
-The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger, **Ctrl+1** to **Ctrl+9** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+4** scan an item on the list, a problem item, an item not in the report and a blank tag. **Ctrl+0** takes them away. The demo keeps its inventory in `inventory-demo`, apart from a real one. The tests run the Koha client against a small fake Koha server on a local port.
+The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger and Inspector, **Ctrl+1** to **Ctrl+9** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+4** scan an item on the list, a problem item, an item not in the report and a blank tag. **Ctrl+0** takes them away. The demo keeps its inventory in `inventory-demo`, apart from a real one. The tests run the Koha client against a small fake Koha server on a local port.
 
 Windows, with Qt 6.8 for MSVC 2022, the Visual Studio C++ Build Tools and CMake, from a developer prompt with Qt's `bin` on `PATH`:
 

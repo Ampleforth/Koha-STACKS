@@ -3,6 +3,7 @@
 #include "feigprotocol.h"
 #include "feusbtransport.h"
 #include "simulatedtransport.h"
+#include "taginspection.h"
 #include "tcptransport.h"
 
 #include <QCoreApplication>
@@ -19,6 +20,8 @@ namespace {
 // Blocks read for an inventory: 32 bytes cover ITG 16, Tech Logic and
 // ISO 28560-2 item IDs.
 constexpr int BlocksToRead = 8;
+// ISO 15693 numbers blocks with one byte.
+constexpr int MaxInspectBlocks = 256;
 // Failed attempts on a tag before its failure is reported.
 constexpr int Attempts = 3;
 // Polls a tag can be missing before it counts as removed.
@@ -42,7 +45,9 @@ StationSettings StationSettings::fromMap(const QVariantMap &map) {
     s.address = hexByte(map.value("busAddress", "FF"), 0xFF);
     s.pollInterval = qBound(100, map.value("pollInterval", s.pollInterval).toInt(), 2000);
     s.reverseBlockBytes = map.value("reverseBlockBytes", s.reverseBlockBytes).toBool();
-    s.task = map.value("task", s.task).toString() == u"inventory" ? QStringLiteral("inventory") : QStringLiteral("retag");
+    // Only "retag" writes, so anything unrecognised only reads.
+    const QString task = map.value("task", s.task).toString();
+    s.task = task == u"retag" || task == u"inventory" ? task : QStringLiteral("inspect");
     s.writeTags = map.value("writeTags", s.writeTags).toBool();
     s.decode.danish = map.value("danish", true).toBool();
     s.decode.threeM = map.value("threeM", true).toBool();
@@ -380,6 +385,11 @@ void Station::forgetFinished() {
     m_finished.clear();
 }
 
+void Station::readAgain() {
+    m_handled.clear();
+    m_attempts.clear();
+}
+
 void Station::logExchange(const QByteArray &request, const QByteArray &response, const QString &error) {
     m_lastRequest = request;
     m_lastResponse = response;
@@ -438,7 +448,7 @@ void Station::pollOnce() {
             ++it;
     }
 
-    const bool retagging = m_settings.task != u"inventory";
+    const bool retagging = m_settings.task == u"retag";
     for (const auto &tag : *found) {
         // Retagger already finished this tag: the wand passing over it again
         // changes nothing, so it isn't read or reported again.
@@ -446,10 +456,12 @@ void Station::pollOnce() {
             m_handled[tag.uid] = 0;
             continue;
         }
-        QVariantMap result = m_settings.task == u"inventory"
-            ? scan(tag)
-            : m_converter.convert(*m_reader, tag, m_settings,
-                                  [this](const QString &phase, const QString &uid) { emit phaseChanged(phase, uid); });
+        QVariantMap result = retagging ? m_converter.convert(*m_reader, tag, m_settings,
+                                                             [this](const QString &phase, const QString &uid) {
+                                                                 emit phaseChanged(phase, uid);
+                                                             })
+                           : m_settings.task == u"inventory" ? scan(tag)
+                                                             : inspect(tag);
         if (result.value("lost").toBool()) {
             closeReader(QStringLiteral("offline"), result.value("message").toString());
             break;
@@ -465,6 +477,85 @@ void Station::pollOnce() {
     }
     emit phaseChanged(QStringLiteral("idle"), {});
     schedule();
+}
+
+// Reads the system information and every block, and never writes.
+QVariantMap Station::inspect(const FeigReader::InventoryTag &tag) {
+    const QString uidText = tags::hex(tag.uid, {});
+    QVariantMap failed{{"time", QDateTime::currentDateTime().toString(Qt::ISODate)},
+                       {"uid", uidText},
+                       {"outcome", QStringLiteral("failed")}};
+    const auto readerLost = [&](const FeigReader::Error &error) {
+        failed.insert("lost", true);
+        failed.insert("message", error.text);
+        return failed;
+    };
+    emit phaseChanged(QStringLiteral("reading"), uidText);
+
+    inspection::Dump dump;
+    dump.uid = tag.uid;
+    dump.dsfid = tag.dsfid;
+    FeigReader::Error error;
+    if (auto info = m_reader->systemInfo(tag.uid, &error))
+        dump.info = info;
+    else if (error.lost)
+        return readerLost(error);
+    else
+        dump.infoProblem = tr("The tag didn't answer Get System Information: %1.").arg(error.text);
+
+    // Eight blocks at a time; one at a time where a group fails, so a block
+    // the tag won't read (password protection) doesn't hide the rest.
+    std::optional<int> count;
+    int block = 0;
+    while (block < (count ? *count : MaxInspectBlocks)) {
+        const int wanted = qMin(BlocksToRead, (count ? *count : MaxInspectBlocks) - block);
+        if (auto part = m_reader->readBlocks(tag.uid, block, wanted, &error); part && !part->locked.isEmpty()) {
+            dump.blockSize = part->blockSize;
+            dump.memory += part->data;
+            dump.locked += part->locked;
+            dump.unreadable += QList<bool>(part->locked.size(), false);
+            block += int(part->locked.size());
+        } else if (error.lost) {
+            return readerLost(error);
+        } else {
+            bool ended = false;
+            for (int i = 0; i < wanted; ++i, ++block) {
+                if (auto one = m_reader->readBlocks(tag.uid, block, 1, &error); one && !one->locked.isEmpty()) {
+                    dump.blockSize = one->blockSize;
+                    dump.memory += one->data;
+                    dump.locked += one->locked;
+                    dump.unreadable << false;
+                } else if (error.lost) {
+                    return readerLost(error);
+                } else if (!count) {
+                    // No size from the tag: the first refusal is the end of its memory.
+                    ended = true;
+                    break;
+                } else {
+                    dump.memory += QByteArray(dump.blockSize, '\0');
+                    dump.locked << false;
+                    dump.unreadable << true;
+                }
+            }
+            if (ended)
+                break;
+        }
+        if (!count && dump.info && !dump.memory.isEmpty()) {
+            count = dump.info->blockCount(dump.blockSize);
+            dump.blockCountKnown = count.has_value();
+            if (count)
+                *count = qMin(*count, MaxInspectBlocks);
+        }
+    }
+    if (dump.memory.isEmpty() || std::all_of(dump.unreadable.begin(), dump.unreadable.end(), [](bool b) { return b; })) {
+        failed.insert("retry", true);
+        failed.insert("message", tr("Couldn't read the tag: %1.").arg(error.text));
+        return failed;
+    }
+    QVariantMap result = inspection::describe(dump, m_settings);
+    result.insert("time", failed.value("time"));
+    result.insert("outcome", QStringLiteral("read"));
+    return result;
 }
 
 QVariantMap Station::scan(const FeigReader::InventoryTag &tag) {

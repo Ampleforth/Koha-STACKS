@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(tagmagic VERSION 0.5.0 LANGUAGES CXX)
+project(tagmagic VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,9 +13,9 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Network Qml Quick QuickCon
 
 # src/app: the window, settings and sounds; src/reader: FEIG readers and tag
 # data; src/retagger: converting tags; src/inventory: Koha reports and shelf
-# checks. Everything but main.cpp goes into one library shared by the app and
+# checks; src/inspector: describing everything read from a tag. Everything but main.cpp goes into one library shared by the app and
 # the tests, so each source compiles once and a new file needs no line here.
-set(source_dirs app reader retagger inventory)
+set(source_dirs app reader retagger inventory inspector)
 set(core_sources)
 foreach(dir IN LISTS source_dirs)
   file(GLOB dir_sources CONFIGURE_DEPENDS src/${dir}/*.cpp src/${dir}/*.h)

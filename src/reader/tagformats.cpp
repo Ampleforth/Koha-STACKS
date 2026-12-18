@@ -781,6 +781,51 @@ QByteArray encodeIso28560(const QString &itemId, const QString &ownerInstitution
     return out;
 }
 
+QString isoElementName(int oid) {
+    switch (oid) {
+    case 1: return tr("Primary item identifier");
+    case 2: return tr("Content parameter");
+    case 3: return tr("Owner institution (ISIL)");
+    case 4: return tr("Set information");
+    case 5: return tr("Type of usage");
+    case 6: return tr("Shelf location");
+    case 7: return tr("ONIX media format");
+    case 8: return tr("MARC media format");
+    case 9: return tr("Supplier identifier");
+    case 10: return tr("Order number");
+    case 11: return tr("ILL borrowing institution (ISIL)");
+    case 12: return tr("ILL borrowing transaction number");
+    case 13: return tr("GS1 product identifier");
+    case 14: return tr("Alternative unique item identifier");
+    case 15: return tr("Local data A");
+    case 16: return tr("Local data B");
+    case 17: return tr("Title");
+    case 18: return tr("Product identifier local");
+    case 19: return tr("Media format (other)");
+    case 20: return tr("Supply chain stage");
+    case 21: return tr("Supplier invoice number");
+    case 22: return tr("Alternative item identifier");
+    case 23: return tr("Alternative owner institution");
+    case 24: return tr("Subsidiary of an owner institution");
+    case 25: return tr("Alternative ILL borrowing institution");
+    case 26: return tr("Local data C");
+    default: return tr("Element %1 (not defined)").arg(oid);
+    }
+}
+
+QString compactionName(int scheme) {
+    switch (scheme) {
+    case compaction::ApplicationDefined: return tr("application-defined");
+    case compaction::Integer: return tr("integer");
+    case compaction::Numeric: return tr("numeric");
+    case compaction::FiveBit: return tr("5-bit code");
+    case compaction::SixBit: return tr("6-bit code");
+    case compaction::SevenBit: return tr("7-bit code");
+    case compaction::Octets: return tr("octet string");
+    default: return tr("UTF-8");
+    }
+}
+
 std::optional<IsoTag> decodeIso28560(const QByteArray &memory, QString *error) {
     auto fail = [&](const QString &message) -> std::optional<IsoTag> {
         if (error)
@@ -824,10 +869,21 @@ std::optional<IsoTag> decodeIso28560(const QByteArray &memory, QString *error) {
         } else if (!ok) {
             // Data beyond what was read; the item ID is what matters here.
             tag.length = int(start);
+            tag.unfinished = tr("The data element at byte %1 runs past the data read.").arg(start);
             return tag;
         }
         const QByteArray data = memory.mid(pos, length);
         pos += length + padding;
+        IsoElement element{oid, int(scheme), int(start), int(qMin(pos, size) - start), data, {}};
+        if (scheme == compaction::ApplicationDefined && (oid == 3 || oid == 11))
+            element.text = compaction::decodeIsil(data).value_or(QString());
+        else if (oid == 2 || oid == 5 || scheme == compaction::ApplicationDefined)
+            element.text = hex(data);  // a bit map, a code, or the application's own encoding
+        else if (const auto text = compaction::decode(scheme, data); text && printableText(*text))
+            element.text = *text;
+        if (element.text.isEmpty())
+            element.text = hex(data);
+        tag.elementList.append(element);
         if (oid == 1) {
             const auto text = compaction::decode(scheme, data);
             if (!text || text->isEmpty())

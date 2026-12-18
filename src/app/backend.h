@@ -10,12 +10,13 @@
 class Sounds;
 class Station;
 
-// What the window sees: settings, the page (the start screen, Retagger or
-// Inventory), the reader's state and Retagger's results. The reader runs on a
-// worker thread (Station) and works for whichever tool is open.
+// What the window sees: settings, the page (the start screen, Retagger,
+// Inventory or Inspector), the reader's state, Retagger's results and the tags
+// Inspector read. The reader runs on a worker thread (Station) and works for
+// whichever tool is open.
 class Backend : public QObject {
     Q_OBJECT
-    // "home", "retagger" or "inventory"
+    // "home", "retagger", "inventory" or "inspector"
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
     Q_PROPERTY(Inventory *inventory READ inventory CONSTANT)
     Q_PROPERTY(QString themeId READ themeId NOTIFY settingsChanged)
@@ -32,6 +33,8 @@ class Backend : public QObject {
     Q_PROPERTY(QVariantList results READ results NOTIFY resultsChanged)
     Q_PROPERTY(QVariantMap lastResult READ lastResult NOTIFY resultsChanged)
     Q_PROPERTY(QVariantMap counts READ counts NOTIFY resultsChanged)
+    // Inspector: every tag read this session, newest first.
+    Q_PROPERTY(QVariantList inspections READ inspections NOTIFY inspectionsChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString testResult READ testResult NOTIFY testResultChanged)
     Q_PROPERTY(QString libraryLocation READ libraryLocation CONSTANT)
@@ -66,6 +69,7 @@ public:
     QVariantList results() const { return m_results; }
     QVariantMap lastResult() const { return m_results.isEmpty() ? QVariantMap() : m_results.first().toMap(); }
     QVariantMap counts() const;
+    QVariantList inspections() const { return m_inspections; }
     QString status() const { return m_status; }
     QString testResult() const { return m_testResult; }
     QString libraryLocation() const;
@@ -86,6 +90,13 @@ public:
     Q_INVOKABLE void simulateScan(const QString &kind);
     Q_INVOKABLE void clearResults();
     Q_INVOKABLE bool exportResults(const QUrl &url);
+    // Inspector: read the tags on the reader again, copy one tag's details to
+    // the clipboard, save them all as text, or start a fresh list.
+    Q_INVOKABLE void readAgain();
+    Q_INVOKABLE QString inspectionText(int index) const;
+    Q_INVOKABLE bool copyInspection(int index);
+    Q_INVOKABLE bool saveInspections(const QUrl &url);
+    Q_INVOKABLE void clearInspections();
     Q_INVOKABLE void playSound(const QString &kind);
     Q_INVOKABLE void openDataFolder();
     Q_INVOKABLE QString urlToPath(const QUrl &url) const { return url.toLocalFile(); }
@@ -97,6 +108,7 @@ signals:
     void phaseChanged();
     void fieldChanged();
     void resultsChanged();
+    void inspectionsChanged();
     void statusChanged();
     void testResultChanged();
     void tagFinished(const QVariantMap &result);
@@ -111,6 +123,7 @@ private:
     void report(const QString &message);
     QString saveReport(const QString &report) const;
     void record(const QVariantMap &result);
+    void recordInspection(const QVariantMap &result);
     void appendLog(const QVariantMap &result);
 
     QString m_dataFolder;
@@ -126,6 +139,7 @@ private:
     QString m_phase = QStringLiteral("idle");
     int m_fieldCount = 0;
     QVariantList m_results;
+    QVariantList m_inspections;
     QVariantMap m_counts;
     QString m_status;
     QString m_testResult;

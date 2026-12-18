@@ -192,5 +192,26 @@ std::optional<FeigReader::SystemInfo> FeigReader::systemInfo(const QByteArray &u
             *error = {tr("The reader's system information reply is too short."), false};
         return std::nullopt;
     }
-    return SystemInfo{quint8(d[0]), quint8(d[9])};
+    SystemInfo info{quint8(d[0]), quint8(d[9]), {}, std::nullopt};
+    if (d.size() >= 12)
+        info.memorySize = d.mid(10, 2);
+    if (d.size() >= 13)
+        info.icReference = quint8(d[12]);
+    return info;
+}
+
+std::optional<int> FeigReader::SystemInfo::blockCount(int blockSize) const {
+    if (memorySize.size() != 2 || blockSize < 1 || blockSize > 32)
+        return std::nullopt;
+    // ISO 15693 sends the block count first; FEIG's manuals show the block
+    // size first. The size byte has its top three bits clear and matches the
+    // size of the blocks actually read.
+    const auto isSize = [&](quint8 byte) { return !(byte & 0xe0) && (byte & 0x1f) + 1 == blockSize; };
+    const quint8 a = quint8(memorySize[0]);
+    const quint8 b = quint8(memorySize[1]);
+    if (isSize(a))
+        return b + 1;
+    if (isSize(b))
+        return a + 1;
+    return std::nullopt;
 }

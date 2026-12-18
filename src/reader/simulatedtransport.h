@@ -20,6 +20,7 @@ public:
         QList<bool> locked;  // per block
         bool afiLocked = false;
         bool dsfidLocked = false;
+        QList<bool> readProtected; // per block, like a password-protected page; empty for none
     };
 
     bool open(QString *error) override;

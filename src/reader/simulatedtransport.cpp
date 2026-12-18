@@ -148,6 +148,9 @@ QByteArray SimulatedTransport::isoCommand(quint8 address, const QByteArray &data
         const int first = quint8(args[0]), count = quint8(args[1]);
         if (first + count > blocks)
             return isoError(0x10);
+        for (int block = first; block < first + count; ++block)
+            if (block < tag->readProtected.size() && tag->readProtected[block])
+                return isoError(0x0F);
         QByteArray payload;
         payload.append(char(count));
         payload.append(char(tag->blockSize));

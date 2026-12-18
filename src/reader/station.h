@@ -18,8 +18,9 @@ class SimulatedTransport;
 
 
 // Watches the reader and handles each tag placed on it: converts it (task
-// "retag") or only reads its item ID (task "inventory"). Runs on its own
-// thread; every slot and signal crosses threads as a queued call.
+// "retag"), reads its item ID (task "inventory") or reads all of it without
+// writing (task "inspect"). Runs on its own thread; every slot and signal
+// crosses threads as a queued call.
 class Station : public QObject {
     Q_OBJECT
 
@@ -44,6 +45,8 @@ public slots:
     void forgetScans();
     // Retagger: let tags finished this session show up again.
     void forgetFinished();
+    // Read the tags on the reader again, as if they had just been placed.
+    void readAgain();
     void shutdown();
 
 signals:
@@ -74,6 +77,7 @@ private:
     void closeReader(const QString &state, const QString &text);
     void schedule();
     QVariantMap scan(const FeigReader::InventoryTag &tag);
+    QVariantMap inspect(const FeigReader::InventoryTag &tag);
     void setReaderState(const QString &state, const QString &text);
     void logExchange(const QByteArray &request, const QByteArray &response, const QString &error);
 
