@@ -215,7 +215,7 @@ QVariantList techLogicFields(const QByteArray &memory, const tags::Reading &read
         if (candidate.itemId == reading.itemId)
             note += tr("; the reading Tag Magic uses");
         else if (const QString problem = tags::barcodeProblem(candidate.itemId, settings.rules); !problem.isEmpty())
-            note += u"; " + problem;
+            note += QStringLiteral("; ") + problem;
         fields << row(tr("Possible item ID"), candidate.itemId, note);
     }
     return fields;
