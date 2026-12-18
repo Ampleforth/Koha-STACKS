@@ -85,6 +85,9 @@ private:
     StationSettings m_settings;
     std::unique_ptr<Transport> m_transport;
     std::unique_ptr<FeigReader> m_reader;
+    // The reader's WR-OPTION, read once per connection for Inspector.
+    bool m_writeOptionRead = false;
+    std::optional<quint8> m_writeOption;
     QTimer m_poll{this};
     QFile m_log;
     bool m_running = false;

@@ -79,13 +79,15 @@ Barcode rules (length, optional prefix and the mod-10 library check digit) decid
 
 Writes are ordered so a tag lifted part way through never passes as finished: data blocks from the highest down to block 0, then the AFI, then DSFID 06. Put the item back and Retagger finishes the conversion.
 
+Some library systems lock the blocks that hold their item ID. If those blocks lie past the end of the new ISO data, Retagger leaves them as they are: the ISO data ends with a zero byte, and readers stop there. A lock where the new data has to go means the tag needs replacing. Older NXP ICODE SLI chips also refuse writes sent with the ISO option flag set, so the reader's ISO 15693 write option (CFG4 in FEIG's ISOStart+) must be automatic or 0. Retagger checks that setting when such a tag refuses a write, and Inspector shows it.
+
 ![Tag format settings](docs/screenshots/tag-formats.png)
 
 ## Inspector
 
 Place a tag on the reader and Inspector reads all of it, writing nothing:
 
-- **Tag**: the UID, the chip's maker and type (NXP ICODE and TI Tag-it families are named), the DSFID and AFI bytes with what they mean, the memory size, and which blocks are locked or can't be read.
+- **Tag**: the UID, the chip's maker and type (NXP ICODE and TI Tag-it families are named), the DSFID and AFI bytes with what they mean, the memory size, which blocks are locked or can't be read, and the reader's ISO 15693 write option.
 - **Format**: the layout Retagger and Inventory see, field by field, with the bytes each field comes from: every ISO 28560-2 data element and its compaction, the Danish data model's version, type of usage, parts, CRC and owner library, 3M's item type, set, branch and library, and so on. For a layout Tag Magic doesn't know, it lists any readable text in the data.
 - **Memory**: every block in hex and as text, with lock state.
 

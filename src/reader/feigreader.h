@@ -1,5 +1,6 @@
 #pragma once
 
+#include "feigprotocol.h"
 #include "transport.h"
 
 #include <QByteArray>
@@ -27,6 +28,7 @@ public:
         int blockSize = 4;
         QByteArray data;     // tag order
         QList<bool> locked;
+        bool lockKnown = true; // false when the tag wouldn't report its lock status
     };
     struct SystemInfo {
         quint8 dsfid = 0;
@@ -59,6 +61,9 @@ public:
     bool writeAfi(const QByteArray &uid, quint8 afi, Error *error);
     bool writeDsfid(const QByteArray &uid, quint8 dsfid, Error *error);
     std::optional<SystemInfo> systemInfo(const QByteArray &uid, Error *error);
+    // The reader's WR-OPTION setting (feig::WriteOption), from CFG4 in its
+    // RAM; reading it changes nothing.
+    std::optional<quint8> writeOption(Error *error);
 
 private:
     struct Reply {
@@ -66,7 +71,8 @@ private:
         QByteArray data;
     };
     std::optional<Reply> exchange(quint8 command, const QByteArray &data, Error *error);
-    std::optional<Reply> isoCommand(quint8 code, const QByteArray &uid, const QByteArray &args, Error *error);
+    std::optional<Reply> isoCommand(quint8 code, const QByteArray &uid, const QByteArray &args, Error *error,
+                                    quint8 mode = feig::Addressed);
     bool expectOk(const std::optional<Reply> &reply, Error *error);
     QByteArray orderBlock(const QByteArray &bytes) const;
 

@@ -44,6 +44,10 @@ SimulatedTransport::Tag SimulatedTransport::makeTag(const QString &kind, int ser
         memory = tags::encodeItg16(barcode, serial % 2 ? 0x10 : 0x00);
     } else if (kind == u"techlogic") {
         memory = tags::encodeTechLogic(barcode, false, true);
+    } else if (kind == u"sli" || kind == u"sli-locked") {
+        memory = tags::encodeTechLogic(barcode, false, false);
+        tag.afi = 0x01;
+        tag.icodeSli = true;
     } else if (kind == u"techlogic7") {
         memory = tags::encodeTechLogic(barcode, true, false);
     } else if (kind == u"iso") {
@@ -70,6 +74,11 @@ SimulatedTransport::Tag SimulatedTransport::makeTag(const QString &kind, int ser
     tag.locked = QList<bool>(28, false);
     if (kind == u"locked")
         tag.locked[2] = true;
+    if (tag.icodeSli) {
+        tag.memory.replace(27 * tag.blockSize, 4, QByteArrayLiteral("W_OK"));
+        if (kind == u"sli-locked")
+            tag.locked[3] = tag.locked[4] = tag.locked[27] = true;
+    }
     return tag;
 }
 
@@ -111,6 +120,14 @@ QByteArray SimulatedTransport::handle(const feig::Frame &request) {
         return feig::buildResponse(request.address, request.command, feig::Ok, QByteArray::fromHex("0310004C4C0008"));
     case feig::RfReset:
         return feig::buildResponse(request.address, request.command, feig::Ok, {});
+    case feig::ReadConfiguration: {
+        if (request.data.size() != 1 || (quint8(request.data[0]) & 0x3f) != feig::TransponderConfig)
+            return feig::buildResponse(request.address, request.command, 0x11, {});
+        // CFG4 with FEIG's defaults, but for the write option.
+        QByteArray config = QByteArray::fromHex("010000000B0000030000000000" "04");
+        config[6] = char(m_writeOption << 2);
+        return feig::buildResponse(request.address, request.command, feig::Ok, config);
+    }
     case feig::IsoCommand:
         return isoCommand(request.address, request.data);
     }
@@ -141,6 +158,7 @@ QByteArray SimulatedTransport::isoCommand(quint8 address, const QByteArray &data
         return reply(feig::NoTransponder);
     const QByteArray args = data.mid(10);
     const int blocks = int(tag->memory.size() / tag->blockSize);
+    const quint8 lockedError = tag->icodeSli ? 0x0F : 0x12;
     switch (command) {
     case feig::ReadMultipleBlocks: {
         if (args.size() < 2)
@@ -154,8 +172,11 @@ QByteArray SimulatedTransport::isoCommand(quint8 address, const QByteArray &data
         QByteArray payload;
         payload.append(char(count));
         payload.append(char(tag->blockSize));
+        const bool withStatus = mode & feig::WithSecurityStatus;
+        if (withStatus && tag->hidesLocks)
+            return isoError(0x03);
         for (int block = first; block < first + count; ++block) {
-            payload.append(char(tag->locked[block] ? 0x01 : 0x00));
+            payload.append(char(withStatus && tag->locked[block] ? 0x01 : 0x00));
             const QByteArray bytes = tag->memory.mid(block * tag->blockSize, tag->blockSize);
             payload.append(m_reverse ? reversed(bytes) : bytes);
         }
@@ -169,9 +190,11 @@ QByteArray SimulatedTransport::isoCommand(quint8 address, const QByteArray &data
             return reply(0x81);
         if (first + count > blocks)
             return isoError(0x10);
+        if (tag->icodeSli && m_writeOption == feig::WriteOptionOne)
+            return isoError(0x0F);
         for (int block = first; block < first + count; ++block)
             if (tag->locked[block])
-                return isoError(0x12);
+                return isoError(lockedError);
         if (m_writesBeforeFailure == 0) {
             m_writesBeforeFailure = -1;
             return reply(feig::RfCommunicationError);
@@ -187,15 +210,15 @@ QByteArray SimulatedTransport::isoCommand(quint8 address, const QByteArray &data
     case feig::WriteAfi:
         if (args.size() != 1)
             return reply(0x81);
-        if (tag->afiLocked)
-            return isoError(0x12);
+        if (tag->afiLocked || (tag->icodeSli && m_writeOption == feig::WriteOptionOne))
+            return isoError(lockedError);
         tag->afi = quint8(args[0]);
         return reply(feig::Ok);
     case feig::WriteDsfid:
         if (args.size() != 1)
             return reply(0x81);
-        if (tag->dsfidLocked)
-            return isoError(0x12);
+        if (tag->dsfidLocked || (tag->icodeSli && m_writeOption == feig::WriteOptionOne))
+            return isoError(lockedError);
         tag->dsfid = quint8(args[0]);
         return reply(feig::Ok);
     case feig::GetSystemInformation: {

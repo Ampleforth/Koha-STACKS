@@ -887,6 +887,82 @@ private slots:
         QVERIFY(patron.value("message").toString().contains("patron card"));
     }
 
+    // ICODE SLI tags another library's system programmed: Tech Logic in
+    // blocks 3-4 and "W_OK" in block 27. The chip answers 0F, not 12, for a
+    // locked block and for a write with the ISO option flag set.
+    void stationConvertsIcodeSliTags() {
+        auto tagRows = [](const QVariantMap &inspection) {
+            QString text;
+            for (const auto &row : inspection.value("tag").toList())
+                text += row.toMap().value("label").toString() + '=' + row.toMap().value("value").toString() + ';';
+            return text;
+        };
+        for (const bool hidden : {false, true}) {
+            // Inspector sees the locks when the tag reports them, and the reader's write option.
+            Station inspector;
+            inspector.configure(simulatorSettings({{"task", "inspect"}}));
+            auto tag = SimulatedTransport::makeTag("sli-locked", 31);
+            tag.hidesLocks = hidden;
+            inspector.simulator()->addTag(tag);
+            const QString rows = tagRows(pollForResult(inspector));
+            QVERIFY2(rows.contains(hidden ? "Locked blocks=unknown;" : "Locked blocks=3–4, 27;"), qPrintable(rows));
+            QVERIFY2(rows.contains("Reader write option=automatic;"), qPrintable(rows));
+
+            // Retagger writes the new data and leaves the locked blocks past it.
+            Station station;
+            station.configure(simulatorSettings());
+            station.simulator()->addTag(tag);
+            const QString expected = identify(tag.memory, StationSettings::fromMap(simulatorSettings()).decode).itemId;
+            QCOMPARE(expected.size(), 14);
+            const QVariantMap result = pollForResult(station);
+            QCOMPARE(result.value("outcome").toString(), QString("converted"));
+            QVERIFY2(result.value("message").toString().contains("Blocks 3 and 4 are locked"),
+                     qPrintable(result.value("message").toString()));
+            const auto after = station.simulator()->tags().first();
+            QCOMPARE(decodeIso28560(after.memory)->itemId, expected);
+            QCOMPARE(after.memory.mid(12, 8), tag.memory.mid(12, 8));
+            QCOMPARE(after.memory.mid(108, 4), QByteArray("W_OK"));
+            QCOMPARE(after.dsfid, IsoDsfid);
+            QCOMPARE(after.afi, quint8(0x07));
+            QCOMPARE(identify(after.memory, {}).format, Format::Iso28560);
+        }
+
+        // A lock where the new data must go: nothing is written.
+        {
+            Station station;
+            station.configure(simulatorSettings());
+            auto tag = SimulatedTransport::makeTag("sli-locked", 31);
+            tag.locked[1] = true;
+            station.simulator()->addTag(tag);
+            const QVariantMap result = pollForResult(station);
+            QVERIFY2(result.value("outcome").toString() == u"failed", qPrintable(result.value("message").toString()));
+            QVERIFY2(result.value("message").toString().contains("Block 1 of this tag is locked"),
+                     qPrintable(result.value("message").toString()));
+            QCOMPARE(station.simulator()->tags().first().memory, tag.memory);
+        }
+
+        // A reader set to write with option flag 1: the SLI refuses, and Retagger says what to change.
+        Station station;
+        station.configure(simulatorSettings());
+        auto *sim = station.simulator();
+        sim->setWriteOption(feig::WriteOptionOne);
+        const auto tag = SimulatedTransport::makeTag("sli", 33);
+        sim->addTag(tag);
+        const QVariantMap refused = pollForResult(station);
+        QCOMPARE(refused.value("outcome").toString(), QString("failed"));
+        QVERIFY2(refused.value("message").toString().contains("write option to automatic"),
+                 qPrintable(refused.value("message").toString()));
+        QCOMPARE(sim->tags().first().memory, tag.memory);
+        sim->clearTags();
+        station.pollOnce();
+        station.pollOnce();
+        sim->setWriteOption(feig::WriteOptionAutomatic);
+        sim->addTag(tag);
+        const QVariantMap converted = pollForResult(station);
+        QCOMPARE(converted.value("outcome").toString(), QString("converted"));
+        QCOMPARE(converted.value("message").toString(), QString("Converted to ISO 28560-2."));
+    }
+
     void stationWritesOwnerAndAfi() {
         Station station;
         station.configure(simulatorSettings({{"ownerInstitution", "DK-123"}, {"afiMode", "keep"}}));

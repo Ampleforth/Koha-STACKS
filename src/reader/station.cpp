@@ -288,6 +288,8 @@ void Station::closeReader(const QString &state, const QString &text) {
         m_transport->close();
     m_nextOpenAttempt = QDateTime::currentMSecsSinceEpoch() + 2000;
     m_handled.clear();
+    m_writeOptionRead = false;
+    m_writeOption.reset();
     emit fieldChanged(0);
     setReaderState(state, text);
 }
@@ -523,6 +525,7 @@ QVariantMap Station::inspect(const FeigReader::InventoryTag &tag) {
             dump.blockSize = part->blockSize;
             dump.memory += part->data;
             dump.locked += part->locked;
+            dump.lockKnown = dump.lockKnown && part->lockKnown;
             dump.unreadable += QList<bool>(part->locked.size(), false);
             block += int(part->locked.size());
         } else if (error.lost) {
@@ -534,6 +537,7 @@ QVariantMap Station::inspect(const FeigReader::InventoryTag &tag) {
                     dump.blockSize = one->blockSize;
                     dump.memory += one->data;
                     dump.locked += one->locked;
+                    dump.lockKnown = dump.lockKnown && one->lockKnown;
                     dump.unreadable << false;
                 } else if (error.lost) {
                     return readerLost(error);
@@ -562,6 +566,12 @@ QVariantMap Station::inspect(const FeigReader::InventoryTag &tag) {
         failed.insert("message", tr("Couldn't read the tag: %1.").arg(error.text));
         return failed;
     }
+    if (!m_writeOptionRead) {
+        FeigReader::Error ignored;
+        m_writeOption = m_reader->writeOption(&ignored);
+        m_writeOptionRead = true;
+    }
+    dump.writeOption = m_writeOption;
     QVariantMap result = inspection::describe(dump, m_settings);
     result.insert("time", failed.value("time"));
     result.insert("outcome", QStringLiteral("read"));

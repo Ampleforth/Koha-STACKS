@@ -47,10 +47,10 @@ std::optional<FeigReader::Reply> FeigReader::exchange(quint8 command, const QByt
 }
 
 std::optional<FeigReader::Reply> FeigReader::isoCommand(quint8 code, const QByteArray &uid, const QByteArray &args,
-                                                        Error *error) {
+                                                        Error *error, quint8 mode) {
     QByteArray data;
     data.append(char(code));
-    data.append(char(feig::Addressed));
+    data.append(char(mode));
     data.append(uid);
     data.append(args);
     return exchange(feig::IsoCommand, data, error);
@@ -124,7 +124,15 @@ std::optional<QList<FeigReader::InventoryTag>> FeigReader::inventory(Error *erro
 }
 
 std::optional<FeigReader::Blocks> FeigReader::readBlocks(const QByteArray &uid, int first, int count, Error *error) {
-    const auto reply = isoCommand(feig::ReadMultipleBlocks, uid, QByteArray(1, char(first)) + char(count), error);
+    const QByteArray args = QByteArray(1, char(first)) + char(count);
+    // Ask for the lock status too. A tag that refuses that option is read
+    // again without it, and its locks stay unknown.
+    bool lockKnown = true;
+    auto reply = isoCommand(feig::ReadMultipleBlocks, uid, args, error, feig::Addressed | feig::WithSecurityStatus);
+    if (reply && reply->status == feig::IsoError) {
+        lockKnown = false;
+        reply = isoCommand(feig::ReadMultipleBlocks, uid, args, error);
+    }
     if (!expectOk(reply, error))
         return std::nullopt;
     const QByteArray &d = reply->data;
@@ -137,6 +145,7 @@ std::optional<FeigReader::Blocks> FeigReader::readBlocks(const QByteArray &uid, 
     const int size = quint8(d[1]);
     Blocks result;
     result.blockSize = size;
+    result.lockKnown = lockKnown;
     // Each block comes with a security status byte (bit 0: locked); some
     // firmware leaves it out.
     const bool withStatus = d.size() == 2 + blocks * (size + 1);
@@ -198,6 +207,18 @@ std::optional<FeigReader::SystemInfo> FeigReader::systemInfo(const QByteArray &u
     if (d.size() >= 13)
         info.icReference = quint8(d[12]);
     return info;
+}
+
+std::optional<quint8> FeigReader::writeOption(Error *error) {
+    const auto reply = exchange(feig::ReadConfiguration, QByteArray(1, char(feig::TransponderConfig)), error);
+    if (!expectOk(reply, error))
+        return std::nullopt;
+    if (reply->data.size() < 14) {
+        if (error)
+            *error = {tr("The reader's configuration reply is too short."), false};
+        return std::nullopt;
+    }
+    return quint8((quint8(reply->data[6]) >> 2) & 0x03);
 }
 
 std::optional<int> FeigReader::SystemInfo::blockCount(int blockSize) const {

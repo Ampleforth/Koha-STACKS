@@ -35,6 +35,7 @@ std::optional<Frame> parseRequest(const QByteArray &bytes, QString *error = null
 
 // Commands and status codes used by Tag Magic.
 enum Command : quint8 {
+    ReadConfiguration = 0x80,
     SoftwareVersion = 0x65,
     RfReset = 0x69,
     IsoCommand = 0xB0,
@@ -60,6 +61,13 @@ enum Status : quint8 {
     IsoError = 0x95,
 };
 enum AddressMode : quint8 { NonAddressed = 0x00, Addressed = 0x01 };
+// MODE bit of Read Multiple Blocks: report each block's security (lock)
+// status. Without it the reader sends 00 for every block.
+constexpr quint8 WithSecurityStatus = 0x08;
+// CFG4, the transponder parameters: byte 6 bits 3-2 are WR-OPTION, the ISO
+// 15693 option flag the reader uses for writes.
+constexpr quint8 TransponderConfig = 0x04;
+enum WriteOption : quint8 { WriteOptionAutomatic = 0, WriteOptionZero = 2, WriteOptionOne = 3 };
 
 QString statusText(quint8 status);
 QString isoErrorText(quint8 code);

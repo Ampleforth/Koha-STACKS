@@ -361,12 +361,28 @@ QVariantMap describe(const Dump &dump, const StationSettings &settings) {
         if (i < dump.unreadable.size() && dump.unreadable[i])
             unreadable << i;
     }
-    tagRows << row(tr("Locked blocks"), locked.isEmpty() ? tr("none") : ranges(locked),
-                   locked.isEmpty() ? QString() : tr("these can never be written again"));
+    if (!dump.lockKnown && locked.isEmpty())
+        tagRows << row(tr("Locked blocks"), tr("unknown"), tr("the tag wouldn't report which blocks are locked"));
+    else
+        tagRows << row(tr("Locked blocks"), locked.isEmpty() ? tr("none") : ranges(locked),
+                       locked.isEmpty() ? QString() : tr("these can never be written again"));
     if (!unreadable.isEmpty())
         tagRows << row(tr("Unreadable blocks"), ranges(unreadable), tr("the tag refused to read them (read protection?)"));
     if (dump.info && dump.info->icReference)
         tagRows << row(tr("IC reference"), hexByte(*dump.info->icReference), tr("the chip maker's version number"));
+    if (dump.writeOption) {
+        // The reader's setting, shown here because some chips refuse one of the values.
+        const quint8 option = *dump.writeOption;
+        if (option == feig::WriteOptionOne)
+            tagRows << row(tr("Reader write option"), tr("option flag 1"),
+                           tr("the reader's ISO 15693 write option; older NXP ICODE SLI tags refuse writes with it"));
+        else if (option == feig::WriteOptionZero)
+            tagRows << row(tr("Reader write option"), tr("option flag 0"),
+                           tr("the reader's ISO 15693 write option; TI Tag-it tags need 1"));
+        else
+            tagRows << row(tr("Reader write option"), tr("automatic"),
+                           tr("the reader's ISO 15693 write option: it picks the option flag each chip needs"));
+    }
 
     QVariantList fields;
     switch (reading.format) {

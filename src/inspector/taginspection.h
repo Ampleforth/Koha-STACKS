@@ -18,8 +18,10 @@ struct Dump {
     int blockSize = 4;
     QByteArray memory;            // every block read, tag order; unreadable blocks are zeros
     QList<bool> locked;
+    bool lockKnown = true;        // false when the tag wouldn't report its lock status
     QList<bool> unreadable;
     bool blockCountKnown = false; // the system information gave the block count
+    std::optional<quint8> writeOption; // the reader's WR-OPTION (feig::WriteOption), when it said
 };
 
 // ISO/IEC 7816-6 IC manufacturer, from the second UID byte.

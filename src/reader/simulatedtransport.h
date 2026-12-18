@@ -21,6 +21,10 @@ public:
         bool afiLocked = false;
         bool dsfidLocked = false;
         QList<bool> readProtected; // per block, like a password-protected page; empty for none
+        // NXP ICODE SLI: a locked block, AFI or DSFID answers 0F rather than
+        // 12, and writes with the ISO option flag set are refused with 0F.
+        bool icodeSli = false;
+        bool hidesLocks = false; // refuses the read option that reports locks
     };
 
     bool open(QString *error) override;
@@ -37,12 +41,16 @@ public:
     void failWritesAfter(int count) { m_writesBeforeFailure = count; }
     // Like readers that only answer their own bus address (00), not FF.
     void setAnswersBroadcast(bool answers) { m_answersBroadcast = answers; }
+    // The reader's WR-OPTION (feig::WriteOption) in CFG4.
+    void setWriteOption(quint8 option) { m_writeOption = option; }
     void addTag(const Tag &tag) { m_tags.append(tag); }
     void clearTags() { m_tags.clear(); }
     QList<Tag> tags() const { return m_tags; }
 
     // A fictional tag of the given kind: "itg16", "techlogic", "techlogic7",
-    // "iso", "blank", "locked" (ITG 16 with a locked block) or "unknown".
+    // "iso", "blank", "locked" (ITG 16 with a locked block), "unknown", or
+    // "sli" and "sli-locked": Tech Logic on an NXP ICODE SLI with "W_OK" in
+    // its last block, the second with the Tech Logic blocks (3 and 4) locked.
     static Tag makeTag(const QString &kind, int serial);
 
 private:
@@ -57,4 +65,5 @@ private:
     int m_latency = 0;
     int m_writesBeforeFailure = -1;
     bool m_answersBroadcast = true;
+    quint8 m_writeOption = feig::WriteOptionAutomatic;
 };
