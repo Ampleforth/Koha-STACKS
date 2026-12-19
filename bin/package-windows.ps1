@@ -71,8 +71,8 @@ the Koha community, ByWater Solutions, FEIG or MK Solutions; their names
 appear only to say what STACKS works with. It comes with no warranty: try it
 with test items and a test Koha before relying on it.
 
-Library RFID tools for FEIG HF readers, working with Koha, and spine label
-printing. USB readers (ID MR103, ID ISC.MR102 and similar) or network readers
+Library RFID tools for FEIG HF readers, working with Koha, spine label
+printing and a self-checkout kiosk. USB readers (ID MR103, ID ISC.MR102 and similar) or network readers
 such as the ID ISC.PRH200 wand.
 
 - Staff Circ makes the reader the RFID pad of Koha's staff interface, through
@@ -87,6 +87,9 @@ such as the ID ISC.PRH200 wand.
   it: what's missing, problem items (withdrawn, lost, checked out...), and
   items that aren't in the report. Each list exports to CSV.
 - Shelf Order finds items out of call number order.
+- Self Check turns the computer and its reader into a self-checkout kiosk for
+  patrons, through Koha's SIP2 server, with printed or emailed receipts, the
+  library's events and a screensaver. Kiosk Stats reports what it did.
 
 Help (F1) has step-by-step setup pages for USB readers and feusb.dll, PRH200
 wands and Koha, and a page for each module with its settings.
@@ -115,11 +118,18 @@ Install the Koha RFID plugin in Koha (Administration > Plugins). Open Staff
 Circ in STACKS, then open Check out or Check in in Koha and allow the site when
 STACKS asks. STACKS answers on this computer only, on port 4039.
 
+Koha setup (Self Check)
+Add a SIP2 account for the kiosk to Koha's SIP2 configuration, for a patron
+with the circulate permission. Enter it in Self Check Settings > SIP2, set
+the staff PIN on the Kiosk page, then Start Kiosk Mode. Staff leave the kiosk
+with Ctrl+Alt+F2 and the staff PIN.
+
 Keep the DLLs and subfolders with the executable; the folder can live
 anywhere, including a USB drive. Settings, logs, the inventory in progress,
 spine label templates and any custom theme are stored for the current user in
-%LOCALAPPDATA%\STACKS. The Koha client secret and the SIP password are kept
-in Windows Credential Manager for that Windows user, never in that folder.
+%LOCALAPPDATA%\STACKS. The Koha client secret and the SIP and mail server
+passwords are kept in Windows Credential Manager for that Windows user, never
+in that folder.
 The first time STACKS opens, it copies the settings, logs and inventories from
 its old names, GIFT and Tag Magic, or from Wanddex 0.3 or Retagger 0.2.
 

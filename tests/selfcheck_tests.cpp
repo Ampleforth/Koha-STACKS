@@ -585,8 +585,9 @@ private slots:
         QVERIFY(log.append("s4", "checkedOut", "B7", "Seven", {}, at(11, 30, 9, 0)));
 
         // Spreadsheets would run these as formulas: they're quoted as text.
+        // (Read as text: the log has Windows line endings there.)
         QFile file(log.path());
-        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
         const QString csv = QString::fromUtf8(file.readAll());
         QVERIFY(csv.startsWith("time,session,action,item,title,detail\n"));
         QVERIFY(csv.contains("\"'=SUM(A1)\""));
