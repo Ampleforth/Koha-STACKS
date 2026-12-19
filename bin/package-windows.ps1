@@ -58,7 +58,6 @@ foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "Qt6Network.dll
 }
 
 Copy-Item LICENSE (Join-Path $package "LICENSE-STACKS.txt")
-Copy-Item THIRD-PARTY-NOTICES (Join-Path $package "THIRD-PARTY-NOTICES.txt")
 foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }

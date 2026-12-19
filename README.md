@@ -356,4 +356,4 @@ The packaging script bundles the Qt and MSVC runtimes and Qt's Schannel TLS plug
 
 ## License
 
-STACKS is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES](THIRD-PARTY-NOTICES).
+STACKS is licensed under the GNU General Public License version 3. See [LICENSE](LICENSE).
