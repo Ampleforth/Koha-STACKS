@@ -92,9 +92,11 @@ private slots:
         QVERIFY(labels.saveSipSettings(sip));
         QCOMPARE(credentials.passwords.size(), 1);
         QVERIFY(credentials.passwords.firstKey().startsWith("SIP/"));
-        QFile file(dir.filePath("libraries.json"));
-        QVERIFY(file.open(QIODevice::ReadOnly));
-        QVERIFY(!file.readAll().contains("pw-one"));
+        {
+            QFile file(dir.filePath("libraries.json"));
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QVERIFY(!file.readAll().contains("pw-one"));
+        } // closed again before the next save: Windows can't replace an open file
         sip.insert("password", "");
         QVERIFY(labels.saveSipSettings(sip)); // an empty field keeps it
         sip.insert("username", "other-user");

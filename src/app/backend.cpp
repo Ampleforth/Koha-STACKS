@@ -174,12 +174,15 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
     }
     // Match Windows follows Windows' light or dark mode as it changes.
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Backend::colorsChanged);
-    QFile file(QDir(m_dataFolder).filePath("settings.json"));
-    if (file.open(QIODevice::ReadOnly)) {
-        const QVariantMap saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
-        for (auto it = saved.begin(); it != saved.end(); ++it)
-            if (m_settings.contains(it.key()))
-                m_settings.insert(it.key(), it.value());
+    {
+        // Closed before loadKohaSecret may rewrite it: Windows can't replace an open file.
+        QFile file(QDir(m_dataFolder).filePath("settings.json"));
+        if (file.open(QIODevice::ReadOnly)) {
+            const QVariantMap saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+            for (auto it = saved.begin(); it != saved.end(); ++it)
+                if (m_settings.contains(it.key()))
+                    m_settings.insert(it.key(), it.value());
+        }
     }
     loadKohaSecret();
     for (const char *key : {"converted", "already", "readonly", "skipped", "failed"})
