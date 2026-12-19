@@ -36,7 +36,11 @@ int main(int argc, char *argv[]) {
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
-    QTimer::singleShot(0, &updates, &ReleaseUpdates::check);
+    // Check GitHub for a newer release, except while taking screenshots: the
+    // pages look the same without it, and many runs in a row would use up
+    // GitHub's 60 requests an hour.
+    if (!qEnvironmentVariableIsSet("STACKS_SCREENSHOT"))
+        QTimer::singleShot(0, &updates, &ReleaseUpdates::check);
 
     // Screenshots for the README and the Windows package check: with these
     // set, size the window to STACKS_SCREENSHOT_SIZE, press the keys in

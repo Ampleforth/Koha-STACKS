@@ -57,8 +57,8 @@ ApplicationWindow {
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, win.lightTheme ? 0.3 : 0.5) }
 
     // The start screen's four menus, in order, and the modules in each. A
-    // module can be in more than one; the ribbon shows the menu it was opened
-    // from, or else the first menu that lists it.
+    // module can be in more than one. The ribbon shows the menu it was opened
+    // from; Alt+1 to Alt+7 open each module on its own menu, its home.
     readonly property var categories: [
         {id: "circulation", name: qsTr("Circulation"), icon: "qrc:/icons/circulation.svg",
          description: qsTr("Check items in and out of Koha with the reader, put barcodes on new tags, and rewrite older tags as items come back."),
@@ -74,19 +74,19 @@ ApplicationWindow {
          modules: ["inspector", "retagger", "writer"]}
     ]
     readonly property var modules: ({
-        retagger: {name: qsTr("Retagger"), icon: "qrc:/retagger.svg", shortcut: "Alt+1",
+        retagger: {name: qsTr("Retagger"), icon: "qrc:/retagger.svg", shortcut: "Alt+1", home: "wand",
                    description: qsTr("Rewrite older library tags (ITG 16, Tech Logic, 3M, Danish and others) as ISO 28560-2.")},
-        inventory: {name: qsTr("Inventory"), icon: "qrc:/inventory.svg", shortcut: "Alt+2",
+        inventory: {name: qsTr("Inventory"), icon: "qrc:/inventory.svg", shortcut: "Alt+2", home: "wand",
                     description: qsTr("Pull a shelf list from Koha, scan the shelves, and see what's missing and what needs attention.")},
-        shelforder: {name: qsTr("Shelf Order"), icon: "qrc:/shelforder.svg", shortcut: "Alt+3",
+        shelforder: {name: qsTr("Shelf Order"), icon: "qrc:/shelforder.svg", shortcut: "Alt+3", home: "wand",
                      description: qsTr("Sweep the wand along the shelves and find the items out of call number order.")},
-        inspector: {name: qsTr("Inspector"), icon: "qrc:/inspector.svg", shortcut: "Alt+4",
+        inspector: {name: qsTr("Inspector"), icon: "qrc:/inspector.svg", shortcut: "Alt+4", home: "cataloging",
                     description: qsTr("See everything on a tag without changing it: chip, security (AFI), data format, every field and byte.")},
-        writer: {name: qsTr("Tag Writer"), icon: "qrc:/writer.svg", shortcut: "Alt+5",
+        writer: {name: qsTr("Tag Writer"), icon: "qrc:/writer.svg", shortcut: "Alt+5", home: "circulation",
                  description: qsTr("Scan an item's barcode and write it to a new tag as ISO 28560-2.")},
-        staffcirc: {name: qsTr("Staff Circ"), icon: "qrc:/staffcirc.svg", shortcut: "Alt+6",
+        staffcirc: {name: qsTr("Staff Circ"), icon: "qrc:/staffcirc.svg", shortcut: "Alt+6", home: "circulation",
                     description: qsTr("Check items in and out in Koha with this reader as its RFID pad, through Koha's RFID plugin.")},
-        labels: {name: qsTr("Spine Labels"), icon: "qrc:/spinelabels.svg", shortcut: "Alt+7",
+        labels: {name: qsTr("Spine Labels"), icon: "qrc:/spinelabels.svg", shortcut: "Alt+7", home: "cataloging",
                  description: qsTr("Scan barcodes, look the items up in Koha, and print their spine labels from your branches' templates.")}
     })
     property string category: categories[0].id
@@ -117,14 +117,14 @@ ApplicationWindow {
     }
 
     // Opens a module, from a menu when one is given; otherwise the ribbon
-    // stays on its menu if the module is there.
+    // stays on its menu if the module is there, or goes to the module's home.
     function openModule(id, fromCategory) {
         if (backend.phase === "writing" || !modules[id])
             return
         if (fromCategory)
             category = fromCategory
         else if (currentCategory.modules.indexOf(id) < 0)
-            category = categories.find(entry => entry.modules.indexOf(id) >= 0).id
+            category = modules[id].home
         backend.openPage(id)
     }
 
@@ -400,13 +400,13 @@ ApplicationWindow {
     Shortcut { sequence: "F1"; onActivated: helpDialog.open() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
     Shortcut { sequence: "Alt+Left"; enabled: win.onTool && !win.dialogOpen; onActivated: win.goHome() }
-    Shortcut { sequence: "Alt+1"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("retagger") }
-    Shortcut { sequence: "Alt+2"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("inventory") }
-    Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("shelforder") }
-    Shortcut { sequence: "Alt+4"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("inspector") }
-    Shortcut { sequence: "Alt+5"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("writer") }
-    Shortcut { sequence: "Alt+6"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("staffcirc") }
-    Shortcut { sequence: "Alt+7"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("labels") }
+    Shortcut { sequence: "Alt+1"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("retagger", win.modules.retagger.home) }
+    Shortcut { sequence: "Alt+2"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("inventory", win.modules.inventory.home) }
+    Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("shelforder", win.modules.shelforder.home) }
+    Shortcut { sequence: "Alt+4"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("inspector", win.modules.inspector.home) }
+    Shortcut { sequence: "Alt+5"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("writer", win.modules.writer.home) }
+    Shortcut { sequence: "Alt+6"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("staffcirc", win.modules.staffcirc.home) }
+    Shortcut { sequence: "Alt+7"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("labels", win.modules.labels.home) }
     Shortcut { sequence: "Ctrl+B"; enabled: backend.page === "writer" && !win.dialogOpen; onActivated: writerBarcode.forceActiveFocus() }
     readonly property bool circSimulator: backend.simulator && backend.page === "staffcirc"
     Shortcut { sequence: "Ctrl+1"; enabled: win.circSimulator; onActivated: win.simulate("iso") }

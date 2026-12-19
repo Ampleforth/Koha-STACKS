@@ -2606,6 +2606,31 @@ private slots:
         QVERIFY(window);
         QVERIFY(findItem(window->contentItem(), "open-staffcirc"));
         QVERIFY(findItem(window->contentItem(), "category-cataloging"));
+        // Alt+1 to Alt+7 open each module on its home menu, which lists it,
+        // whichever menu the start screen shows: Retagger on Wand.
+        const QVariantMap modules = window->property("modules").toMap();
+        QVariantMap menus;
+        for (const QVariant &entry : window->property("categories").toList())
+            menus.insert(entry.toMap().value("id").toString(), entry.toMap().value("modules"));
+        QCOMPARE(modules.value("retagger").toMap().value("home").toString(), QString("wand"));
+        for (const auto &[key, id] : std::initializer_list<std::pair<const char *, const char *>>{
+                 {"Alt+1", "retagger"}, {"Alt+2", "inventory"}, {"Alt+3", "shelforder"}, {"Alt+4", "inspector"},
+                 {"Alt+5", "writer"}, {"Alt+6", "staffcirc"}, {"Alt+7", "labels"}}) {
+            backend.openPage("home");
+            window->setProperty("category", "other");
+            QObject *shortcut = nullptr;
+            for (QObject *object : window->findChildren<QObject *>())
+                if (qstrcmp(object->metaObject()->className(), "QQuickShortcut") == 0
+                    && object->property("sequence").toString() == QLatin1String(key))
+                    shortcut = object;
+            QVERIFY2(shortcut && shortcut->property("enabled").toBool(), key);
+            QMetaObject::invokeMethod(shortcut, "activated");
+            QCOMPARE(backend.property("page").toString(), QString(id));
+            const QString home = modules.value(id).toMap().value("home").toString();
+            QCOMPARE(window->property("category").toString(), home);
+            QVERIFY2(menus.value(home).toStringList().contains(id), id);
+        }
+        backend.openPage("home");
         backend.openPage("retagger");
         QSignalSpy finished(&backend, &Backend::tagFinished);
         backend.simulate("techlogic");
