@@ -71,7 +71,7 @@ QByteArray synthesize(const QList<Note> &notes) {
 } // namespace
 
 Sounds::Sounds(QObject *parent)
-    : QObject(parent), m_muted(qEnvironmentVariableIsSet("GIFT_MUTE") || qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT")) {}
+    : QObject(parent), m_muted(qEnvironmentVariableIsSet("STACKS_MUTE") || qEnvironmentVariableIsSet("STACKS_SCREENSHOT")) {}
 
 QByteArray Sounds::wave(const QString &kind) {
     if (kind == u"success")

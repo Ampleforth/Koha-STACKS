@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b88d8"/><stop offset="1" stop-color="#0b4f8a"/></linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0aa5aa"/><stop offset="1" stop-color="#025f62"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8692a"/><stop offset="1" stop-color="#9c3f0b"/></linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a46b8"/><stop offset="1" stop-color="#3f2066"/></linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7b8c"/><stop offset="1" stop-color="#36424f"/></linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ea043"/><stop offset="1" stop-color="#0b5a1a"/></linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0473a"/><stop offset="1" stop-color="#8f1d12"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf3f"/><stop offset="1" stop-color="#e89a00"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect x="24" y="18" width="140" height="170" rx="10" fill="#fffdf8" stroke="#c5ccd6" stroke-width="6"/>
+  <rect x="46" y="46" width="96.0" height="10" rx="5" fill="#8a96a3"/>
+  <rect x="46" y="74" width="67.2" height="10" rx="5" fill="#8a96a3"/>
+  <rect x="46" y="102" width="81.6" height="10" rx="5" fill="#8a96a3"/>
+  <rect x="92" y="68" width="140" height="170" rx="10" fill="#fff" stroke="#0f6cbd" stroke-width="6"/>
+  <rect x="114" y="96" width="96.0" height="10" rx="5" fill="#8a96a3"/>
+  <rect x="114" y="124" width="67.2" height="10" rx="5" fill="#8a96a3"/>
+  <rect x="114" y="152" width="81.6" height="10" rx="5" fill="#8a96a3"/>
+  <rect x="114" y="180" width="57.6" height="10" rx="5" fill="#8a96a3"/>
+</svg>

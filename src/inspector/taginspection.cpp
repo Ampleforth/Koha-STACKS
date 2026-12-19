@@ -68,7 +68,7 @@ QString afiNote(quint8 afi, const StationSettings &settings) {
     if (afi == settings.afiLoan && afi != 0xC2)
         notes << tr("your setting for items on loan");
     if (notes.isEmpty())
-        notes << tr("not a value GIFT knows");
+        notes << tr("not a value STACKS knows");
     return notes.join(QStringLiteral("; "));
 }
 
@@ -76,7 +76,7 @@ QString dsfidNote(quint8 dsfid) {
     switch (dsfid) {
     case 0x00: return tr("none");
     case tags::IsoDsfid: return tr("ISO 28560-2 data");
-    default: return tr("not a value GIFT knows");
+    default: return tr("not a value STACKS knows");
     }
 }
 
@@ -197,7 +197,7 @@ QVariantList itgFields(const QByteArray &memory, const tags::DecodeSettings &set
     if (!id)
         return fields;
     fields << row(tr("Header"), hexByte(quint8(memory[0])), byteRange(0, 0));
-    fields << row(tr("Bytes 1–3"), tags::hex(memory.mid(1, 3)), tr("not used by GIFT"));
+    fields << row(tr("Bytes 1–3"), tags::hex(memory.mid(1, 3)), tr("not used by STACKS"));
     fields << row(tr("Item ID"), *id, byteRange(4, 19));
     return fields;
 }
@@ -213,7 +213,7 @@ QVariantList techLogicFields(const QByteArray &memory, const tags::Reading &read
         if (candidate.finalCharacter)
             note += tr(", last character in the low 6 bits");
         if (candidate.itemId == reading.itemId)
-            note += tr("; the reading GIFT uses");
+            note += tr("; the reading STACKS uses");
         else if (const QString problem = tags::barcodeProblem(candidate.itemId, settings.rules); !problem.isEmpty())
             note += QStringLiteral("; ") + problem;
         fields << row(tr("Possible item ID"), candidate.itemId, note);
@@ -221,7 +221,7 @@ QVariantList techLogicFields(const QByteArray &memory, const tags::Reading &read
     return fields;
 }
 
-// Runs of four or more printable characters, for layouts GIFT doesn't know.
+// Runs of four or more printable characters, for layouts STACKS doesn't know.
 QVariantList textRuns(const QByteArray &memory) {
     QVariantList fields;
     int start = -1;
@@ -281,7 +281,7 @@ QString manufacturer(quint8 code) {
         "Presto Engineering", "Giesecke+Devrient"};
     if (code < std::size(names) && names[code])
         return QString::fromLatin1(names[code]);
-    return tr("code %1, not in GIFT's list").arg(hexByte(code));
+    return tr("code %1, not in the list STACKS knows").arg(hexByte(code));
 }
 
 QString chip(const QByteArray &uid) {

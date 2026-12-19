@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=STACKS
+GenericName=Library RFID tools
+Comment=Staff Toolkit for Automated Circulation, Koha and Shelving: library RFID tools for FEIG readers, with Koha (unofficial)
+Exec=stacks
+Icon=@STACKS_ICON_PATH@
+Terminal=false
+Categories=Utility;
+StartupWMClass=stacks

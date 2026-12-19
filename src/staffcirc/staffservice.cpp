@@ -164,7 +164,7 @@ void StaffService::handle(QTcpSocket *socket, const Request &request) {
     if (!origin.isEmpty() && !m_allowed.contains(origin)) {
         if (origin != u"null")
             emit refused(origin);
-        respond(socket, 403, errorXml(QStringLiteral("This site may not use the reader. Allow it in GIFT's Staff Circ.")), {});
+        respond(socket, 403, errorXml(QStringLiteral("This site may not use the reader. Allow it in Staff Circ in STACKS.")), {});
         return;
     }
 
@@ -227,7 +227,7 @@ void StaffService::handle(QTcpSocket *socket, const Request &request) {
         const int id = m_nextId++;
         m_pending.insert(id, Pending{socket, origin, barcode, secure});
         QTimer::singleShot(SecurityTimeoutMs, this, [this, id] {
-            finishSecurity(id, false, tr("GIFT didn't hear back from the reader in time."));
+            finishSecurity(id, false, tr("STACKS didn't hear back from the reader in time."));
         });
         emit securityRequested(id, barcode, secure, origin);
         return;

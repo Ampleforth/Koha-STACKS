@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2b88d8"/>
+      <stop offset="1" stop-color="#0b4f8a"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <!-- RFID waves above the stack -->
+  <g fill="none" stroke="#0f6cbd" stroke-width="9" stroke-linecap="round">
+    <path d="M150 58a34 34 0 0 1 48 0"/>
+    <path d="M136 40a54 54 0 0 1 76 0"/>
+  </g>
+  <circle cx="174" cy="76" r="9" fill="#0f6cbd"/>
+  <!-- three library books, spines out, each with a spine label -->
+  <rect x="104" y="92" width="128" height="40" rx="6" fill="#ca5010"/>
+  <rect x="104" y="92" width="128" height="10" rx="5" fill="#fff" fill-opacity="0.18"/>
+  <rect x="120" y="92" width="7" height="40" fill="#8e3a0c" fill-opacity="0.55"/>
+  <rect x="209" y="92" width="7" height="40" fill="#8e3a0c" fill-opacity="0.55"/>
+  <rect x="146" y="102" width="34" height="20" rx="3" fill="#fffdf8"/>
+  <rect x="88" y="138" width="152" height="42" rx="6" fill="#038387"/>
+  <rect x="88" y="138" width="152" height="10" rx="5" fill="#fff" fill-opacity="0.18"/>
+  <rect x="104" y="138" width="7" height="42" fill="#02585b" fill-opacity="0.6"/>
+  <rect x="217" y="138" width="7" height="42" fill="#02585b" fill-opacity="0.6"/>
+  <rect x="160" y="149" width="34" height="20" rx="3" fill="#fffdf8"/>
+  <rect x="96" y="186" width="140" height="44" rx="6" fill="#5c2e91"/>
+  <rect x="96" y="186" width="140" height="10" rx="5" fill="#fff" fill-opacity="0.18"/>
+  <rect x="112" y="186" width="7" height="44" fill="#3b1d5e" fill-opacity="0.6"/>
+  <rect x="213" y="186" width="7" height="44" fill="#3b1d5e" fill-opacity="0.6"/>
+  <rect x="155" y="198" width="34" height="20" rx="3" fill="#fffdf8"/>
+  <!-- the S tile in front, as an Office program's icon has its letter -->
+  <rect x="16" y="76" width="128" height="128" rx="16" fill="url(#tile)"/>
+  <rect x="16" y="76" width="128" height="64" rx="16" fill="url(#shine)"/>
+  <path d="M107 109C101 100 92 97 81 97C66 97 56 105 56 116C56 128 67 133 80 136C94 139 105 144 105 156C105 168 95 175 80 175C69 175 59 171 53 162"
+        fill="none" stroke="#fff" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Build and open GIFT with the simulated reader and a made-up Koha report,
+# Build and open STACKS with the simulated reader and a made-up Koha report,
 # to see the UI without hardware or Koha.
 root="$(cd "$(dirname "$0")/.." && pwd)"
 "$root/bin/build" >/dev/null
-exec "$root/build/gift" --demo "$@"
+exec "$root/build/stacks" --demo "$@"

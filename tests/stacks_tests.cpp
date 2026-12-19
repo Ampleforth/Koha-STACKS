@@ -17,6 +17,7 @@
 #include <QUrlQuery>
 #include <QtTest>
 
+#include "appearance.h"
 #include "backend.h"
 #include "feigprotocol.h"
 #include "feigreader.h"
@@ -81,7 +82,7 @@ void respondToReleaseCheck(QTcpServer &server, const QByteArray &body, const QBy
         request += socket->readAll();
         return request.endsWith("\r\n\r\n");
     })());
-    QVERIFY(request.startsWith("GET /repos/Ampleforth/Koha-GIFT/releases/latest "));
+    QVERIFY(request.startsWith("GET /repos/Ampleforth/Koha-STACKS/releases/latest "));
     QVERIFY(!request.toLower().contains("\r\nauthorization:"));
     socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: "
                   + QByteArray::number(body.size()) + "\r\n\r\n" + body);
@@ -197,7 +198,7 @@ private:
     quint16 m_port = 0;
 };
 
-// Koha's REST API, as much of it as GIFT uses, on a local port.
+// Koha's REST API, as much of it as STACKS uses, on a local port.
 class FakeKoha : public QObject {
     Q_OBJECT
 public:
@@ -346,11 +347,11 @@ private:
     QHash<QTcpSocket *, QByteArray> m_buffers;
 };
 
-class GiftTests : public QObject {
+class StacksTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("Fusion"); }
+    void initTestCase() { QQuickStyle::setStyle("StacksStyle"); }
 
     void crc() {
         QCOMPARE(feig::crc16("123456789"), quint16(0x6F91));
@@ -651,7 +652,7 @@ private slots:
         text.resize(32, '\0');
         const QList<QPair<QByteArray, Format>> samples{
             {encodeDanish(Barcode, "DK", "710100").left(32), Format::Danish},
-            {encodeDanish(Barcode, "US", "GIFTDEMO123"), Format::Danish},
+            {encodeDanish(Barcode, "US", "STKSDEMO123"), Format::Danish},
             {encodeIso28560(Barcode, {}) + QByteArray(24, '\0'), Format::Iso28560},
             {encodeIso28560(Barcode, "US-TM") + QByteArray(24, '\0'), Format::Iso28560},
             {encodeThreeM(Barcode), Format::ThreeM},
@@ -848,12 +849,12 @@ private slots:
         QVERIFY(fields(describe(encodeIso28560(Barcode, {}))).value("DSFID").value("note").toString().contains("not 06"));
 
         // Danish: every field of the starting block, with the CRC checked.
-        auto danish = fields(describe(encodeDanish(Barcode, "US", "GIFTDEMO123", 0x21, 2, 1)));
+        auto danish = fields(describe(encodeDanish(Barcode, "US", "STKSDEMO123", 0x21, 2, 1)));
         QCOMPARE(danish.value("Primary item ID").value("value").toString(), Barcode);
         QCOMPARE(danish.value("Type of usage").value("value").toString(), QString("2: item not for circulation"));
         QCOMPARE(danish.value("Parts in item").value("value").toString(), QString("2"));
         QVERIFY(danish.value("CRC").value("value").toString().endsWith("correct"));
-        QCOMPARE(danish.value("Owner library").value("value").toString(), QString("GIFTDEMO123"));
+        QCOMPARE(danish.value("Owner library").value("value").toString(), QString("STKSDEMO123"));
         QCOMPARE(danish.value("Layout").value("value").toString(), QString("34-byte starting block"));
 
         // 3M, with its branch, library and custom value.
@@ -1347,6 +1348,47 @@ private slots:
         QCOMPARE(reloaded.settings().value("busAddress").toString(), QString("01"));
     }
 
+    // A custom theme: saved as theme.xml, chosen, read back by a new Backend,
+    // exported and imported elsewhere, and a broken file is refused.
+    void makesCustomThemes() {
+        QTemporaryDir dir;
+        QVariantMap palette = appThemes().at(1).toMap().value("palette").toMap(); // Windows Dark
+        palette.insert("name", "Branch colours");
+        palette.insert("accent", "#ff8800");
+        {
+            Backend backend(dir.path(), true);
+            backend.previewTheme(palette);
+            QCOMPARE(backend.colors().value("id").toString(), QString("preview"));
+            backend.endThemePreview();
+            QVERIFY(backend.customTheme().isEmpty());
+            QVERIFY(backend.saveCustomTheme(palette));
+            QCOMPARE(backend.themeId(), QString("custom"));
+            QCOMPARE(backend.colors().value("name").toString(), QString("Branch colours"));
+            QCOMPARE(backend.colors().value("light").toBool(), false);
+            QVERIFY(QFile::exists(QDir(dir.path()).filePath("theme.xml")));
+        }
+        Backend reopened(dir.path(), true);
+        QCOMPARE(reopened.themeId(), QString("custom"));
+        QCOMPARE(reopened.customTheme().value("accent").toString(), QString("#ff8800"));
+        QCOMPARE(reopened.themes().at(1).toMap().value("id").toString(), QString("custom"));
+        const QString exported = QDir(dir.path()).filePath("shared.xml");
+        QVERIFY(reopened.exportTheme(QUrl::fromLocalFile(exported)));
+
+        QTemporaryDir other;
+        Backend elsewhere(other.path(), true);
+        QVERIFY(elsewhere.importTheme(QUrl::fromLocalFile(exported)));
+        QCOMPARE(elsewhere.colors().value("name").toString(), QString("Branch colours"));
+        QFile broken(QDir(other.path()).filePath("broken.xml"));
+        QVERIFY(broken.open(QIODevice::WriteOnly));
+        broken.write("<stacks-theme><color role=\"accent\">not a colour</color></stacks-theme>");
+        broken.close();
+        QVERIFY(!elsewhere.importTheme(QUrl::fromLocalFile(broken.fileName())));
+        QCOMPARE(elsewhere.colors().value("name").toString(), QString("Branch colours"));
+        QVERIFY(elsewhere.deleteCustomTheme());
+        QCOMPARE(elsewhere.themeId(), QString("system"));
+        QVERIFY(!QFile::exists(QDir(other.path()).filePath("theme.xml")));
+    }
+
     void migratesOldData() {
         const auto write = [](const QString &path, const QByteArray &data) {
             QDir().mkpath(QFileInfo(path).absolutePath());
@@ -1366,14 +1408,14 @@ private slots:
         write(root.filePath("Wanddex/inventory/report.json"), "report");
         write(root.filePath("Wanddex/inventory/scans.csv"), "scans");
         write(root.filePath("Retagger/settings.json"), "{\"from\":\"retagger\"}");
-        const QString folder = root.filePath("GIFT");
+        const QString folder = root.filePath("STACKS");
         Backend::migrateOldData(folder);
         QCOMPARE(read(folder + "/settings.json"), QByteArray("{\"from\":\"wanddex\"}"));
         QCOMPARE(read(folder + "/retag-log.csv"), QByteArray("log"));
         QCOMPARE(read(folder + "/inventory/report.json"), QByteArray("report"));
         QCOMPARE(read(folder + "/inventory/scans.csv"), QByteArray("scans"));
         QVERIFY(QFile::exists(root.filePath("Wanddex/settings.json")));
-        // Only once: GIFT's own settings are never replaced.
+        // Only once: the settings STACKS has are never replaced.
         write(root.filePath("Wanddex/settings.json"), "{\"from\":\"later\"}");
         Backend::migrateOldData(folder);
         QCOMPARE(read(folder + "/settings.json"), QByteArray("{\"from\":\"wanddex\"}"));
@@ -1381,7 +1423,7 @@ private slots:
         // Without Wanddex, Retagger's settings come across.
         QTemporaryDir older;
         write(QDir(older.path()).filePath("Retagger/settings.json"), "{\"from\":\"retagger\"}");
-        const QString fresh = QDir(older.path()).filePath("GIFT");
+        const QString fresh = QDir(older.path()).filePath("STACKS");
         Backend::migrateOldData(fresh);
         QCOMPARE(read(fresh + "/settings.json"), QByteArray("{\"from\":\"retagger\"}"));
         QVERIFY(!QFile::exists(fresh + "/inventory"));
@@ -1394,34 +1436,40 @@ private slots:
         write(base.filePath("TagMagic/tag-writer-log.csv"), "written");
         write(base.filePath("TagMagic/inventory/previous/report.json"), "previous");
         write(base.filePath("Wanddex/settings.json"), "{\"from\":\"wanddex\"}");
-        const QString gift = base.filePath("GIFT");
-        Backend::migrateOldData(gift);
-        QCOMPARE(read(gift + "/settings.json"), QByteArray("{\"from\":\"tagmagic\"}"));
-        QCOMPARE(read(gift + "/tag-writer-log.csv"), QByteArray("written"));
-        QCOMPARE(read(gift + "/inventory/previous/report.json"), QByteArray("previous"));
+        const QString stacks = base.filePath("STACKS");
+        Backend::migrateOldData(stacks);
+        QCOMPARE(read(stacks + "/settings.json"), QByteArray("{\"from\":\"tagmagic\"}"));
+        QCOMPARE(read(stacks + "/tag-writer-log.csv"), QByteArray("written"));
+        QCOMPARE(read(stacks + "/inventory/previous/report.json"), QByteArray("previous"));
         QVERIFY(QFile::exists(base.filePath("TagMagic/settings.json")));
+
+        // GIFT, the newest old name, wins over Tag Magic.
+        write(base.filePath("GIFT/settings.json"), "{\"from\":\"gift\"}");
+        QVERIFY(QDir(base.filePath("STACKS")).removeRecursively());
+        Backend::migrateOldData(stacks);
+        QCOMPARE(read(stacks + "/settings.json"), QByteArray("{\"from\":\"gift\"}"));
     }
 
     void checksForNewReleases() {
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost));
-        ReleaseUpdates updates(QUrl(QString("http://127.0.0.1:%1/repos/Ampleforth/Koha-GIFT/releases/latest")
+        ReleaseUpdates updates(QUrl(QString("http://127.0.0.1:%1/repos/Ampleforth/Koha-STACKS/releases/latest")
                                         .arg(server.serverPort())));
-        QCOMPARE(updates.version(), QString(GIFT_VERSION));
+        QCOMPARE(updates.version(), QString(STACKS_VERSION));
         updates.check();
         QVERIFY(updates.checking());
         respondToReleaseCheck(server, "{\"tag_name\":\"v999.10.0\",\"html_url\":\"https://example.invalid/other-project\"}");
         QTRY_VERIFY(!updates.checking());
         QCOMPARE(updates.latestVersion(), QString("999.10.0"));
-        QCOMPARE(updates.releaseUrl(), QUrl("https://github.com/Ampleforth/Koha-GIFT/releases/tag/v999.10.0"));
-        QCOMPARE(updates.status(), QString("GIFT 999.10.0 is available."));
+        QCOMPARE(updates.releaseUrl(), QUrl("https://github.com/Ampleforth/Koha-STACKS/releases/tag/v999.10.0"));
+        QCOMPARE(updates.status(), QString("STACKS 999.10.0 is available."));
 
         for (const QByteArray &tag : {updates.version().toUtf8(), QByteArray("v0.0.0")}) {
             updates.check();
             respondToReleaseCheck(server, "{\"tag_name\":\"" + tag + "\"}");
             QTRY_VERIFY(!updates.checking());
             QVERIFY(updates.releaseUrl().isEmpty());
-            QCOMPARE(updates.status(), QString("GIFT is up to date."));
+            QCOMPARE(updates.status(), QString("STACKS is up to date."));
         }
 
         updates.check();
@@ -1749,9 +1797,9 @@ private slots:
         FakeKoha koha;
         koha.items = {FakeKoha::item(7, Barcode, "FIC BAKER")};
         const quint16 port = freePort();
-        qputenv("GIFT_STAFFCIRC_PORT", QByteArray::number(port));
+        qputenv("STACKS_STAFFCIRC_PORT", QByteArray::number(port));
         StaffCirc circ;
-        QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "gift-test"}, {"kohaClientSecret", "secret"}};
+        QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "stacks-test"}, {"kohaClientSecret", "secret"}};
         circ.configure(settings);
         QVERIFY(circ.kohaChecks());
         circ.koha()->setPacing(0, 10);
@@ -1816,7 +1864,7 @@ private slots:
         QVERIFY(kohaOf(0).isEmpty());
         circ.close();
         QVERIFY(!circ.manual());
-        qunsetenv("GIFT_STAFFCIRC_PORT");
+        qunsetenv("STACKS_STAFFCIRC_PORT");
     }
 
     void staffCircSession() {
@@ -1827,7 +1875,7 @@ private slots:
         settingsFile.write(QJsonDocument(QJsonObject{{"reader", "simulator"}, {"kohaUrl", koha + "/"}}).toJson());
         settingsFile.close();
         const quint16 port = freePort();
-        qputenv("GIFT_STAFFCIRC_PORT", QByteArray::number(port));
+        qputenv("STACKS_STAFFCIRC_PORT", QByteArray::number(port));
         Backend backend(dir.path());
         StaffCirc *circ = backend.staffCirc();
         QCOMPARE(circ->kohaState(), QString("closed"));
@@ -1944,7 +1992,7 @@ private slots:
         QVERIFY(circ->items().isEmpty());
         QVERIFY(!circ->manual());
         QVERIFY(staffRequest(port, "GET", "/mkStaffStationAPI/getItems", koha.toLatin1()).isEmpty());
-        qunsetenv("GIFT_STAFFCIRC_PORT");
+        qunsetenv("STACKS_STAFFCIRC_PORT");
     }
 
     void tagWriterLooksUpKoha() {
@@ -1954,7 +2002,7 @@ private slots:
         TagWriter writer(dir.path());
         QVariantMap settings = Backend::defaultSettings();
         settings.insert("kohaUrl", koha.url());
-        settings.insert("kohaClientId", "gift-test");
+        settings.insert("kohaClientId", "stacks-test");
         settings.insert("kohaClientSecret", "secret");
         settings.insert("writerLookup", true);
         writer.configure(settings);
@@ -2062,7 +2110,7 @@ private slots:
         KohaClient client;
         client.setPacing(0, 10);
         client.setPageSize(2);
-        client.setConfig({koha.url() + "/cgi-bin/koha/mainpage.pl", "gift-test", "s3cret+/= &x"});
+        client.setConfig({koha.url() + "/cgi-bin/koha/mainpage.pl", "stacks-test", "s3cret+/= &x"});
         QCOMPARE(client.config().baseUrl, koha.url());
 
         QList<inventory::Item> items;
@@ -2120,7 +2168,7 @@ private slots:
         QVERIFY(tested.first().at(1).toString().contains("2 libraries"));
         KohaClient wrong;
         wrong.setPacing(0, 10);
-        wrong.setConfig({koha.url(), "gift-test", "s3cret"});
+        wrong.setConfig({koha.url(), "stacks-test", "s3cret"});
         QSignalSpy refused(&wrong, &KohaClient::tested);
         wrong.test();
         QTRY_VERIFY_WITH_TIMEOUT(!refused.isEmpty(), 10000);
@@ -2441,7 +2489,7 @@ private slots:
         koha.items[2].insert("extended_subfields", "<collection><record><datafield tag=\"952\"/></record></collection>");
         koha.refuseUpdates = true;
         QTemporaryDir dir;
-        const QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "gift-test"},
+        const QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "stacks-test"},
                                    {"kohaClientSecret", "s3cret"}, {"kohaUpdateLastSeen", true}};
         {
             Inventory inv(dir.path());
@@ -2542,7 +2590,7 @@ private slots:
         QStringList warnings;
         // Never asked to check here, so it never goes online. Made before the
         // engine, so it outlives the window's bindings.
-        ReleaseUpdates updates(QUrl("http://127.0.0.1:9/repos/Ampleforth/Koha-GIFT/releases/latest"));
+        ReleaseUpdates updates(QUrl("http://127.0.0.1:9/repos/Ampleforth/Koha-STACKS/releases/latest"));
         QQmlApplicationEngine engine;
         connect(&engine, &QQmlApplicationEngine::warnings, this, [&](const QList<QQmlError> &list) {
             for (const auto &error : list)
@@ -2554,7 +2602,8 @@ private slots:
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
-        QVERIFY(window->findChild<QQuickItem *>("openInventory"));
+        QVERIFY(findItem(window->contentItem(), "open-inventory"));
+        QVERIFY(findItem(window->contentItem(), "category-cataloging"));
         backend.openPage("retagger");
         QSignalSpy finished(&backend, &Backend::tagFinished);
         backend.simulate("techlogic");
@@ -2568,8 +2617,8 @@ private slots:
         QMetaObject::invokeMethod(settings, "edit", Q_ARG(QVariant, 0));
         QTRY_VERIFY(settings->property("opened").toBool());
         // About: the license heading is centered, and the repository is linked.
-        QMetaObject::invokeMethod(settings, "edit", Q_ARG(QVariant, 7));
-        // About says GIFT is unofficial and experimental.
+        QMetaObject::invokeMethod(settings, "edit", Q_ARG(QVariant, 10));
+        // About says STACKS is unofficial and experimental.
         auto *disclaimer = findItem(window->contentItem(), "aboutDisclaimerText");
         QVERIFY(disclaimer && disclaimer->isVisible());
         QVERIFY(disclaimer->property("text").toString().startsWith("Unofficial and experimental."));
@@ -2579,10 +2628,26 @@ private slots:
         QCOMPARE(heading->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
         auto *link = findItem(window->contentItem(), "projectLink");
         QVERIFY(link);
-        QCOMPARE(link->property("repository").toUrl(), QUrl("https://www.github.com/Ampleforth/Koha-GIFT"));
+        QCOMPARE(link->property("repository").toUrl(), QUrl("https://www.github.com/Ampleforth/Koha-STACKS"));
         QVERIFY(!findItem(window->contentItem(), "releaseNotice")->isVisible());
         QMetaObject::invokeMethod(settings, "close");
         QTRY_VERIFY(!settings->property("opened").toBool());
+
+        // From the ribbon, one settings page on its own.
+        QMetaObject::invokeMethod(settings, "editOne", Q_ARG(QVariant, 1));
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QCOMPARE(settings->property("title").toString(), QString("Koha settings"));
+        QVERIFY(!findItem(window->contentItem(), "settingsTabs")->isVisible());
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("opened").toBool());
+
+        // Spine Labels: no reader, and its own commands on the ribbon.
+        backend.openPage("labels");
+        QVERIFY(!backend.usesReader());
+        QTRY_VERIFY(findItem(window->contentItem(), "labelsPage")->isVisible());
+        QVERIFY(findItem(window->contentItem(), "ribbonNewBatch")->isVisible());
+        QVERIFY(!findItem(window->contentItem(), "ribbonReading")->isVisible());
+        QVERIFY(findItem(window->contentItem(), "barcode"));
 
         // Inventory: pull the demo report through the form and scan an item.
         // The converted tag leaves the reader first, so it isn't scanned too.
@@ -2707,7 +2772,7 @@ private slots:
 
         // Staff Circ: an item on the reader, and its security turned off by
         // hand in the Manual security toggle.
-        qputenv("GIFT_STAFFCIRC_PORT", QByteArray::number(freePort()));
+        qputenv("STACKS_STAFFCIRC_PORT", QByteArray::number(freePort()));
         backend.simulate("clear");
         backend.openPage("staffcirc");
         QTRY_VERIFY(backend.running());
@@ -2736,12 +2801,12 @@ private slots:
         QMetaObject::invokeMethod(manualDialog, "close");
         QTRY_VERIFY(!backend.staffCirc()->manual());
         QVERIFY(backend.staffCirc()->items().value(0).toMap().value("held").toBool());
-        qunsetenv("GIFT_STAFFCIRC_PORT");
+        qunsetenv("STACKS_STAFFCIRC_PORT");
         backend.openPage("home");
         QTRY_VERIFY(!backend.running());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join("\n")));
     }
 };
 
-QTEST_MAIN(GiftTests)
-#include "gift_tests.moc"
+QTEST_MAIN(StacksTests)
+#include "stacks_tests.moc"

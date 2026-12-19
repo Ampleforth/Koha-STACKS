@@ -1,10 +1,19 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <g stroke="#231f33" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
-    <rect x="22" y="30" width="124" height="196" rx="16" fill="#a78bfa"/>
-    <path d="M46 30v196" fill="none" stroke-width="8"/>
-    <rect x="66" y="62" width="60" height="78" rx="8" fill="#fff8e7" stroke-width="8"/>
-    <rect x="84" y="84" width="24" height="32" rx="4" fill="#ff6ec7" stroke-width="6"/>
-    <path d="M110 72h62v-28l58 46-58 46v-28h-62Z" fill="#e9f86a"/>
-    <path d="M238 168h-62v-28l-58 46 58 46v-28h62Z" fill="#ff6ec7"/>
-  </g>
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b88d8"/><stop offset="1" stop-color="#0b4f8a"/></linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0aa5aa"/><stop offset="1" stop-color="#025f62"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8692a"/><stop offset="1" stop-color="#9c3f0b"/></linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a46b8"/><stop offset="1" stop-color="#3f2066"/></linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7b8c"/><stop offset="1" stop-color="#36424f"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf3f"/><stop offset="1" stop-color="#f0a400"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect x="22" y="34" width="122" height="180" rx="10" fill="url(#purple)"/>
+  <rect x="22" y="34" width="24" height="180" rx="10" fill="#2a1645" fill-opacity="0.45"/>
+  <rect x="22" y="34" width="122" height="70" rx="10" fill="url(#shine)"/>
+  <rect x="62" y="70" width="64" height="40" rx="5" fill="#fffdf8"/>
+  <rect x="70" y="80" width="48" height="6" rx="3" fill="#36424f"/>
+  <rect x="70" y="94" width="34" height="6" rx="3" fill="#36424f"/>
+  <path d="M118 84h66V62l52 40-52 40v-22h-66Z" fill="url(#teal)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M240 160h-66v-22l-52 40 52 40v-22h66Z" fill="url(#orange)" stroke="#fff" stroke-width="6" stroke-linejoin="round"/>
 </svg>

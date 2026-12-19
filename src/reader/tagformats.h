@@ -5,7 +5,7 @@
 #include <QString>
 #include <optional>
 
-// The library tag layouts GIFT reads (the Danish data model and ISO
+// The library tag layouts STACKS reads (the Danish data model and ISO
 // 28560-3, 3M alphanumeric, ITG 16, Tech Logic Item and plain text) and ISO
 // 28560-2, the layout it writes. Memory is always in tag order: byte 0 is the
 // first byte of block 0 as ISO 15693 numbers it.

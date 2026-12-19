@@ -1,4 +1,4 @@
-// Checks GitHub for a newer public release of GIFT.
+// Checks GitHub for a newer public release of STACKS.
 
 #pragma once
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "inventory.h"
+#include "spinelabels.h"
 #include "staffcirc.h"
 #include "tagwriter.h"
 
@@ -19,15 +20,25 @@ class Station;
 // open.
 class Backend : public QObject {
     Q_OBJECT
-    // "home", "retagger", "inventory", "shelforder", "inspector", "writer" or
-    // "staffcirc"
+    // "home", "retagger", "inventory", "shelforder", "inspector", "writer",
+    // "staffcirc" or "labels" (Spine Labels)
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
+    // Whether the open page works with the reader (every tool but Spine Labels).
+    Q_PROPERTY(bool usesReader READ usesReader NOTIFY pageChanged)
     Q_PROPERTY(Inventory *inventory READ inventory CONSTANT)
     Q_PROPERTY(Inventory *shelf READ shelf CONSTANT)
     Q_PROPERTY(TagWriter *writer READ writer CONSTANT)
     Q_PROPERTY(StaffCirc *staffCirc READ staffCirc CONSTANT)
+    Q_PROPERTY(SpineLabels *labels READ labels CONSTANT)
+    // The saved theme: "system" (Match Windows) or one of themes' ids.
     Q_PROPERTY(QString themeId READ themeId NOTIFY settingsChanged)
-    Q_PROPERTY(QVariantList themes READ themes CONSTANT)
+    // Every theme, Match Windows first, for Settings → Appearance.
+    Q_PROPERTY(QVariantList themes READ themes NOTIFY colorsChanged)
+    // The colours the window uses now: the saved theme, with Match Windows
+    // resolved to Windows Light or Windows Dark.
+    Q_PROPERTY(QVariantMap colors READ colors NOTIFY colorsChanged)
+    // The palette of the theme in theme.xml, if there is one.
+    Q_PROPERTY(QVariantMap customTheme READ customTheme NOTIFY colorsChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(bool simulator READ simulator NOTIFY settingsChanged)
     Q_PROPERTY(bool demo READ demo CONSTANT)
@@ -62,6 +73,8 @@ public:
 
     QString themeId() const { return m_settings.value("theme").toString(); }
     QVariantList themes() const;
+    QVariantMap colors() const;
+    QVariantMap customTheme() const;
     // Everything but the Koha secret, which QML only needs to know is saved.
     QVariantMap settings() const;
     bool simulator() const;
@@ -71,10 +84,12 @@ public:
     QString readerText() const { return m_readerText; }
     bool running() const { return m_readerState != u"stopped"; }
     QString page() const { return m_page; }
+    bool usesReader() const { return m_page != u"home" && m_page != u"labels"; }
     Inventory *inventory() const { return m_inventory; }
     Inventory *shelf() const { return m_shelf; }
     TagWriter *writer() const { return m_writer; }
     StaffCirc *staffCirc() const { return m_staffCirc; }
+    SpineLabels *labels() const { return m_labels; }
     QString phase() const { return m_phase; }
     int fieldCount() const { return m_fieldCount; }
     QVariantList results() const { return m_results; }
@@ -91,6 +106,14 @@ public:
 
     Q_INVOKABLE bool saveSettings(const QVariantMap &changes);
     Q_INVOKABLE bool saveTheme(const QString &id);
+    // A custom theme: shown on the whole window while it's being made, then
+    // saved as theme.xml in the data folder and chosen.
+    Q_INVOKABLE void previewTheme(const QVariantMap &palette);
+    Q_INVOKABLE void endThemePreview();
+    Q_INVOKABLE bool saveCustomTheme(const QVariantMap &palette);
+    Q_INVOKABLE bool importTheme(const QUrl &url);
+    Q_INVOKABLE bool exportTheme(const QUrl &url);
+    Q_INVOKABLE bool deleteCustomTheme();
     Q_INVOKABLE void setWriteTags(bool write);
     // Tag Writer: look each barcode up in Koha and show the item.
     Q_INVOKABLE void setWriterLookup(bool on);
@@ -123,6 +146,7 @@ public:
 
 signals:
     void settingsChanged();
+    void colorsChanged();
     void pageChanged();
     void readerChanged();
     void phaseChanged();
@@ -155,6 +179,8 @@ private:
     QString m_dataFolder;
     bool m_demo = false;
     QVariantMap m_settings;
+    QVariantMap m_customTheme;  // made from theme.xml
+    QVariantMap m_themePreview; // while a custom theme is being made
     QThread m_thread;
     Station *m_station = nullptr;
     Sounds *m_sounds = nullptr;
@@ -162,6 +188,7 @@ private:
     Inventory *m_shelf = nullptr;
     TagWriter *m_writer = nullptr;
     StaffCirc *m_staffCirc = nullptr;
+    SpineLabels *m_labels = nullptr;
     bool m_simulatedItemsPlaced = false;
     QString m_page = QStringLiteral("home");
     QString m_readerState = QStringLiteral("stopped");

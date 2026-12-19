@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "customtheme.h"
 
 #include "appearance.h"
 #include "feusbtransport.h"
@@ -13,6 +14,7 @@
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <algorithm>
 #include <QDir>
 #include <QFile>
@@ -53,7 +55,7 @@ bool isHexByte(const QString &text) {
 
 } // namespace
 
-// GIFT was called Tag Magic, before that Wanddex, and before that Retagger:
+// STACKS was called GIFT, before that Tag Magic, Wanddex and Retagger:
 // the first time it opens, bring the newest one's data (settings, logs and
 // inventories) across from the folder next to its own. The old folder is
 // left as it was.
@@ -61,12 +63,26 @@ void Backend::migrateOldData(const QString &dataFolder) {
     const QDir folder(dataFolder);
     if (QFileInfo::exists(folder.filePath("settings.json")))
         return;
-    for (const char *name : {"TagMagic", "Wanddex", "Retagger"}) {
-        // Cleaned, because "GIFT/.." doesn't resolve before GIFT exists.
+    for (const char *name : {"GIFT", "TagMagic", "Wanddex", "Retagger"}) {
+        // Cleaned, because "STACKS/.." doesn't resolve before STACKS exists.
         const QDir old(QDir::cleanPath(folder.absoluteFilePath(QStringLiteral("../") + QLatin1String(name))));
         if (!QFileInfo::exists(old.filePath("settings.json")))
             continue;
         copyFolder(old.absolutePath(), folder.absolutePath());
+        // Dracula was the default before STACKS looked like a Windows
+        // program: start on the new look, which Settings → Appearance can
+        // change back.
+        QFile file(folder.filePath("settings.json"));
+        if (file.open(QIODevice::ReadOnly)) {
+            QJsonObject settings = QJsonDocument::fromJson(file.readAll()).object();
+            file.close();
+            if (settings.value("theme").toString() == u"dracula") {
+                settings.remove("theme");
+                QSaveFile save(file.fileName());
+                if (save.open(QIODevice::WriteOnly) && save.write(QJsonDocument(settings).toJson()) >= 0)
+                    save.commit();
+            }
+        }
         return;
     }
 }
@@ -117,7 +133,7 @@ QVariantMap Backend::defaultSettings() {
         {"successSound", ""},
         {"errorSound", ""},
         {"logCommunication", false},
-        {"theme", "dracula"},
+        {"theme", "system"},
         {"kohaUrl", ""},
         {"kohaClientId", ""},
         {"kohaClientSecret", ""},
@@ -143,6 +159,14 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
       m_demo(demo), m_settings(defaultSettings()), m_sounds(new Sounds(this)) {
     if (dataFolder.isEmpty())
         migrateOldData(m_dataFolder);
+    // A theme made in STACKS, or copied from another computer.
+    if (const QString path = QDir(m_dataFolder).filePath("theme.xml"); QFile::exists(path)) {
+        const QVariantMap palette = customtheme::read(path);
+        if (!palette.isEmpty())
+            m_customTheme = makeTheme(QStringLiteral("custom"), palette.value("name").toString(), palette);
+    }
+    // Match Windows follows Windows' light or dark mode as it changes.
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Backend::colorsChanged);
     QFile file(QDir(m_dataFolder).filePath("settings.json"));
     if (file.open(QIODevice::ReadOnly)) {
         const QVariantMap saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
@@ -223,6 +247,11 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
         if (m_settings.value("sounds").toBool())
             playSound(error ? QStringLiteral("error") : QStringLiteral("notice"));
     });
+    // Spine Labels looks items up with the same Koha settings, and tints its
+    // previews with the theme's colours.
+    m_labels = new SpineLabels(QDir(m_dataFolder).filePath("spine-labels.json"), this);
+    m_labels->setPreviewTheme(colors());
+    connect(this, &Backend::colorsChanged, m_labels, [this] { m_labels->setPreviewTheme(colors()); });
     configureInventory();
     connect(m_inventory, &Inventory::scanned, this, &Backend::inventoryScanned);
     connect(m_shelf, &Inventory::scanned, this, &Backend::shelfScanned);
@@ -251,7 +280,45 @@ Backend::~Backend() {
     m_thread.wait();
 }
 
-QVariantList Backend::themes() const { return appThemes(); }
+namespace {
+
+QVariantMap themeNamed(const QString &id) {
+    for (const QVariant &entry : appThemes())
+        if (entry.toMap().value("id") == id)
+            return entry.toMap();
+    return {};
+}
+
+// Windows says whether apps should be light or dark; desktops that don't say
+// get the light one.
+QVariantMap systemTheme() {
+    const bool dark = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
+    QVariantMap theme = themeNamed(dark ? QStringLiteral("windows-dark") : QStringLiteral("windows-light"));
+    theme.insert("id", QStringLiteral("system"));
+    theme.insert("name", QObject::tr("Match Windows"));
+    theme.insert("system", true);
+    return theme;
+}
+
+} // namespace
+
+QVariantList Backend::themes() const {
+    QVariantList list{systemTheme()};
+    if (!m_customTheme.isEmpty())
+        list.append(m_customTheme);
+    list.append(appThemes());
+    return list;
+}
+
+QVariantMap Backend::colors() const {
+    if (!m_themePreview.isEmpty())
+        return m_themePreview;
+    const QString id = themeId();
+    if (id == u"custom" && !m_customTheme.isEmpty())
+        return m_customTheme;
+    const QVariantMap chosen = id == u"system" ? QVariantMap() : themeNamed(id);
+    return chosen.isEmpty() ? systemTheme() : chosen;
+}
 
 bool Backend::simulator() const { return effectiveSettings().value("reader").toString() == u"simulator"; }
 
@@ -268,7 +335,8 @@ QVariantMap Backend::effectiveSettings() const {
                             : m_page == u"inspector" ? "inspect"
                             : m_page == u"writer"    ? "write"
                             : m_page == u"staffcirc" ? "circulate"
-                                                     : "retag");
+                            : m_page == u"retagger"  ? "retag"
+                                                     : "inspect");
     if (m_page == u"writer")
         settings.insert(m_writer->stationSettings());
     // The security check needs each tag's AFI; Shelf Order sweeps faster without.
@@ -288,8 +356,8 @@ QString Backend::libraryLocation() const { return FeusbTransport::libraryLocatio
 QString Backend::logFile() const { return QDir::toNativeSeparators(QDir(m_dataFolder).filePath("retag-log.csv")); }
 
 QString Backend::version() const {
-#ifdef GIFT_VERSION
-    return QStringLiteral(GIFT_VERSION);
+#ifdef STACKS_VERSION
+    return QStringLiteral(STACKS_VERSION);
 #else
     return QStringLiteral("dev");
 #endif
@@ -302,10 +370,10 @@ QString Backend::licenseText() const {
     return QString::fromUtf8(license.readAll());
 }
 
-// Next to GIFT.exe when that folder is writable (the portable folder on a
+// Next to STACKS.exe when that folder is writable (the portable folder on a
 // USB drive), so the report travels with the app; otherwise the data folder.
 QString Backend::saveReport(const QString &report) const {
-    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("GIFT_TEST")
+    const QStringList folders = m_dataFolder.startsWith(QDir::tempPath()) || qEnvironmentVariableIsSet("STACKS_TEST")
         ? QStringList{m_dataFolder}
         : QStringList{QCoreApplication::applicationDirPath(), m_dataFolder};
     for (const QString &folder : folders) {
@@ -347,11 +415,12 @@ void Backend::configureInventory() {
     m_shelf->configure(settings);
     m_writer->configure(settings);
     m_staffCirc->configure(settings);
+    m_labels->configure(settings);
 }
 
 void Backend::openPage(const QString &page) {
     if (page != u"home" && page != u"retagger" && page != u"inventory" && page != u"shelforder" && page != u"inspector"
-        && page != u"writer" && page != u"staffcirc")
+        && page != u"writer" && page != u"staffcirc" && page != u"labels")
         return;
     if (page == m_page)
         return;
@@ -369,11 +438,11 @@ void Backend::openPage(const QString &page) {
     if (page != u"home")
         startForPage();
     // For trying Staff Circ against a real Koha without a reader:
-    // GIFT_SIMULATED_ITEMS="barcode[:kind],..." (kind as for simulate,
+    // STACKS_SIMULATED_ITEMS="barcode[:kind],..." (kind as for simulate,
     // such as itg16; ISO by default) puts those tags on the simulated reader.
     if (page == u"staffcirc" && simulator() && !m_simulatedItemsPlaced) {
         m_simulatedItemsPlaced = true;
-        for (const QString &entry : qEnvironmentVariable("GIFT_SIMULATED_ITEMS").split(u',', Qt::SkipEmptyParts)) {
+        for (const QString &entry : qEnvironmentVariable("STACKS_SIMULATED_ITEMS").split(u',', Qt::SkipEmptyParts)) {
             const QStringList parts = entry.trimmed().split(u':');
             simulateItem(parts.value(0), parts.value(1, QStringLiteral("iso")));
         }
@@ -486,8 +555,7 @@ bool Backend::saveSettings(const QVariantMap &changes) {
 }
 
 bool Backend::saveTheme(const QString &id) {
-    const auto list = appThemes();
-    if (!std::any_of(list.begin(), list.end(), [&](const QVariant &theme) { return theme.toMap().value("id") == id; }))
+    if (id != u"system" && !(id == u"custom" && !m_customTheme.isEmpty()) && themeNamed(id).isEmpty())
         return false;
     QVariantMap next = m_settings;
     next.insert("theme", id);
@@ -495,6 +563,80 @@ bool Backend::saveTheme(const QString &id) {
         return false;
     m_settings = next;
     emit settingsChanged();
+    emit colorsChanged();
+    return true;
+}
+
+QVariantMap Backend::customTheme() const {
+    if (m_customTheme.isEmpty())
+        return {};
+    QVariantMap palette = m_customTheme.value("palette").toMap();
+    palette.insert("name", m_customTheme.value("name"));
+    return palette;
+}
+
+void Backend::previewTheme(const QVariantMap &palette) {
+    m_themePreview = makeTheme(QStringLiteral("preview"), palette.value("name").toString(), palette);
+    emit colorsChanged();
+}
+
+void Backend::endThemePreview() {
+    if (m_themePreview.isEmpty())
+        return;
+    m_themePreview.clear();
+    emit colorsChanged();
+}
+
+bool Backend::saveCustomTheme(const QVariantMap &palette) {
+    QVariantMap named = palette;
+    if (named.value("name").toString().trimmed().isEmpty())
+        named.insert("name", tr("Custom"));
+    named.insert("name", named.value("name").toString().trimmed().left(60));
+    QString error;
+    if (!QDir().mkpath(m_dataFolder) || !customtheme::write(QDir(m_dataFolder).filePath("theme.xml"), named, &error)) {
+        report(error.isEmpty() ? tr("Couldn't save the theme.") : error);
+        return false;
+    }
+    m_customTheme = makeTheme(QStringLiteral("custom"), named.value("name").toString(), named);
+    m_themePreview.clear();
+    if (themeId() == u"custom")
+        emit colorsChanged();
+    else
+        saveTheme(QStringLiteral("custom"));
+    report(tr("The %1 theme is saved as theme.xml in the data folder.").arg(named.value("name").toString()));
+    return true;
+}
+
+bool Backend::importTheme(const QUrl &url) {
+    QString error;
+    const QVariantMap palette = customtheme::read(url.toLocalFile(), &error);
+    if (palette.isEmpty()) {
+        report(error);
+        return false;
+    }
+    return saveCustomTheme(palette);
+}
+
+bool Backend::exportTheme(const QUrl &url) {
+    QString error;
+    if (m_customTheme.isEmpty() || !customtheme::write(url.toLocalFile(), customTheme(), &error)) {
+        report(error.isEmpty() ? tr("There's no custom theme to export.") : error);
+        return false;
+    }
+    report(tr("Saved the theme to %1.").arg(QDir::toNativeSeparators(url.toLocalFile())));
+    return true;
+}
+
+bool Backend::deleteCustomTheme() {
+    if (m_customTheme.isEmpty())
+        return false;
+    QFile::remove(QDir(m_dataFolder).filePath("theme.xml"));
+    m_customTheme.clear();
+    if (themeId() == u"custom")
+        saveTheme(QStringLiteral("system"));
+    else
+        emit colorsChanged();
+    report(tr("The custom theme is deleted."));
     return true;
 }
 
@@ -554,6 +696,9 @@ void Backend::simulateItem(const QString &barcode, const QString &kind) {
 }
 
 void Backend::start() {
+    // The start screen and Spine Labels leave the reader free.
+    if (!usesReader())
+        return;
     QMetaObject::invokeMethod(m_station, &Station::start, Qt::QueuedConnection);
 }
 
@@ -669,7 +814,7 @@ bool Backend::saveInspections(const QUrl &url) {
         return false;
     }
     QTextStream out(&file);
-    out << tr("GIFT %1 Inspector, %n tag(s)", nullptr, int(m_inspections.size())).arg(version()) << "\n";
+    out << tr("STACKS %1 Inspector, %n tag(s)", nullptr, int(m_inspections.size())).arg(version()) << "\n";
     // Oldest first, the order they were read.
     for (qsizetype i = m_inspections.size() - 1; i >= 0; --i)
         out << "\n" << QString(60, u'-') << "\n" << inspectionText(int(i));

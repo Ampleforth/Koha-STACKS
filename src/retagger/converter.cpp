@@ -344,7 +344,7 @@ QVariantMap Converter::write(FeigReader &reader, const FeigReader::InventoryTag 
     const QString held = reading.format == tags::Format::Blank ? tr("The tag is blank.")
                        : !reading.itemId.isEmpty()
                            ? tr("The tag holds item %1 (%2).").arg(reading.itemId, tags::formatName(reading.format))
-                       : reading.format == tags::Format::Unknown ? tr("The tag holds data GIFT doesn't recognise.")
+                       : reading.format == tags::Format::Unknown ? tr("The tag holds data STACKS doesn't recognise.")
                                                                  : tr("The tag holds %1 data.").arg(tags::formatName(reading.format));
     if (itemId.isEmpty())
         return finish(QStringLiteral("read"), held);

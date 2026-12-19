@@ -9,8 +9,8 @@
 
 namespace {
 
-const auto releaseEndpoint = "https://api.github.com/repos/Ampleforth/Koha-GIFT/releases/latest";
-const auto releasePage = "https://github.com/Ampleforth/Koha-GIFT/releases/tag/";
+const auto releaseEndpoint = "https://api.github.com/repos/Ampleforth/Koha-STACKS/releases/latest";
+const auto releasePage = "https://github.com/Ampleforth/Koha-STACKS/releases/tag/";
 
 }
 
@@ -18,7 +18,7 @@ ReleaseUpdates::ReleaseUpdates(const QUrl &endpoint, QObject *parent)
     : QObject(parent), m_endpoint(endpoint.isEmpty() ? QUrl(releaseEndpoint) : endpoint) {}
 
 QString ReleaseUpdates::version() const {
-    return QStringLiteral(GIFT_VERSION);
+    return QStringLiteral(STACKS_VERSION);
 }
 
 void ReleaseUpdates::check() {
@@ -30,7 +30,7 @@ void ReleaseUpdates::check() {
 
     QNetworkRequest request(m_endpoint);
     request.setRawHeader("Accept", "application/vnd.github+json");
-    request.setRawHeader("User-Agent", "GIFT/" + version().toUtf8());
+    request.setRawHeader("User-Agent", "STACKS/" + version().toUtf8());
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     request.setTransferTimeout(8000);
     auto *reply = m_network.get(request);
@@ -60,7 +60,7 @@ void ReleaseUpdates::finish(QNetworkReply *reply) {
             const bool newer = QVersionNumber::fromString(latest) > QVersionNumber::fromString(version());
             m_latestVersion = newer ? latest : QString{};
             m_releaseUrl = newer ? QUrl(QString::fromLatin1(releasePage) + tag) : QUrl{};
-            m_status = newer ? tr("GIFT %1 is available.").arg(latest) : tr("GIFT is up to date.");
+            m_status = newer ? tr("STACKS %1 is available.").arg(latest) : tr("STACKS is up to date.");
         }
     }
     m_checking = false;

@@ -44,9 +44,19 @@ QVariantMap theme(const QString &id, const QString &name, bool light,
     QStringList fields;
     for (const auto &ink : {copy, pink, green, accent, orange, edit, remove, text})
         fields.append(readable(QColor(ink), {QColor(background), QColor(surface)}, light, 4.55).name());
-    return {{"fields", fields}, {"id", id}, {"name", name}, {"light", light}, {"background", background}, {"surface", surface},
+    // The start screen's rail, like the coloured strip down the side of an
+    // Office program's File page: the accent, darkened until white text on
+    // it reads well.
+    const QColor rail = readable(QColor(accent), {QColor(Qt::white)}, true, 4.6);
+    // What the theme was made from, so a custom theme can start from it.
+    const QVariantMap palette{{"light", light}, {"background", background}, {"surface", surface}, {"header", header},
+                              {"grid", grid}, {"text", text}, {"secondary", secondary}, {"accent", accent},
+                              {"edit", edit}, {"copy", copy}, {"remove", remove}, {"pink", pink}, {"green", green},
+                              {"orange", orange}};
+    return {{"fields", fields}, {"id", id}, {"name", name}, {"light", light}, {"palette", palette},
+            {"background", background}, {"surface", surface},
             {"header", header}, {"grid", grid}, {"text", textColor(text)}, {"secondary", textColor(secondary)},
-            {"accent", selected}, {"highlightText", QColor(selectionText)},
+            {"accent", selected}, {"highlightText", QColor(selectionText)}, {"rail", rail.name()},
             {"ruleOperator", readable(QColor(accent), {QColor(background), QColor(surface)}, light, 7.1)},
             {"outline", readable(QColor(grid), surfaces, light, 3.0)},
             {"edit", textColor(edit)}, {"copy", textColor(copy)}, {"remove", textColor(remove)}};
@@ -56,6 +66,13 @@ QVariantMap theme(const QString &id, const QString &name, bool light,
 
 const QVariantList &appThemes() {
     static const QVariantList themes{
+        // Windows 11's own colours (Fluent), as in Word and Excel.
+        theme("windows-light", "Windows Light", true, "#f3f3f3", "#ffffff", "#f9f9f9", "#e0e0e0",
+              "#1a1a1a", "#5d5d5d", "#005fb8", "#9d5d00", "#00727f", "#c42b1c",
+              "#b4009e", "#0f7b0f", "#ca5010"),
+        theme("windows-dark", "Windows Dark", false, "#202020", "#2b2b2b", "#323232", "#404040",
+              "#ffffff", "#cfcfcf", "#60cdff", "#fce100", "#4cc2ff", "#ff99a4",
+              "#f589e0", "#6ccb5f", "#f7894a"),
         theme("dracula", "Dracula", false, "#282a36", "#21222c", "#303241", "#44475a",
               "#f8f8f2", "#c7c8d4", "#bd93f9", "#f1fa8c", "#8be9fd", "#ff5555",
               "#ff79c6", "#50fa7b", "#ffb86c"),
@@ -88,4 +105,23 @@ const QVariantList &appThemes() {
               "#803ca2", "#246a4f", "#a7460f")
     };
     return themes;
+}
+
+const QStringList &paletteRoles() {
+    static const QStringList roles{"background", "surface", "header", "grid", "text", "secondary", "accent",
+                                   "edit", "copy", "remove", "pink", "green", "orange"};
+    return roles;
+}
+
+QVariantMap makeTheme(const QString &id, const QString &name, const QVariantMap &palette) {
+    const bool light = palette.value("light", true).toBool();
+    // Anything missing comes from Windows' own theme of the same brightness.
+    const QVariantMap base = appThemes().at(light ? 0 : 1).toMap().value("palette").toMap();
+    const auto color = [&](const char *role) {
+        const QColor value(palette.value(role).toString());
+        return value.isValid() ? value.name() : base.value(role).toString();
+    };
+    return theme(id, name, light, color("background"), color("surface"), color("header"), color("grid"),
+                 color("text"), color("secondary"), color("accent"), color("edit"), color("copy"),
+                 color("remove"), color("pink"), color("green"), color("orange"));
 }

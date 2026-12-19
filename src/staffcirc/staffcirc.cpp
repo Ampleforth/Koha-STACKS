@@ -26,7 +26,7 @@ StaffCirc::StaffCirc(bool demo, QObject *parent) : QObject(parent), m_demo(demo)
         // The plugin checks the item in or out whatever the answer: only the
         // list of items (empty while the toggle is open) keeps Koha away.
         if (m_manual)
-            return m_service.finishSecurity(id, false, tr("The Manual security toggle is open in GIFT."));
+            return m_service.finishSecurity(id, false, tr("The Manual security toggle is open in STACKS."));
         if (m_held.contains(barcode))
             return m_service.finishSecurity(id, false,
                                             tr("Item %1 stays hidden from Koha until it's lifted off the reader.").arg(barcode));
@@ -82,7 +82,7 @@ void StaffCirc::configure(const QVariantMap &settings) {
 
 int StaffCirc::port() const {
     // Tests use a free port; Koha's plugin only looks at 4039.
-    const int port = qEnvironmentVariableIntValue("GIFT_STAFFCIRC_PORT");
+    const int port = qEnvironmentVariableIntValue("STACKS_STAFFCIRC_PORT");
     return port > 0 && port < 65536 ? port : StaffService::DefaultPort;
 }
 

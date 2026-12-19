@@ -33,7 +33,7 @@ int frameLength(const QByteArray &bytes);
 std::optional<Frame> parseResponse(const QByteArray &bytes, QString *error = nullptr);
 std::optional<Frame> parseRequest(const QByteArray &bytes, QString *error = nullptr);
 
-// Commands and status codes used by GIFT.
+// Commands and status codes used by STACKS.
 enum Command : quint8 {
     ReadConfiguration = 0x80,
     SoftwareVersion = 0x65,

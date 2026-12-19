@@ -12,13 +12,13 @@
 #include <QVariant>
 
 // Staff Circ: the reader as the RFID pad of Koha's staff interface, through
-// ByWater's Koha RFID plugin. Koha does the checking in and out; GIFT
+// ByWater's Koha RFID plugin. Koha does the checking in and out; STACKS
 // tells it which items are on the reader (StaffService, the local service the
 // plugin looks for) and turns each item's security on or off when the plugin
 // asks. The reader runs the Station's "circulate" task while Staff Circ is
 // open, and can rewrite older tags as ISO 28560-2 first (circRetag).
 //
-// After Koha turns an item's security off or on, GIFT asks Koha's API
+// After Koha turns an item's security off or on, STACKS asks Koha's API
 // (when Settings → Koha has a key) whether the item really was checked out or
 // in: the plugin checks out even when the security change fails, and turns
 // security off even when Koha then refuses the checkout.

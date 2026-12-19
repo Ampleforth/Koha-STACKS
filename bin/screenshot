@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+
+# Draw the window offscreen and save it, without touching the real settings:
+#   bin/screenshot OUT.png [WIDTHxHEIGHT] [KEYS] [-- app arguments]
+# KEYS are pressed through the window's Shortcuts, e.g. "Alt+1 Ctrl+1"; click:NAME clicks
+# the button with that objectName, type:TEXT and press:KEY type into the focused control.
+# STACKS_SCREENSHOT_DATA keeps the data folder between shots (else a fresh one).
+root="$(cd "$(dirname "$0")/.." && pwd)"
+out="$(realpath -m "$1")"; shift
+size="${1:-1280x800}"; [ $# -gt 0 ] && shift
+keys="${1:-}"; [ $# -gt 0 ] && shift
+[ "${1:-}" = "--" ] && shift
+data="${STACKS_SCREENSHOT_DATA:-$(mktemp -d)}"
+"$root/bin/build" >/dev/null
+XDG_DATA_HOME="$data" XDG_CONFIG_HOME="$data/config" QT_QPA_PLATFORM=offscreen \
+  STACKS_SCREENSHOT="$out" STACKS_SCREENSHOT_SIZE="$size" STACKS_SCREENSHOT_KEYS="$keys" \
+  "$root/build/stacks" "$@"
+echo "$out"

@@ -112,7 +112,7 @@ QNetworkRequest KohaClient::networkRequest(const QUrl &url) const {
     QNetworkRequest request(url);
     // An honest, specific user agent: Cloudflare in front of some Koha sites
     // rejects generic library agents.
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("GIFT/%1 (Koha inventory)").arg(GIFT_VERSION));
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("STACKS/%1 (Koha inventory)").arg(STACKS_VERSION));
     request.setRawHeader("Accept", "application/json");
     request.setTransferTimeout(TransferTimeoutMs);
     return request;

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b88d8"/><stop offset="1" stop-color="#0b4f8a"/></linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0aa5aa"/><stop offset="1" stop-color="#025f62"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8692a"/><stop offset="1" stop-color="#9c3f0b"/></linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a46b8"/><stop offset="1" stop-color="#3f2066"/></linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7b8c"/><stop offset="1" stop-color="#36424f"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf3f"/><stop offset="1" stop-color="#f0a400"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <g transform="rotate(-40 128 128)">
+    <rect x="114" y="84" width="28" height="168" rx="12" fill="url(#slate)"/>
+    <rect x="119" y="170" width="7" height="70" rx="3.5" fill="#fff" fill-opacity="0.2"/>
+    <rect x="110" y="196" width="36" height="52" rx="14" fill="url(#slate)"/>
+    <rect x="96" y="14" width="64" height="76" rx="16" fill="url(#blue)"/>
+    <rect x="96" y="14" width="64" height="38" rx="16" fill="url(#shine)"/>
+    <rect x="108" y="27" width="40" height="50" rx="8" fill="none" stroke="#fff" stroke-width="6"/>
+    <rect x="121" y="44" width="14" height="16" rx="3" fill="#fffdf8"/>
+  </g>
+  <g fill="none" stroke="#ca5010" stroke-width="9" stroke-linecap="round">
+    <path d="M150 34a32 32 0 0 1 22 22"/>
+    <path d="M162 12a58 58 0 0 1 40 38"/>
+  </g>
+</svg>

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b88d8"/><stop offset="1" stop-color="#0b4f8a"/></linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0aa5aa"/><stop offset="1" stop-color="#025f62"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8692a"/><stop offset="1" stop-color="#9c3f0b"/></linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a46b8"/><stop offset="1" stop-color="#3f2066"/></linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7b8c"/><stop offset="1" stop-color="#36424f"/></linearGradient>
+    <linearGradient id="green" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2ea043"/><stop offset="1" stop-color="#0b5a1a"/></linearGradient>
+    <linearGradient id="red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e0473a"/><stop offset="1" stop-color="#8f1d12"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf3f"/><stop offset="1" stop-color="#e89a00"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect x="16" y="24" width="168" height="168" rx="24" fill="url(#blue)"/>
+  <rect x="16" y="24" width="168" height="84.0" rx="24" fill="url(#shine)"/>
+  <circle cx="100.0" cy="116.0" r="15.1" fill="#fffdf8"/>
+  <path d="M66.4 82.4a47.0 47.0 0 0 1 67.2 0" fill="none" stroke="#fff" stroke-width="11.8" stroke-linecap="round"/>
+  <path d="M46.2 62.2a75.6 75.6 0 0 1 107.5 0" fill="none" stroke="#fff" stroke-width="11.8" stroke-linecap="round" stroke-opacity="0.85"/>
+  <circle cx="188" cy="188" r="64" fill="#fff"/>
+  <circle cx="188" cy="188" r="56" fill="url(#green)"/>
+  <path d="M160.0 190l19.6 19.6 36.4 -36.4" fill="none" stroke="#fff" stroke-width="14.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

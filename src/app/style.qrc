@@ -1,0 +1,26 @@
+<RCC>
+    <qresource prefix="/qt/qml/StacksStyle">
+        <file alias="BusyIndicator.qml">style/BusyIndicator.qml</file>
+        <file alias="Button.qml">style/Button.qml</file>
+        <file alias="CheckBox.qml">style/CheckBox.qml</file>
+        <file alias="ComboBox.qml">style/ComboBox.qml</file>
+        <file alias="DialogButtonBox.qml">style/DialogButtonBox.qml</file>
+        <file alias="Dialog.qml">style/Dialog.qml</file>
+        <file alias="images/check.svg">style/images/check.svg</file>
+        <file alias="images/chevron-down.svg">style/images/chevron-down.svg</file>
+        <file alias="images/chevron-up.svg">style/images/chevron-up.svg</file>
+        <file alias="ItemDelegate.qml">style/ItemDelegate.qml</file>
+        <file alias="MenuItem.qml">style/MenuItem.qml</file>
+        <file alias="Menu.qml">style/Menu.qml</file>
+        <file alias="MenuSeparator.qml">style/MenuSeparator.qml</file>
+        <file alias="Popup.qml">style/Popup.qml</file>
+        <file alias="ProgressBar.qml">style/ProgressBar.qml</file>
+        <file alias="qmldir">style/qmldir</file>
+        <file alias="ScrollBar.qml">style/ScrollBar.qml</file>
+        <file alias="SpinBox.qml">style/SpinBox.qml</file>
+        <file alias="TextArea.qml">style/TextArea.qml</file>
+        <file alias="TextField.qml">style/TextField.qml</file>
+        <file alias="ToolButton.qml">style/ToolButton.qml</file>
+        <file alias="ToolTip.qml">style/ToolTip.qml</file>
+    </qresource>
+</RCC>

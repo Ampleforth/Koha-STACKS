@@ -1,28 +1,30 @@
 import QtCore
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.impl as Impl
 import QtQuick.Layouts
 import QtQuick.Dialogs
 
 ApplicationWindow {
     id: win
-    width: 1120
-    height: 760
-    minimumWidth: 900
+    width: 1280
+    height: 800
+    minimumWidth: 960
     minimumHeight: 640
     visible: true
-    title: backend.page === "retagger" ? qsTr("Retagger · GIFT")
-         : backend.page === "inventory" ? qsTr("Inventory · GIFT")
-         : backend.page === "shelforder" ? qsTr("Shelf Order · GIFT")
-         : backend.page === "inspector" ? qsTr("Inspector · GIFT")
-         : backend.page === "writer" ? qsTr("Tag Writer · GIFT")
-         : backend.page === "staffcirc" ? qsTr("Staff Circ · GIFT") : qsTr("GIFT")
-    readonly property var colors: backend.themes.find(entry => entry.id === backend.themeId) || backend.themes[0]
+    title: backend.page === "home" ? qsTr("STACKS") : qsTr("%1 · STACKS").arg(win.moduleName(backend.page))
+    font.pixelSize: 14
+
+    // The theme's colours (Settings → Appearance; Match Windows by default),
+    // given to the controls as their palette: STACKS's own controls
+    // (src/app/style) draw themselves like Windows 11's in these colours.
+    readonly property var colors: backend.colors
+    readonly property bool lightTheme: colors.light
     readonly property color backgroundColor: colors.background
     readonly property color surfaceColor: colors.surface
-    readonly property color alternateColor: colors.background
+    readonly property color alternateColor: Qt.tint(colors.surface, Qt.alpha(colors.text, 0.025))
     readonly property color tableHeaderColor: colors.header
-    readonly property color activeColor: Qt.tint(colors.header, Qt.alpha(colors.accent, colors.light ? 0.12 : 0.16))
+    readonly property color activeColor: Qt.tint(colors.surface, Qt.alpha(colors.accent, colors.light ? 0.1 : 0.16))
     readonly property color gridColor: colors.grid
     readonly property color foregroundColor: colors.text
     readonly property color secondaryColor: colors.secondary
@@ -31,21 +33,126 @@ ApplicationWindow {
     readonly property color successColor: colors.fields[2]
     readonly property color warningColor: colors.fields[4]
     readonly property color infoColor: colors.copy
+    readonly property color railColor: colors.rail
     color: backgroundColor
-    palette.window: backgroundColor
-    palette.windowText: foregroundColor
-    palette.base: surfaceColor
+    palette.window: colors.background
+    palette.windowText: colors.text
+    palette.base: colors.surface
     palette.alternateBase: alternateColor
-    palette.button: tableHeaderColor
-    palette.buttonText: foregroundColor
-    palette.text: foregroundColor
-    palette.placeholderText: secondaryColor
-    palette.highlight: selectionColor
+    palette.button: colors.light ? colors.surface : Qt.tint(colors.surface, Qt.alpha(colors.text, 0.06))
+    palette.buttonText: colors.text
+    palette.text: colors.text
+    palette.placeholderText: colors.secondary
+    palette.highlight: colors.accent
     palette.highlightedText: colors.highlightText
+    palette.accent: colors.accent
     palette.mid: colors.outline
-    palette.toolTipBase: tableHeaderColor
-    palette.toolTipText: foregroundColor
-    Overlay.modal: Rectangle { color: "#a014151c" }
+    palette.midlight: colors.grid
+    palette.dark: colors.outline
+    palette.light: colors.surface
+    palette.shadow: "#000000"
+    palette.link: colors.accent
+    palette.toolTipBase: colors.light ? colors.header : Qt.lighter(colors.surface, 1.12)
+    palette.toolTipText: colors.text
+    Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, win.lightTheme ? 0.3 : 0.5) }
+
+    // The start screen's four menus and the modules in each. A module can be
+    // in more than one; the ribbon shows the menu it was opened from.
+    readonly property var categories: [
+        {id: "wand", name: qsTr("Wand"), icon: "qrc:/icons/wand.svg",
+         description: qsTr("Take the wand along the shelves: rewrite older tags, take inventory against Koha, and put the shelves in order."),
+         modules: ["retagger", "inventory", "shelforder"]},
+        {id: "circulation", name: qsTr("Circulation"), icon: "qrc:/icons/circulation.svg",
+         description: qsTr("Check items in and out of Koha with the reader, put barcodes on new tags, and rewrite older tags as items come back."),
+         modules: ["staffcirc", "writer", "retagger"]},
+        {id: "cataloging", name: qsTr("Cataloging"), icon: "qrc:/icons/cataloging.svg",
+         description: qsTr("Print spine labels from Koha, put barcodes on new tags, and see everything on a tag."),
+         modules: ["labels", "writer", "inspector"]},
+        {id: "other", name: qsTr("Other"), icon: "qrc:/icons/other.svg",
+         description: qsTr("See everything on a tag, rewrite older tags, and write new ones."),
+         modules: ["inspector", "retagger", "writer"]}
+    ]
+    readonly property var modules: ({
+        retagger: {name: qsTr("Retagger"), icon: "qrc:/retagger.svg", shortcut: "Alt+1",
+                   description: qsTr("Rewrite older library tags (ITG 16, Tech Logic, 3M, Danish and others) as ISO 28560-2.")},
+        inventory: {name: qsTr("Inventory"), icon: "qrc:/inventory.svg", shortcut: "Alt+2",
+                    description: qsTr("Pull a shelf list from Koha, scan the shelves, and see what's missing and what needs attention.")},
+        shelforder: {name: qsTr("Shelf Order"), icon: "qrc:/shelforder.svg", shortcut: "Alt+3",
+                     description: qsTr("Sweep the wand along the shelves and find the items out of call number order.")},
+        inspector: {name: qsTr("Inspector"), icon: "qrc:/inspector.svg", shortcut: "Alt+4",
+                    description: qsTr("See everything on a tag without changing it: chip, security (AFI), data format, every field and byte.")},
+        writer: {name: qsTr("Tag Writer"), icon: "qrc:/writer.svg", shortcut: "Alt+5",
+                 description: qsTr("Scan an item's barcode and write it to a new tag as ISO 28560-2.")},
+        staffcirc: {name: qsTr("Staff Circ"), icon: "qrc:/staffcirc.svg", shortcut: "Alt+6",
+                    description: qsTr("Check items in and out in Koha with this reader as its RFID pad, through Koha's RFID plugin.")},
+        labels: {name: qsTr("Spine Labels"), icon: "qrc:/spinelabels.svg", shortcut: "Alt+7",
+                 description: qsTr("Scan barcodes, look the items up in Koha, and print their spine labels from your branches' templates.")}
+    })
+    property string category: "wand"
+    // The module open before the start screen, which the rail offers to go
+    // back to.
+    property string lastModule: ""
+    readonly property var currentCategory: categories.find(entry => entry.id === category) || categories[0]
+    // Settings tabs, by name.
+    readonly property var settingsPages: ({reader: 0, koha: 1, inventory: 2, formats: 3, iso: 4, labelPrint: 5,
+                                           labelLookup: 6, titleWords: 7, sound: 8, appearance: 9, about: 10})
+
+    // One settings page in its own popup, by name, as the ribbon opens them.
+    function openSettingsPage(name) {
+        settingsEditor.editOne(settingsPages[name])
+    }
+    function closeSettings() {
+        settingsEditor.close()
+    }
+
+    // All the settings, opened at the page that fits the open module.
+    function openSettings() {
+        settingsEditor.edit(backend.page === "inventory" || backend.page === "shelforder" ? settingsPages.inventory
+                            : backend.page === "labels" ? settingsPages.labelPrint : settingsPages.reader)
+    }
+
+    function moduleName(id) {
+        return modules[id] ? modules[id].name : qsTr("STACKS")
+    }
+
+    // Opens a module, from a menu when one is given; otherwise the ribbon
+    // stays on its menu if the module is there.
+    function openModule(id, fromCategory) {
+        if (backend.phase === "writing" || !modules[id])
+            return
+        if (fromCategory)
+            category = fromCategory
+        else if (currentCategory.modules.indexOf(id) < 0)
+            category = categories.find(entry => entry.modules.indexOf(id) >= 0).id
+        backend.openPage(id)
+    }
+
+    // What a module is busy with, for its card on the start screen.
+    function moduleNote(id) {
+        switch (id) {
+        case "inventory":
+            return inv.state === "ready"
+                ? qsTr("In progress: %1 of %2 expected items found").arg(number(inv.counts.foundExpected)).arg(number(inv.counts.expected)) : ""
+        case "shelforder":
+            return shelf.state === "ready" && (shelf.counts.scans || 0) > 0
+                ? qsTr("In progress: %1 scanned, %2 out of place").arg(number(shelf.counts.scans)).arg(number(shelf.counts.misplaced)) : ""
+        case "writer":
+            return (writer.counts.written || 0) > 0 ? qsTr("This session: %1 written").arg(number(writer.counts.written)) : ""
+        case "staffcirc":
+            return circ.kohaState === "connected" ? qsTr("Koha is using the reader") : ""
+        case "labels":
+            return labelsPage.queueCount > 0 ? qsTr("%Ln barcode(s) waiting to print", "", labelsPage.queueCount) : ""
+        }
+        return ""
+    }
+
+    Connections {
+        target: backend
+        function onPageChanged() {
+            if (backend.page !== "home")
+                win.lastModule = backend.page
+        }
+    }
 
     readonly property var last: backend.lastResult
     readonly property bool hasResult: last.outcome !== undefined
@@ -59,6 +166,7 @@ ApplicationWindow {
     readonly property bool onTool: backend.page !== "home"
     property string dismissedUpdate: ""
     readonly property bool dialogOpen: settingsEditor.opened || helpDialog.opened || pullDialog.opened || manualDialog.opened
+                                       || readerTestDialog.opened || themeEditor.opened
                                        || clearDialog.opened || quitDialog.opened || endDialog.opened || sweepDialog.opened
 
     function outcomeColor(outcome) {
@@ -277,22 +385,27 @@ ApplicationWindow {
             backend.openPage("home")
     }
 
+    property bool quitting: false
     onClosing: function(event) {
         if (backend.phase === "writing") {
             event.accepted = false
             quitDialog.open()
+        } else if (!quitting && (labelsPage.queueCount > 0 || labelsPage.editing)) {
+            event.accepted = false
+            labelsQuitDialog.open()
         }
     }
 
     Shortcut { sequence: "F1"; onActivated: helpDialog.open() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
     Shortcut { sequence: "Alt+Left"; enabled: win.onTool && !win.dialogOpen; onActivated: win.goHome() }
-    Shortcut { sequence: "Alt+1"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("retagger") }
-    Shortcut { sequence: "Alt+2"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inventory") }
-    Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("shelforder") }
-    Shortcut { sequence: "Alt+4"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("inspector") }
-    Shortcut { sequence: "Alt+5"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("writer") }
-    Shortcut { sequence: "Alt+6"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: backend.openPage("staffcirc") }
+    Shortcut { sequence: "Alt+1"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("retagger") }
+    Shortcut { sequence: "Alt+2"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("inventory") }
+    Shortcut { sequence: "Alt+3"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("shelforder") }
+    Shortcut { sequence: "Alt+4"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("inspector") }
+    Shortcut { sequence: "Alt+5"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("writer") }
+    Shortcut { sequence: "Alt+6"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("staffcirc") }
+    Shortcut { sequence: "Alt+7"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("labels") }
     Shortcut { sequence: "Ctrl+B"; enabled: backend.page === "writer" && !win.dialogOpen; onActivated: writerBarcode.forceActiveFocus() }
     readonly property bool circSimulator: backend.simulator && backend.page === "staffcirc"
     Shortcut { sequence: "Ctrl+1"; enabled: win.circSimulator; onActivated: win.simulate("iso") }
@@ -308,8 +421,11 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+5"; enabled: win.writerSimulator; onActivated: win.demoBarcode() }
     Shortcut { sequence: "F5"; enabled: backend.page === "inspector" && !win.dialogOpen; onActivated: backend.readAgain() }
     Shortcut { sequence: "Ctrl+E"; enabled: backend.page === "inspector" && !win.dialogOpen && backend.inspections.length > 0; onActivated: saveInspectionsDialog.open() }
-    Shortcut { sequence: "Ctrl+R"; enabled: win.onTool; onActivated: backend.running ? backend.stop() : backend.start() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: settingsEditor.edit(backend.page === "inventory" || backend.page === "shelforder" ? 2 : 0) }
+    Shortcut { sequence: "Ctrl+R"; enabled: backend.usesReader && !win.dialogOpen; onActivated: backend.running ? backend.stop() : backend.start() }
+    Shortcut {
+        sequence: "Ctrl+,"
+        onActivated: win.openSettings()
+    }
     Shortcut { sequence: "Ctrl+PgDown"; enabled: settingsEditor.opened; onActivated: settingsTabs.currentIndex = (settingsTabs.currentIndex + 1) % settingsTabs.count }
     Shortcut { sequence: "Ctrl+PgUp"; enabled: settingsEditor.opened; onActivated: settingsTabs.currentIndex = (settingsTabs.currentIndex + settingsTabs.count - 1) % settingsTabs.count }
     readonly property bool retagSimulator: backend.simulator && (backend.page === "retagger" || backend.page === "inspector")
@@ -345,163 +461,11 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+B"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: barcodeEntry.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+E"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: exportListDialog.start(inventoryPage.list) }
 
-    component Caption: Label {
-        color: win.secondaryColor
-        wrapMode: Text.Wrap
-    }
-
-    component Heading: Label {
-        font.pixelSize: 22
-        font.bold: true
-    }
-
-    component Panel: Rectangle {
-        color: win.surfaceColor
-        border.color: win.gridColor
-        radius: 4
-    }
-
-    component ActionIcon: ToolButton {
-        id: action
-        property string hint
-        icon.width: 20
-        icon.height: 20
-        implicitWidth: 40
-        implicitHeight: 36
-        ToolTip.visible: hovered
-        ToolTip.text: hint
-        background: Rectangle {
-            anchors.centerIn: parent
-            width: Math.min(parent.width, 38)
-            height: Math.min(parent.height, 38)
-            radius: 3
-            color: action.down ? win.gridColor : action.hovered ? win.activeColor : "transparent"
-            border.color: action.activeFocus ? action.icon.color : "transparent"
-        }
-    }
-
-    component GridDivider: Rectangle {
-        Layout.preferredWidth: 1
-        Layout.fillHeight: true
-        color: win.gridColor
-    }
-
-    component GridRow: Rectangle {
-        property bool heading: false
-        property bool alternate: false
-        color: heading ? win.tableHeaderColor : alternate ? win.alternateColor : win.surfaceColor
-        border.color: win.gridColor
-    }
-
-    component NavigationButton: Button {
-        id: tab
-        property bool outlineOnly: false
-        implicitHeight: 34
-        leftPadding: 15
-        rightPadding: 15
-        contentItem: Label {
-            text: tab.text
-            color: tab.checked ? win.selectionColor : win.secondaryColor
-            font.bold: tab.checked
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-        background: Rectangle {
-            radius: 3
-            color: tab.outlineOnly && tab.checked ? "transparent"
-                   : tab.checked ? win.activeColor : tab.hovered ? win.alternateColor : "transparent"
-            border.color: tab.activeFocus || (tab.outlineOnly && tab.checked) ? win.selectionColor
-                          : tab.checked ? win.gridColor : "transparent"
-        }
-    }
-
-    component PrimaryButton: Button {
-        id: primary
-        leftPadding: 12
-        rightPadding: 12
-        highlighted: true
-        contentItem: Label {
-            text: primary.text
-            color: primary.enabled ? win.foregroundColor : win.secondaryColor
-            font.bold: true
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-        }
-        background: Rectangle {
-            implicitHeight: 34
-            radius: 3
-            color: !primary.enabled ? win.alternateColor
-                : primary.down ? win.gridColor : primary.hovered ? win.activeColor : win.tableHeaderColor
-            border.color: primary.enabled ? win.selectionColor : win.gridColor
-            border.width: primary.activeFocus ? 2 : 1
-        }
-    }
-
-    component FieldOutline: Rectangle {
-        property bool focused: false
-        anchors.fill: parent
-        radius: 2
-        color: "transparent"
-        border.width: focused ? 2 : 1
-        border.color: focused ? win.selectionColor : win.colors.outline
-    }
-
-    component OutlinedTextField: TextField {
-        id: field
-        FieldOutline { focused: field.activeFocus }
-    }
-
-    component OutlinedComboBox: ComboBox {
-        id: field
-        FieldOutline { focused: field.activeFocus }
-    }
-
-    component OutlinedSpinBox: SpinBox {
-        id: field
-        FieldOutline { focused: field.activeFocus }
-    }
-
-    component OutlinedCheckBox: CheckBox {
-        id: field
-        FieldOutline {
-            parent: field.indicator
-            focused: field.activeFocus
-        }
-    }
-
-    component Chip: Rectangle {
-        property alias text: chipLabel.text
-        property color tint: win.selectionColor
-        implicitWidth: chipLabel.implicitWidth + 16
-        implicitHeight: chipLabel.implicitHeight + 6
-        radius: 3
-        color: Qt.alpha(tint, win.colors.light ? 0.12 : 0.16)
-        border.color: Qt.alpha(tint, 0.55)
-        Label {
-            id: chipLabel
-            anchors.centerIn: parent
-            color: parent.tint
-            font.bold: true
-        }
-    }
-
-    component SettingsGroup: Rectangle {
-        id: group
-        default property alias content: groupContent.data
-        property string title
-        Layout.fillWidth: true
-        implicitHeight: groupContent.implicitHeight + 24
-        color: "transparent"
-        radius: 4
-        border.color: win.colors.outline
-        ColumnLayout {
-            id: groupContent
-            anchors.fill: parent
-            anchors.margins: 12
-            spacing: 6
-            Label { text: group.title; font.bold: true; visible: text.length > 0 }
-        }
-    }
+    // Text boxes, drop-downs and check boxes are drawn by the style.
+    component OutlinedTextField: TextField {}
+    component OutlinedComboBox: ComboBox {}
+    component OutlinedSpinBox: SpinBox {}
+    component OutlinedCheckBox: CheckBox {}
 
     component SimulateButton: Button {
         property string kind
@@ -514,10 +478,9 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         modal: true
         closePolicy: Popup.NoAutoClose
-        background: Panel {}
     }
 
-    // The reader's state, at the top of both tools.
+    // The reader's state, at the top of the tools that use it.
     component ReaderStatus: ColumnLayout {
         spacing: 8
         Heading { text: qsTr("Reader") }
@@ -533,7 +496,7 @@ ApplicationWindow {
             Label {
                 Layout.fillWidth: true
                 text: win.readerHeadline()
-                font.bold: true
+                font.weight: Font.DemiBold
                 elide: Text.ElideRight
             }
         }
@@ -552,15 +515,15 @@ ApplicationWindow {
         Layout.fillWidth: true
         Layout.topMargin: 6
         implicitHeight: simulatorContent.implicitHeight + 24
-        radius: 4
-        color: "transparent"
-        border.color: Qt.alpha(win.warningColor, 0.6)
+        radius: 8
+        color: Qt.alpha(win.warningColor, win.lightTheme ? 0.05 : 0.08)
+        border.color: Qt.alpha(win.warningColor, 0.45)
         ColumnLayout {
             id: simulatorContent
             anchors.fill: parent
             anchors.margins: 12
             spacing: 6
-            Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+            Label { text: qsTr("Simulated reader"); font.weight: Font.DemiBold; color: win.warningColor }
             Caption {
                 Layout.fillWidth: true
                 text: qsTr("Fictional tags (Ctrl+1 to Ctrl+9):")
@@ -599,7 +562,7 @@ ApplicationWindow {
         property color tint: win.foregroundColor
         Layout.fillWidth: true
         implicitHeight: groupContent.implicitHeight + 24
-        radius: 4
+        radius: 8
         color: "transparent"
         border.color: win.gridColor
         ColumnLayout {
@@ -612,7 +575,7 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
-                Label { text: group.title; font.bold: true; color: group.tint }
+                Label { text: group.title; font.weight: Font.DemiBold; color: group.tint }
                 Caption {
                     Layout.fillWidth: true
                     text: group.subtitle
@@ -659,54 +622,6 @@ ApplicationWindow {
         }
     }
 
-    // A tool on the start screen.
-    component ToolTile: AbstractButton {
-        id: tile
-        property string iconSource
-        property string description
-        property string note
-        property color noteColor: win.secondaryColor
-        Layout.preferredWidth: 360
-        Layout.preferredHeight: Math.max(170, implicitContentHeight + topPadding + bottomPadding)
-        Layout.fillHeight: true // as tall as the tallest tile in the row
-        padding: 18
-        Accessible.role: Accessible.Button
-        Accessible.name: text
-        Accessible.description: description
-        background: Rectangle {
-            radius: 6
-            color: tile.down ? win.gridColor : tile.hovered ? win.activeColor : win.surfaceColor
-            border.width: tile.activeFocus ? 2 : 1
-            border.color: tile.activeFocus || tile.hovered ? win.selectionColor : win.gridColor
-        }
-        contentItem: ColumnLayout {
-            spacing: 10
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 12
-                Image {
-                    Layout.preferredWidth: 52
-                    Layout.preferredHeight: 52
-                    sourceSize: Qt.size(104, 104)
-                    source: tile.iconSource
-                    fillMode: Image.PreserveAspectFit
-                }
-                Label { Layout.fillWidth: true; text: tile.text; font.pixelSize: 22; font.bold: true; wrapMode: Text.Wrap }
-            }
-            Caption { Layout.fillWidth: true; text: tile.description }
-            Item { Layout.fillHeight: true }
-            Label {
-                Layout.fillWidth: true
-                text: tile.note
-                visible: text.length > 0
-                color: tile.noteColor
-                wrapMode: Text.Wrap
-                maximumLineCount: 3
-                elide: Text.ElideRight
-            }
-        }
-    }
-
     // One fixed-width column of a list row.
     component CellColumn: ColumnLayout {
         property real columnWidth: 100
@@ -718,2873 +633,3679 @@ ApplicationWindow {
         spacing: 2
     }
 
-    ColumnLayout {
-        anchors.fill: parent
-        anchors.margins: 26
-        spacing: 14
+    // ---- The start screen's rail, menus and module cards ---------------------
 
-        Panel {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 56
-            RowLayout {
+    // A choice down the coloured rail, like the left of an Office program's
+    // File page: white text and icon, a lighter band when chosen.
+    component RailButton: AbstractButton {
+        id: railButton
+        Layout.fillWidth: true
+        implicitHeight: 42
+        leftPadding: 22
+        rightPadding: 14
+        icon.width: 20
+        icon.height: 20
+        icon.color: "white"
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        contentItem: RowLayout {
+            spacing: 14
+            Impl.IconImage {
+                Layout.preferredWidth: 20
+                Layout.preferredHeight: 20
+                sourceSize: Qt.size(40, 40)
+                source: railButton.icon.source
+                color: "white"
+                visible: railButton.icon.source.toString().length > 0
+            }
+            Label {
+                Layout.fillWidth: true
+                text: railButton.text
+                color: "white"
+                font.pixelSize: 15
+                font.weight: railButton.checked ? Font.DemiBold : Font.Normal
+                elide: Text.ElideRight
+            }
+        }
+        background: Rectangle {
+            color: railButton.down ? Qt.rgba(1, 1, 1, 0.26)
+                 : railButton.checked ? Qt.rgba(1, 1, 1, 0.2)
+                 : railButton.hovered ? Qt.rgba(1, 1, 1, 0.1) : "transparent"
+            Rectangle {
+                visible: railButton.checked
+                width: 4
+                height: parent.height
+                color: "white"
+            }
+            Rectangle {
+                visible: railButton.visualFocus
                 anchors.fill: parent
-                anchors.leftMargin: win.onTool ? 6 : 14
-                anchors.rightMargin: 12
-                spacing: 7
-                ActionIcon {
-                    objectName: "goHome"
-                    visible: win.onTool
-                    enabled: backend.phase !== "writing"
-                    icon.source: "qrc:/back.svg"
-                    icon.color: win.selectionColor
-                    Accessible.name: qsTr("Back to the start screen")
-                    hint: qsTr("Back to the start screen (Alt+Left)")
-                    onClicked: win.goHome()
-                }
+                anchors.margins: 2
+                color: "transparent"
+                border.width: 2
+                border.color: "white"
+            }
+        }
+    }
+
+    // A module on the start screen: its icon, name, what it does, and what
+    // it's busy with or its shortcut.
+    component ModuleCard: AbstractButton {
+        id: card
+        required property string moduleId
+        readonly property var module: win.modules[moduleId]
+        readonly property string note: win.moduleNote(moduleId)
+        objectName: "open-" + moduleId
+        implicitWidth: 300
+        implicitHeight: Math.max(176, cardContent.implicitHeight + topPadding + bottomPadding)
+        padding: 18
+        text: module.name
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        Accessible.description: module.description
+        background: Rectangle {
+            radius: 8
+            color: card.down ? win.tableHeaderColor : card.hovered ? Qt.tint(win.surfaceColor, Qt.alpha(win.foregroundColor, 0.02)) : win.surfaceColor
+            border.width: card.visualFocus ? 2 : 1
+            border.color: card.visualFocus ? win.foregroundColor : card.hovered ? win.colors.outline : win.gridColor
+        }
+        contentItem: ColumnLayout {
+            id: cardContent
+            spacing: 10
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 14
                 Image {
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
-                    sourceSize: Qt.size(64, 64)
-                    source: backend.page === "retagger" ? "qrc:/retagger.svg"
-                          : backend.page === "inventory" ? "qrc:/inventory.svg"
-                          : backend.page === "shelforder" ? "qrc:/shelforder.svg"
-                          : backend.page === "inspector" ? "qrc:/inspector.svg"
-                          : backend.page === "writer" ? "qrc:/writer.svg"
-                          : backend.page === "staffcirc" ? "qrc:/staffcirc.svg" : "qrc:/gift.svg"
+                    Layout.preferredWidth: 48
+                    Layout.preferredHeight: 48
+                    sourceSize: Qt.size(96, 96)
+                    source: card.module.icon
                     fillMode: Image.PreserveAspectFit
                 }
                 Label {
-                    text: backend.page === "retagger" ? qsTr("Retagger") : backend.page === "inventory" ? qsTr("Inventory")
-                        : backend.page === "shelforder" ? qsTr("Shelf Order")
-                        : backend.page === "inspector" ? qsTr("Inspector")
-                        : backend.page === "writer" ? qsTr("Tag Writer")
-                        : backend.page === "staffcirc" ? qsTr("Staff Circ") : qsTr("GIFT")
-                    font.pixelSize: 24
-                    font.bold: true
+                    Layout.fillWidth: true
+                    text: card.text
+                    font.pixelSize: 18
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
                 }
-                Caption {
-                    visible: backend.page === "home"
-                    Layout.alignment: Qt.AlignBaseline
-                    text: qsTr("GPL Interface For Tags")
-                    wrapMode: Text.NoWrap
+            }
+            Caption { Layout.fillWidth: true; text: card.module.description }
+            Item { Layout.fillHeight: true }
+            Label {
+                Layout.fillWidth: true
+                text: card.note || card.module.shortcut
+                color: card.note ? win.selectionColor : win.secondaryColor
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+        }
+    }
+
+    // ---- The ribbon -------------------------------------------------------------
+
+    // A tab along the top of the ribbon, underlined in the accent when chosen.
+    component RibbonTab: AbstractButton {
+        id: ribbonTab
+        implicitWidth: tabLabel.implicitWidth + 28
+        implicitHeight: 38
+        Accessible.role: Accessible.PageTab
+        Accessible.name: text
+        contentItem: Label {
+            id: tabLabel
+            text: ribbonTab.text
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            color: ribbonTab.checked ? win.selectionColor : win.foregroundColor
+            font.weight: ribbonTab.checked ? Font.DemiBold : Font.Normal
+        }
+        background: Rectangle {
+            radius: 4
+            anchors.fill: parent
+            anchors.topMargin: 4
+            anchors.bottomMargin: 4
+            color: ribbonTab.down ? Qt.alpha(win.foregroundColor, 0.08)
+                 : ribbonTab.hovered ? Qt.alpha(win.foregroundColor, 0.05) : "transparent"
+            Rectangle {
+                visible: ribbonTab.checked
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: -3
+                width: Math.max(16, tabLabel.implicitWidth - 8)
+                height: 3
+                radius: 1.5
+                color: win.selectionColor
+            }
+            Rectangle {
+                visible: ribbonTab.visualFocus
+                anchors.fill: parent
+                radius: 4
+                color: "transparent"
+                border.width: 2
+                border.color: win.foregroundColor
+            }
+        }
+    }
+
+    // A large ribbon button: a colour icon over its name.
+    component RibbonButton: AbstractButton {
+        id: ribbonButton
+        property string hint
+        implicitWidth: Math.max(66, Math.min(96, buttonLabel.implicitWidth + 16))
+        implicitHeight: 74
+        Layout.fillHeight: true
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        ToolTip.visible: hovered && hint.length > 0
+        ToolTip.text: hint
+        contentItem: ColumnLayout {
+            spacing: 4
+            Image {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 4
+                Layout.preferredWidth: 32
+                Layout.preferredHeight: 32
+                sourceSize: Qt.size(64, 64)
+                source: ribbonButton.icon.source
+                fillMode: Image.PreserveAspectFit
+                opacity: ribbonButton.enabled ? 1 : 0.4
+            }
+            Label {
+                id: buttonLabel
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                text: ribbonButton.text
+                font.pixelSize: 12
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignTop
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                lineHeight: 0.9
+                color: ribbonButton.enabled ? win.foregroundColor : win.secondaryColor
+            }
+        }
+        background: Rectangle {
+            radius: 4
+            color: ribbonButton.down ? Qt.alpha(win.foregroundColor, 0.08)
+                 : ribbonButton.checked ? win.activeColor
+                 : ribbonButton.hovered ? Qt.alpha(win.foregroundColor, 0.05) : "transparent"
+            border.color: ribbonButton.checked ? Qt.alpha(win.selectionColor, 0.5) : "transparent"
+            Rectangle {
+                visible: ribbonButton.visualFocus
+                anchors.fill: parent
+                radius: 4
+                color: "transparent"
+                border.width: 2
+                border.color: win.foregroundColor
+            }
+        }
+    }
+
+    // A group of ribbon buttons with its name underneath, as in Office.
+    component RibbonGroup: ColumnLayout {
+        id: ribbonGroup
+        default property alias buttons: groupButtons.data
+        property string title
+        Layout.fillHeight: true
+        Layout.fillWidth: false
+        spacing: 0
+        RowLayout {
+            id: groupButtons
+            Layout.fillHeight: true
+            Layout.leftMargin: 4
+            Layout.rightMargin: 4
+            spacing: 2
+        }
+        Label {
+            Layout.fillWidth: true
+            text: ribbonGroup.title
+            font.pixelSize: 11
+            color: win.secondaryColor
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+        }
+    }
+
+    // A small ribbon button: a colour icon beside its name, stacked three high.
+    component RibbonSmallButton: AbstractButton {
+        id: smallButton
+        property string hint
+        implicitWidth: smallRow.implicitWidth + 12
+        implicitHeight: 24
+        Layout.fillWidth: true
+        Accessible.role: Accessible.Button
+        Accessible.name: text
+        ToolTip.visible: hovered && hint.length > 0
+        ToolTip.delay: 500
+        ToolTip.text: hint
+        contentItem: RowLayout {
+            id: smallRow
+            spacing: 6
+            Image {
+                Layout.preferredWidth: 16
+                Layout.preferredHeight: 16
+                sourceSize: Qt.size(32, 32)
+                source: smallButton.icon.source
+                opacity: smallButton.enabled ? 1 : 0.4
+            }
+            Label {
+                Layout.fillWidth: true
+                text: smallButton.text
+                font.pixelSize: 12
+                color: smallButton.enabled ? win.foregroundColor : win.secondaryColor
+            }
+        }
+        background: Rectangle {
+            radius: 4
+            color: smallButton.down ? Qt.alpha(win.foregroundColor, 0.08)
+                 : smallButton.hovered ? Qt.alpha(win.foregroundColor, 0.05) : "transparent"
+            border.width: smallButton.visualFocus ? 2 : 0
+            border.color: win.foregroundColor
+        }
+    }
+
+    // Small buttons in columns of three, as in Office's ribbon.
+    component RibbonStack: GridLayout {
+        flow: GridLayout.TopToBottom
+        rows: 3
+        rowSpacing: 1
+        columnSpacing: 2
+        Layout.alignment: Qt.AlignTop
+        Layout.topMargin: 1
+    }
+
+    component RibbonSeparator: Rectangle {
+        Layout.preferredWidth: 1
+        Layout.fillHeight: true
+        Layout.topMargin: 6
+        Layout.bottomMargin: 6
+        Layout.leftMargin: 4
+        Layout.rightMargin: 4
+        color: win.gridColor
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        // ---- Start screen rail ----------------------------------------------
+        Rectangle {
+            objectName: "rail"
+            visible: backend.page === "home"
+            Layout.preferredWidth: 236
+            Layout.fillHeight: true
+            color: win.railColor
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.topMargin: 14
+                anchors.bottomMargin: 14
+                spacing: 2
+                RailButton {
+                    objectName: "backToModule"
+                    visible: win.lastModule.length > 0
+                    icon.source: "qrc:/icons/back.svg"
+                    text: qsTr("Back to %1").arg(win.moduleName(win.lastModule))
+                    onClicked: win.openModule(win.lastModule)
                 }
-                Item { Layout.fillWidth: true }
-                Chip {
-                    visible: backend.page === "inspector" || backend.page === "shelforder"
-                    tint: win.infoColor
-                    text: qsTr("Read only")
+                RowLayout {
+                    Layout.leftMargin: 20
+                    Layout.topMargin: 10
+                    Layout.bottomMargin: 18
+                    spacing: 10
+                    Rectangle {
+                        Layout.preferredWidth: 44
+                        Layout.preferredHeight: 44
+                        radius: 8
+                        color: "white"
+                        Image {
+                            anchors.centerIn: parent
+                            width: 36
+                            height: 36
+                            sourceSize: Qt.size(72, 72)
+                            source: "qrc:/stacks.svg"
+                        }
+                    }
+                    Label {
+                        text: qsTr("STACKS")
+                        color: "white"
+                        font.pixelSize: 24
+                        font.weight: Font.DemiBold
+                    }
                 }
-                Chip {
-                    objectName: "modeChip"
-                    visible: backend.page === "retagger" || backend.page === "writer"
-                    readonly property bool writing: backend.page === "writer" || backend.writeTags
-                    tint: writing ? win.successColor : win.infoColor
-                    text: writing ? qsTr("Writing ISO tags") : qsTr("Read only")
+                Repeater {
+                    model: win.categories
+                    delegate: RailButton {
+                        required property var modelData
+                        objectName: "category-" + modelData.id
+                        icon.source: modelData.icon
+                        text: modelData.name
+                        checked: win.category === modelData.id
+                        onClicked: win.category = modelData.id
+                    }
                 }
-                Chip {
-                    objectName: "circRetagChip"
-                    visible: backend.page === "staffcirc" && backend.settings.circRetag === true
-                    tint: win.successColor
-                    text: qsTr("Rewriting older tags")
+                Item { Layout.fillHeight: true }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
+                    Layout.bottomMargin: 6
+                    Layout.preferredHeight: 1
+                    color: Qt.rgba(1, 1, 1, 0.3)
                 }
-                Chip {
-                    visible: backend.simulator
-                    tint: win.warningColor
-                    text: qsTr("Simulated reader")
+                RailButton {
+                    objectName: "railSettings"
+                    icon.source: "qrc:/icons/gear.svg"
+                    text: qsTr("Settings")
+                    onClicked: settingsEditor.edit(win.settingsPages.reader)
                 }
-                Item { Layout.preferredWidth: 6 }
-                ActionIcon {
-                    objectName: "openSettings"
-                    icon.source: "qrc:/gear.svg"
-                    icon.color: win.selectionColor
-                    Accessible.name: qsTr("Settings")
-                    hint: qsTr("Settings")
-                    onClicked: settingsEditor.edit(backend.page === "inventory" || backend.page === "shelforder" ? 2 : 0)
-                }
-                ActionIcon {
-                    objectName: "openHelp"
-                    icon.source: "qrc:/help.svg"
-                    icon.color: win.selectionColor
-                    Accessible.name: qsTr("Help")
-                    hint: qsTr("Help")
+                RailButton {
+                    icon.source: "qrc:/icons/help.svg"
+                    text: qsTr("Help")
                     onClicked: helpDialog.open()
                 }
-            }
-        }
-
-        Panel {
-            objectName: "releaseNotice"
-            visible: updates.latestVersion.length > 0 && updates.latestVersion !== win.dismissedUpdate
-            Layout.fillWidth: true
-            implicitHeight: releaseNoticeContent.implicitHeight + 16
-            RowLayout {
-                id: releaseNoticeContent
-                anchors.fill: parent
-                anchors.margins: 8
-                Label {
-                    Layout.fillWidth: true
-                    text: qsTr("GIFT %1 is available.").arg(updates.latestVersion)
-                }
-                PrimaryButton {
-                    text: qsTr("View release")
-                    onClicked: Qt.openUrlExternally(updates.releaseUrl)
-                }
-                Button {
-                    objectName: "dismissReleaseNotice"
-                    text: qsTr("Dismiss")
-                    onClicked: win.dismissedUpdate = updates.latestVersion
+                RailButton {
+                    icon.source: "qrc:/icons/info.svg"
+                    text: qsTr("About")
+                    onClicked: settingsEditor.edit(win.settingsPages.about)
                 }
             }
         }
 
-        StackLayout {
+        ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : backend.page === "inspector" ? 3
-                        : backend.page === "shelforder" ? 4 : backend.page === "writer" ? 5
-                        : backend.page === "staffcirc" ? 6 : 0
+            spacing: 0
 
-            // ---- Start screen -------------------------------------------------
-            Item {
-                objectName: "homePage"
+            // ---- Ribbon ---------------------------------------------------------
+            Rectangle {
+                objectName: "ribbon"
+                visible: win.onTool
+                Layout.fillWidth: true
+                implicitHeight: ribbonContent.implicitHeight + 8
+                color: win.backgroundColor
                 ColumnLayout {
-                    id: homeColumn
-                    anchors.centerIn: parent
-                    width: Math.min(parent.width, 1000)
-                    spacing: 18
-                    readonly property real tileWidth: Math.min(310, (width - 44) / 3)
-                    Heading {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("Choose a tool")
-                    }
-                    GridLayout {
-                        Layout.alignment: Qt.AlignHCenter
-                        columns: 3
-                        columnSpacing: 22
-                        rowSpacing: 22
-                        ToolTile {
-                            objectName: "openRetagger"
-                            Layout.preferredWidth: homeColumn.tileWidth
-                            text: qsTr("Retagger")
-                            iconSource: "qrc:/retagger.svg"
-                            description: qsTr("Rewrite older library tags (ITG 16, Tech Logic, 3M, Danish and others) as ISO 28560-2.")
-                            note: qsTr("Alt+1")
-                            onClicked: backend.openPage("retagger")
-                        }
-                        ToolTile {
-                            objectName: "openInventory"
-                            Layout.preferredWidth: homeColumn.tileWidth
-                            text: qsTr("Inventory")
-                            iconSource: "qrc:/inventory.svg"
-                            description: qsTr("Pull a shelf list from Koha, scan the shelves, and see what's missing and what needs attention.")
-                            note: win.inv.state === "ready"
-                                ? qsTr("In progress: %1 of %2 expected items found").arg(win.number(win.inv.counts.foundExpected)).arg(win.number(win.inv.counts.expected))
-                                : qsTr("Alt+2")
-                            noteColor: win.inv.state === "ready" ? win.selectionColor : win.secondaryColor
-                            onClicked: backend.openPage("inventory")
-                        }
-                        ToolTile {
-                            objectName: "openShelfOrder"
-                            Layout.preferredWidth: homeColumn.tileWidth
-                            text: qsTr("Shelf Order")
-                            iconSource: "qrc:/shelforder.svg"
-                            description: qsTr("Sweep the wand along the shelves and find the items out of call number order.")
-                            note: win.shelf.state === "ready" && (win.shelf.counts.scans || 0) > 0
-                                ? qsTr("In progress: %1 scanned, %2 out of place").arg(win.number(win.shelf.counts.scans)).arg(win.number(win.shelf.counts.misplaced))
-                                : qsTr("Alt+3")
-                            noteColor: win.shelf.state === "ready" && (win.shelf.counts.scans || 0) > 0 ? win.selectionColor : win.secondaryColor
-                            onClicked: backend.openPage("shelforder")
-                        }
-                        ToolTile {
-                            objectName: "openInspector"
-                            Layout.preferredWidth: homeColumn.tileWidth
-                            text: qsTr("Inspector")
-                            iconSource: "qrc:/inspector.svg"
-                            description: qsTr("See everything on a tag without changing it: chip, security (AFI), data format, every field and byte.")
-                            note: qsTr("Alt+4")
-                            onClicked: backend.openPage("inspector")
-                        }
-                        ToolTile {
-                            objectName: "openWriter"
-                            Layout.preferredWidth: homeColumn.tileWidth
-                            text: qsTr("Tag Writer")
-                            iconSource: "qrc:/writer.svg"
-                            description: qsTr("Scan an item's barcode and write it to a new tag as ISO 28560-2.")
-                            note: (win.writer.counts.written || 0) > 0
-                                ? qsTr("This session: %1 written").arg(win.number(win.writer.counts.written))
-                                : qsTr("Alt+5")
-                            noteColor: (win.writer.counts.written || 0) > 0 ? win.selectionColor : win.secondaryColor
-                            onClicked: backend.openPage("writer")
-                        }
-                        ToolTile {
-                            objectName: "openStaffCirc"
-                            Layout.preferredWidth: homeColumn.tileWidth
-                            text: qsTr("Staff Circ")
-                            iconSource: "qrc:/staffcirc.svg"
-                            description: qsTr("Check items in and out in Koha with this reader as its RFID pad, through Koha's RFID plugin.")
-                            note: win.circ.kohaState === "connected" ? qsTr("Koha is using the reader") : qsTr("Alt+6")
-                            noteColor: win.circ.kohaState === "connected" ? win.successColor : win.secondaryColor
-                            onClicked: backend.openPage("staffcirc")
-                        }
-                    }
-                    Caption {
+                    id: ribbonContent
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    anchors.topMargin: 4
+                    spacing: 2
+                    RowLayout {
                         Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        text: qsTr("Reader: %1. It connects when a tool opens, and is free for other programs while this screen is showing.").arg(win.readerSummary())
-                    }
-                }
-            }
-
-            // ---- Retagger -----------------------------------------------------
-            RowLayout {
-                spacing: 18
-
-                Panel {
-                    Layout.preferredWidth: 360
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-
-                        ReaderStatus { Layout.fillWidth: true }
-
-                        Rectangle {
-                            id: statusCard
-                            objectName: "statusCard"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: card.implicitHeight + 32
-                            radius: 4
-                            readonly property bool showResult: win.hasResult && backend.phase === "idle"
-                            readonly property color tint: showResult && win.tagPresent ? win.outcomeColor(win.last.outcome) : win.gridColor
-                            color: showResult && win.tagPresent ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
-                            border.color: tint
-                            border.width: showResult && win.tagPresent ? 2 : 1
-                            ColumnLayout {
-                                id: card
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 16
-                                spacing: 6
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    BusyIndicator {
-                                        visible: backend.phase !== "idle"
-                                        running: visible
-                                        Layout.preferredWidth: 28
-                                        Layout.preferredHeight: 28
-                                    }
-                                    Label {
-                                        objectName: "cardHeadline"
-                                        Layout.fillWidth: true
-                                        text: win.cardHeadline()
-                                        font.pixelSize: 19
-                                        font.bold: true
-                                        wrapMode: Text.Wrap
-                                        color: statusCard.showResult && win.tagPresent ? statusCard.tint : win.foregroundColor
-                                    }
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: !win.hasResult
-                                    text: backend.writeTags
-                                        ? qsTr("Older tags (ITG 16, Tech Logic, 3M, Danish, plain text) are rewritten as ISO 28560-2. A chime plays when the tag is done.")
-                                        : qsTr("Read-only mode: tags are read and checked, but nothing is written.")
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: win.hasResult && !win.tagPresent && backend.phase === "idle"
-                                    text: qsTr("Last item")
-                                }
-                                Label {
-                                    objectName: "cardItemId"
-                                    Layout.fillWidth: true
-                                    visible: win.hasResult
-                                    text: win.last.itemId || qsTr("No item ID")
-                                    font.pixelSize: 26
-                                    font.bold: true
-                                    font.family: "monospace"
-                                    elide: Text.ElideRight
-                                }
-                                Flow {
-                                    Layout.fillWidth: true
-                                    visible: win.hasResult
-                                    spacing: 6
-                                    Chip {
-                                        text: win.last.fromName || ""
-                                        tint: win.formatColor(win.last.from)
-                                    }
-                                    Label {
-                                        visible: win.last.outcome === "converted"
-                                        text: "→"
-                                        color: win.secondaryColor
-                                        topPadding: 2
-                                    }
-                                    Chip {
-                                        visible: win.last.outcome === "converted"
-                                        text: qsTr("ISO 28560-2")
-                                        tint: win.selectionColor
-                                    }
-                                    Chip {
-                                        visible: win.last.outcome !== "converted"
-                                        text: win.outcomeLabel(win.last.outcome)
-                                        tint: win.outcomeColor(win.last.outcome)
-                                    }
-                                }
-                                Label {
-                                    objectName: "cardMessage"
-                                    Layout.fillWidth: true
-                                    visible: win.hasResult
-                                    text: win.last.message || ""
-                                    wrapMode: Text.Wrap
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: win.hasResult
-                                    text: qsTr("UID %1").arg(win.last.uid || "")
-                                    font.family: "monospace"
-                                }
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            OutlinedCheckBox {
-                                objectName: "writeTags"
-                                Layout.fillWidth: true
-                                text: qsTr("Write ISO data to tags")
-                                checked: backend.writeTags
-                                onToggled: backend.setWriteTags(checked)
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Turn this off to read tags and see what would be written without changing them.")
-                            }
-                            Button {
-                                objectName: "toggleReading"
-                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
-                                onClicked: backend.running ? backend.stop() : backend.start()
-                            }
-                        }
-
-                        TagSimulator { objectName: "simulatorPanel" }
-                    }
-                }
-
-                Panel {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Heading { text: qsTr("Session") }
-                            Item { Layout.fillWidth: true }
-                            Repeater {
-                                model: [
-                                    {key: "converted", label: qsTr("Converted")},
-                                    {key: "already", label: qsTr("Already ISO")},
-                                    {key: "readonly", label: qsTr("Read only")},
-                                    {key: "skipped", label: qsTr("Skipped")},
-                                    {key: "failed", label: qsTr("Failed")}
-                                ]
-                                delegate: Chip {
-                                    required property var modelData
-                                    objectName: "count-" + modelData.key
-                                    visible: modelData.key !== "readonly" || backend.counts.readonly > 0
-                                    tint: win.outcomeColor(modelData.key)
-                                    text: modelData.label + "  " + (backend.counts[modelData.key] || 0)
-                                }
-                            }
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            text: qsTr("Every result is also saved to retag-log.csv in the data folder.")
-                            ToolTip.visible: logHover.hovered
-                            ToolTip.text: backend.logFile
-                            HoverHandler { id: logHover }
-                        }
-
-                        ListView {
-                            id: resultList
-                            objectName: "resultList"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            model: backend.results
-                            readonly property real formatWidth: 130
-                            readonly property real resultWidth: Math.max(220, (width - 12) * 0.46)
-                            ScrollBar.vertical: ScrollBar {}
-                            headerPositioning: ListView.OverlayHeader
-                            header: GridRow {
-                                z: 2
-                                heading: true
-                                width: resultList.width - 12
-                                implicitHeight: 36
-                                visible: resultList.count > 0
-                                height: visible ? implicitHeight : 0
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
-                                    Label {
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.leftMargin: 12
-                                        text: qsTr("Item")
-                                        color: win.secondaryColor
-                                        font.bold: true
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: resultList.formatWidth
-                                        Label { text: qsTr("Was"); color: win.secondaryColor; font.bold: true }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: resultList.resultWidth
-                                        Label { text: qsTr("Result"); color: win.secondaryColor; font.bold: true }
-                                    }
-                                }
-                            }
-                            delegate: GridRow {
-                                id: row
-                                required property var modelData
-                                required property int index
-                                alternate: index % 2 !== 0
-                                width: ListView.view.width - 12
-                                height: Math.max(56, Math.max(itemColumn.implicitHeight, resultColumn.implicitHeight) + 16)
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
-                                    ColumnLayout {
-                                        id: itemColumn
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.leftMargin: 12
-                                        Layout.rightMargin: 12
-                                        spacing: 2
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: row.modelData.itemId || qsTr("No item ID")
-                                            font.bold: true
-                                            font.family: "monospace"
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: qsTr("%1 · UID %2").arg(win.timeOf(row.modelData.time)).arg(row.modelData.uid)
-                                            elide: Text.ElideRight
-                                            wrapMode: Text.NoWrap
-                                        }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: resultList.formatWidth
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: row.modelData.fromName
-                                            color: win.formatColor(row.modelData.from)
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        id: resultColumn
-                                        columnWidth: resultList.resultWidth
-                                        Label {
-                                            text: win.outcomeLabel(row.modelData.outcome)
-                                            color: win.outcomeColor(row.modelData.outcome)
-                                            font.bold: true
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: row.modelData.message
-                                            maximumLineCount: 3
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                }
-                            }
-                            Caption {
-                                anchors.centerIn: parent
-                                width: Math.min(parent.width - 40, 360)
+                        spacing: 2
+                        // Like Office's File tab: back to the start screen.
+                        AbstractButton {
+                            id: menuTab
+                            objectName: "goHome"
+                            enabled: backend.phase !== "writing"
+                            implicitWidth: menuLabel.implicitWidth + 28
+                            implicitHeight: 30
+                            Layout.rightMargin: 6
+                            Accessible.role: Accessible.Button
+                            Accessible.name: qsTr("Main menu")
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Back to the main menu (Alt+Left)")
+                            onClicked: win.goHome()
+                            contentItem: Label {
+                                id: menuLabel
+                                text: qsTr("Menu")
+                                color: "white"
                                 horizontalAlignment: Text.AlignHCenter
-                                visible: resultList.count === 0
-                                text: qsTr("Each tag you place on the reader is listed here with what it was and what Retagger did.")
+                                verticalAlignment: Text.AlignVCenter
                             }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Button {
-                                objectName: "saveResults"
-                                text: qsTr("Save results…")
-                                enabled: resultList.count > 0
-                                onClicked: saveResultsDialog.open()
-                            }
-                            Button {
-                                text: qsTr("Clear")
-                                enabled: resultList.count > 0
-                                onClicked: clearDialog.open()
-                            }
-                            Caption {
-                                Layout.fillWidth: true
-                                text: backend.status
-                                elide: Text.ElideRight
-                                wrapMode: Text.NoWrap
-                            }
-                            Button {
-                                text: qsTr("Open data folder")
-                                onClicked: backend.openDataFolder()
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---- Inventory ----------------------------------------------------
-            RowLayout {
-                id: inventoryPage
-                objectName: "inventoryPage"
-                property string list: "missing"
-                readonly property var model: list === "problems" ? win.inv.problems
-                                           : list === "unknown" ? win.inv.unknown
-                                           : list === "found" ? win.inv.found : win.inv.missing
-                spacing: 18
-
-                Panel {
-                    Layout.preferredWidth: 360
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-
-                        ReaderStatus { Layout.fillWidth: true }
-
-                        Rectangle {
-                            id: scanCard
-                            objectName: "scanCard"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: scanContent.implicitHeight + 32
-                            radius: 4
-                            readonly property var scan: win.inv.lastScan
-                            readonly property bool showScan: win.inv.state === "ready" && scan.list !== undefined
-                            readonly property color tint: showScan ? win.listColor(scan.list) : win.gridColor
-                            color: showScan ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
-                            border.color: tint
-                            border.width: showScan ? 2 : 1
-                            ColumnLayout {
-                                id: scanContent
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 16
-                                spacing: 6
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    BusyIndicator {
-                                        visible: backend.phase !== "idle"
-                                        running: visible
-                                        Layout.preferredWidth: 28
-                                        Layout.preferredHeight: 28
-                                    }
-                                    Label {
-                                        objectName: "scanHeadline"
-                                        Layout.fillWidth: true
-                                        text: win.scanHeadline()
-                                        font.pixelSize: 19
-                                        font.bold: true
-                                        wrapMode: Text.Wrap
-                                        color: scanCard.showScan ? scanCard.tint : win.foregroundColor
-                                    }
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: !scanCard.showScan
-                                    text: win.inv.state === "ready"
-                                        ? qsTr("Hold the wand over each item's tag, or type or scan its barcode below. Items on the list tick; problem items buzz.")
-                                        : qsTr("Pull a report from Koha for the shelves you're checking, then scan them.")
-                                }
-                                Label {
-                                    objectName: "scanBarcode"
-                                    Layout.fillWidth: true
-                                    visible: scanCard.showScan && !!scanCard.scan.barcode
-                                    text: scanCard.scan.barcode || ""
-                                    font.pixelSize: 24
-                                    font.bold: true
-                                    font.family: "monospace"
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    visible: scanCard.showScan && scanCard.scan.list !== "failed"
-                                    text: scanCard.scan.title || ""
-                                    font.bold: true
-                                    wrapMode: Text.Wrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: text.length > 0 && scanCard.showScan
-                                    text: [scanCard.scan.author, scanCard.scan.callNumber, scanCard.scan.location].filter(part => !!part).join(" · ")
-                                    elide: Text.ElideRight
-                                    wrapMode: Text.NoWrap
-                                }
-                                Label {
-                                    objectName: "scanStatus"
-                                    Layout.fillWidth: true
-                                    visible: scanCard.showScan && scanCard.scan.list !== "found"
-                                    text: scanCard.scan.status || ""
-                                    color: scanCard.tint
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            enabled: win.inv.state === "ready"
-                            OutlinedTextField {
-                                id: barcodeEntry
-                                objectName: "barcodeEntry"
-                                Layout.fillWidth: true
-                                placeholderText: qsTr("Barcode (Ctrl+B)")
-                                Accessible.name: qsTr("Barcode")
-                                onAccepted: {
-                                    win.inv.addBarcode(text)
-                                    clear()
-                                }
-                            }
-                            Button {
-                                text: qsTr("Add")
-                                enabled: barcodeEntry.text.trim().length > 0
-                                onClicked: barcodeEntry.accepted()
-                            }
-                        }
-
-                        Item { Layout.fillHeight: true }
-
-                        Button {
-                            Layout.alignment: Qt.AlignRight
-                            enabled: win.inv.state === "ready"
-                            text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
-                            onClicked: backend.running ? backend.stop() : backend.start()
-                        }
-
-                        Rectangle {
-                            objectName: "scanSimulatorPanel"
-                            visible: backend.simulator && win.inv.state === "ready"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: scanSimulatorContent.implicitHeight + 24
-                            radius: 4
-                            color: "transparent"
-                            border.color: Qt.alpha(win.warningColor, 0.6)
-                            ColumnLayout {
-                                id: scanSimulatorContent
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 6
-                                Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Fictional items (Ctrl+1 to Ctrl+5):")
-                                }
-                                GridLayout {
-                                    Layout.fillWidth: true
-                                    columns: 2
-                                    columnSpacing: 6
-                                    rowSpacing: 6
-                                    SimulateButton { scan: true; kind: "shelf"; text: qsTr("On the list") }
-                                    SimulateButton { scan: true; kind: "problem"; text: qsTr("Problem item") }
-                                    SimulateButton { scan: true; kind: "unknown"; text: qsTr("Not in report") }
-                                    SimulateButton { scan: true; kind: "unreadable"; text: qsTr("Blank tag") }
-                                    SimulateButton { scan: true; kind: "security"; text: qsTr("Security off") }
-                                }
-                                Button {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Take the tags away (Ctrl+0)")
-                                    enabled: win.tagPresent
-                                    onClicked: win.simulate("clear")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Panel {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-
-                    // No report yet.
-                    ColumnLayout {
-                        anchors.centerIn: parent
-                        width: Math.min(parent.width - 60, 460)
-                        visible: win.inv.state === "empty"
-                        spacing: 12
-                        Image {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.preferredWidth: 72
-                            Layout.preferredHeight: 72
-                            sourceSize: Qt.size(144, 144)
-                            source: "qrc:/inventory.svg"
-                        }
-                        Heading {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("No inventory in progress")
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            text: win.inv.kohaConfigured
-                                ? qsTr("Choose the library and shelving location you're checking. GIFT pulls those items from Koha once, then checks every scan against that list without asking Koha again.")
-                                : qsTr("GIFT needs a Koha API key to pull the list of items. Add it in Settings → Koha.")
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            visible: text.length > 0
-                            text: win.inv.message
-                            wrapMode: Text.Wrap
-                            color: win.warningColor
-                        }
-                        PrimaryButton {
-                            objectName: "newInventory"
-                            Layout.alignment: Qt.AlignHCenter
-                            text: win.inv.kohaConfigured ? qsTr("New inventory…") : qsTr("Set up Koha…")
-                            onClicked: win.inv.kohaConfigured ? pullDialog.start(win.inv) : settingsEditor.edit(1)
-                        }
-                    }
-
-                    // Pulling.
-                    ColumnLayout {
-                        anchors.centerIn: parent
-                        width: Math.min(parent.width - 60, 460)
-                        visible: win.inv.state === "pulling"
-                        spacing: 12
-                        Heading {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("Pulling the report from Koha…")
-                        }
-                        ProgressBar {
-                            Layout.fillWidth: true
-                            from: 0
-                            to: Math.max(1, win.inv.pullTotal)
-                            value: win.inv.pullDone
-                            indeterminate: win.inv.pullTotal === 0
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            text: win.inv.pullTotal > 0
-                                ? qsTr("%1 of %2 items. Large reports take a few minutes: Koha is asked in small steps so it isn't overloaded.").arg(win.number(win.inv.pullDone)).arg(win.number(win.inv.pullTotal))
-                                : qsTr("Asking Koha…")
-                        }
-                        Button {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("Cancel")
-                            onClicked: win.inv.cancelPull()
-                        }
-                    }
-
-                    // The lists.
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-                        visible: win.inv.state === "ready"
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Heading { text: qsTr("Inventory") }
-                            Item { Layout.fillWidth: true }
-                            Button {
-                                text: qsTr("New inventory…")
-                                enabled: win.inv.kohaConfigured
-                                onClicked: pullDialog.start(win.inv)
-                            }
-                            Button {
-                                objectName: "endInventory"
-                                text: qsTr("End inventory…")
-                                onClicked: endDialog.open()
-                            }
-                        }
-                        Caption {
-                            objectName: "inventoryScope"
-                            Layout.fillWidth: true
-                            text: (win.inv.scope.description || "") + (win.inv.scope.pulledAt
-                                  ? qsTr(" · pulled %1").arg(new Date(win.inv.scope.pulledAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : "")
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
-                        }
-                        ProgressBar {
-                            Layout.fillWidth: true
-                            from: 0
-                            to: Math.max(1, win.inv.counts.expected || 0)
-                            value: win.inv.counts.foundExpected || 0
-                        }
-                        Label {
-                            objectName: "inventoryProgress"
-                            Layout.fillWidth: true
-                            text: qsTr("%1 of %2 expected items found").arg(win.number(win.inv.counts.foundExpected)).arg(win.number(win.inv.counts.expected))
-                                  + ((win.inv.counts.away || 0) > 0
-                                     ? qsTr(" · %1 more aren't expected on the shelf (checked out, lost, withdrawn or elsewhere)").arg(win.number(win.inv.counts.away)) : "")
-                            wrapMode: Text.Wrap
-                        }
-                        RowLayout {
-                            objectName: "lastSeenStatus"
-                            Layout.fillWidth: true
-                            visible: !!win.inv.lastSeen.enabled
-                            spacing: 8
-                            readonly property var seen: win.inv.lastSeen
-                            BusyIndicator {
-                                visible: !!parent.seen.working
-                                running: visible
-                                Layout.preferredWidth: 20
-                                Layout.preferredHeight: 20
-                            }
-                            Caption {
-                                objectName: "lastSeenText"
-                                Layout.fillWidth: true
-                                text: parent.seen.problem
-                                    ? qsTr("Last seen updates stopped: %1").arg(parent.seen.problem)
-                                    : qsTr("Last seen in Koha: %1 updated").arg(win.number(parent.seen.updated))
-                                      + ((parent.seen.waiting || 0) > 0 ? qsTr(" · %1 waiting").arg(win.number(parent.seen.waiting)) : "")
-                                      + ((parent.seen.skipped || 0) > 0 ? qsTr(" · %1 skipped (see the scanned report)").arg(win.number(parent.seen.skipped)) : "")
-                                color: parent.seen.problem ? win.dangerColor : win.secondaryColor
-                                wrapMode: Text.Wrap
-                            }
-                            Button {
-                                visible: !!parent.seen.problem
-                                text: qsTr("Try again")
-                                onClicked: win.inv.retryLastSeen()
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-                            Flow {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                Repeater {
-                                    model: ["missing", "problems", "unknown", "found"]
-                                    delegate: NavigationButton {
-                                        required property string modelData
-                                        objectName: "list-" + modelData
-                                        readonly property var listModel: modelData === "problems" ? win.inv.problems
-                                                                       : modelData === "unknown" ? win.inv.unknown
-                                                                       : modelData === "found" ? win.inv.found : win.inv.missing
-                                        text: win.listLabel(modelData) + "  " + win.number(listModel.total)
-                                        checked: inventoryPage.list === modelData
-                                        onClicked: inventoryPage.list = modelData
-                                    }
-                                }
-                            }
-                            OutlinedTextField {
-                                id: listFilter
-                                objectName: "listFilter"
-                                Layout.alignment: Qt.AlignTop
-                                Layout.preferredWidth: 160
-                                placeholderText: qsTr("Filter (Ctrl+F)")
-                                Accessible.name: qsTr("Filter the lists")
-                                text: win.inv.search
-                                onTextEdited: win.inv.search = text
-                            }
-                        }
-
-                        ListView {
-                            id: inventoryList
-                            objectName: "inventoryList"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            model: inventoryPage.model
-                            readonly property real callWidth: Math.max(110, Math.min(200, (width - 12) * 0.26))
-                            readonly property real statusWidth: Math.max(130, Math.min(320, (width - 12) * 0.32))
-                            ScrollBar.vertical: ScrollBar {}
-                            headerPositioning: ListView.OverlayHeader
-                            header: GridRow {
-                                z: 2
-                                heading: true
-                                width: inventoryList.width - 12
-                                implicitHeight: 36
-                                visible: inventoryList.count > 0
-                                height: visible ? implicitHeight : 0
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
-                                    Label {
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.leftMargin: 12
-                                        text: qsTr("Item")
-                                        color: win.secondaryColor
-                                        font.bold: true
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: inventoryList.callWidth
-                                        Label { text: qsTr("Call number"); color: win.secondaryColor; font.bold: true }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: inventoryList.statusWidth
-                                        Label {
-                                            text: inventoryPage.list === "missing" ? qsTr("Last seen") : qsTr("Status")
-                                            color: win.secondaryColor
-                                            font.bold: true
-                                        }
-                                    }
-                                }
-                            }
-                            delegate: GridRow {
-                                id: entry
-                                required property int index
-                                required property string barcode
-                                required property string title
-                                required property string author
-                                required property string callNumber
-                                required property string location
-                                required property string status
-                                required property string time
-                                alternate: index % 2 !== 0
-                                width: ListView.view.width - 12
-                                height: Math.max(56, Math.max(entryItem.implicitHeight, entryStatus.implicitHeight) + 16)
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
-                                    ColumnLayout {
-                                        id: entryItem
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.leftMargin: 12
-                                        Layout.rightMargin: 12
-                                        spacing: 2
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: entry.title
-                                            font.bold: true
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: [entry.barcode, entry.author].filter(part => !!part).join(" · ")
-                                            elide: Text.ElideRight
-                                            wrapMode: Text.NoWrap
-                                        }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: inventoryList.callWidth
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: entry.callNumber
-                                            font.family: "monospace"
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: entry.location
-                                            elide: Text.ElideRight
-                                            wrapMode: Text.NoWrap
-                                        }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        id: entryStatus
-                                        columnWidth: inventoryList.statusWidth
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: entry.status
-                                            color: win.listColor(inventoryPage.list)
-                                            font.bold: inventoryPage.list !== "missing"
-                                            wrapMode: Text.Wrap
-                                            maximumLineCount: 3
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            visible: entry.time.length > 0
-                                            text: qsTr("Scanned %1").arg(win.timeOf(entry.time))
-                                        }
-                                    }
-                                }
-                            }
-                            Caption {
-                                anchors.centerIn: parent
-                                width: Math.min(parent.width - 40, 380)
-                                horizontalAlignment: Text.AlignHCenter
-                                visible: inventoryList.count === 0
-                                text: inventoryPage.model.total > 0 ? qsTr("Nothing here matches the filter.")
-                                    : inventoryPage.list === "missing" ? qsTr("Every item expected on these shelves has been found.")
-                                    : inventoryPage.list === "problems" ? qsTr("No problem items so far. Scanned items whose Koha status needs attention are listed here.")
-                                    : inventoryPage.list === "unknown" ? qsTr("Every item scanned so far is in the report.")
-                                    : qsTr("Items you scan that are in the report and in order are listed here.")
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Button {
-                                objectName: "exportList"
-                                text: qsTr("Export %1…").arg(win.listLabel(inventoryPage.list).toLowerCase())
-                                onClicked: exportListDialog.start(inventoryPage.list)
-                            }
-                            Button {
-                                objectName: "exportAll"
-                                text: qsTr("Save reports…")
-                                onClicked: exportAllDialog.start(false)
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Missing, problems and every scan, as three CSV files in a folder you choose")
-                            }
-                            Caption {
-                                objectName: "inventoryMessage"
-                                Layout.fillWidth: true
-                                text: win.inv.message
-                                elide: Text.ElideMiddle
-                                wrapMode: Text.NoWrap
-                                ToolTip.visible: messageHover.hovered && truncated
-                                ToolTip.text: text
-                                HoverHandler { id: messageHover }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---- Inspector ----------------------------------------------------
-            RowLayout {
-                id: inspectorPage
-                objectName: "inspectorPage"
-                property int selected: 0
-                readonly property var current: selected < backend.inspections.length ? backend.inspections[selected] : null
-                readonly property bool readOk: current !== null && current.outcome === "read"
-                spacing: 18
-
-                // A new tag is shown as soon as it's read.
-                Connections {
-                    target: backend
-                    function onInspectionsChanged() { inspectorPage.selected = 0 }
-                }
-
-                Panel {
-                    Layout.preferredWidth: 360
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-
-                        ReaderStatus { Layout.fillWidth: true }
-                        Caption {
-                            Layout.fillWidth: true
-                            text: qsTr("Inspector only reads: nothing on the tag is changed.")
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            Label { text: qsTr("Tags read"); font.bold: true }
-                            Item { Layout.fillWidth: true }
-                            Caption { text: win.number(backend.inspections.length) }
-                        }
-
-                        ListView {
-                            id: inspectedList
-                            objectName: "inspectedList"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            spacing: 2
-                            model: backend.inspections
-                            ScrollBar.vertical: ScrollBar {}
-                            delegate: Rectangle {
-                                id: inspectedRow
-                                required property var modelData
-                                required property int index
-                                readonly property bool chosen: index === inspectorPage.selected
-                                width: ListView.view.width - 12
-                                height: inspectedRowContent.implicitHeight + 14
+                            background: Rectangle {
                                 radius: 4
-                                color: chosen ? Qt.alpha(win.selectionColor, 0.16) : rowHover.hovered ? win.activeColor : "transparent"
-                                border.color: chosen ? win.selectionColor : "transparent"
+                                color: menuTab.down ? Qt.darker(win.railColor, 1.2) : menuTab.hovered ? Qt.lighter(win.railColor, 1.12) : win.railColor
+                                border.width: menuTab.visualFocus ? 2 : 0
+                                border.color: win.foregroundColor
+                            }
+                        }
+                        Repeater {
+                            model: win.categories
+                            delegate: RibbonTab {
+                                required property var modelData
+                                objectName: "ribbonTab-" + modelData.id
+                                text: modelData.name
+                                checked: win.category === modelData.id
+                                onClicked: win.category = modelData.id
+                            }
+                        }
+                        Item { Layout.fillWidth: true }
+                        Chip {
+                            visible: backend.page === "inspector" || backend.page === "shelforder"
+                            tint: win.infoColor
+                            text: qsTr("Read only")
+                        }
+                        Chip {
+                            objectName: "modeChip"
+                            visible: backend.page === "retagger" || backend.page === "writer"
+                            readonly property bool writing: backend.page === "writer" || backend.writeTags
+                            tint: writing ? win.successColor : win.infoColor
+                            text: writing ? qsTr("Writing ISO tags") : qsTr("Read only")
+                        }
+                        Chip {
+                            objectName: "circRetagChip"
+                            visible: backend.page === "staffcirc" && backend.settings.circRetag === true
+                            tint: win.successColor
+                            text: qsTr("Rewriting older tags")
+                        }
+                        Chip {
+                            visible: backend.simulator && backend.usesReader
+                            tint: win.warningColor
+                            text: qsTr("Simulated reader")
+                        }
+                        ActionIcon {
+                            objectName: "openHelp"
+                            icon.source: "qrc:/icons/help.svg"
+                            Accessible.name: qsTr("Help")
+                            hint: qsTr("Help (F1)")
+                            onClicked: helpDialog.open()
+                        }
+                    }
+                    Rectangle {
+                        objectName: "ribbonBody"
+                        Layout.fillWidth: true
+                        implicitHeight: 98
+                        radius: 8
+                        color: win.surfaceColor
+                        border.color: win.gridColor
+                        // Narrow windows scroll the ribbon sideways.
+                        Flickable {
+                            id: ribbonFlick
+                            anchors.fill: parent
+                            anchors.margins: 4
+                            contentWidth: ribbonRow.implicitWidth
+                            contentHeight: height
+                            flickableDirection: Flickable.HorizontalFlick
+                            boundsBehavior: Flickable.StopAtBounds
+                            clip: true
+                            ScrollBar.horizontal: ScrollBar { height: 6; policy: ribbonFlick.contentWidth > ribbonFlick.width ? ScrollBar.AsNeeded : ScrollBar.AlwaysOff }
+                        RowLayout {
+                            id: ribbonRow
+                            height: ribbonFlick.height
+                            spacing: 0
+                            RibbonGroup {
+                                title: win.currentCategory.name
+                                Repeater {
+                                    model: win.currentCategory.modules
+                                    delegate: RibbonButton {
+                                        required property string modelData
+                                        objectName: "ribbon-" + modelData
+                                        icon.source: win.modules[modelData].icon
+                                        text: win.modules[modelData].name
+                                        hint: win.modules[modelData].description + " (" + win.modules[modelData].shortcut + ")"
+                                        checked: backend.page === modelData
+                                        enabled: backend.phase !== "writing" || backend.page === modelData
+                                        onClicked: win.openModule(modelData)
+                                    }
+                                }
+                            }
+
+                            // ---- The open module's own commands ----
+                            RibbonSeparator {}
+                            RibbonGroup {
+                                objectName: "ribbonModule"
+                                title: win.moduleName(backend.page)
+                                // Retagger
+                                RibbonButton {
+                                    objectName: "ribbonWriteTags"
+                                    visible: backend.page === "retagger"
+                                    checkable: true
+                                    checked: backend.writeTags
+                                    icon.source: "qrc:/icons/color/iso-output.svg"
+                                    text: qsTr("Write tags")
+                                    hint: qsTr("Write ISO data to the tags. Turn it off to see what would be written without changing them.")
+                                    onToggled: backend.setWriteTags(checked)
+                                }
+                                // Tag Writer
+                                RibbonButton {
+                                    objectName: "ribbonWriterLookup"
+                                    visible: backend.page === "writer"
+                                    checkable: true
+                                    checked: backend.settings.writerLookup === true
+                                    icon.source: "qrc:/icons/color/koha-lookup.svg"
+                                    text: qsTr("Look up in Koha")
+                                    hint: qsTr("Show each barcode's title and call number from Koha before it's written.")
+                                    onToggled: backend.setWriterLookup(checked)
+                                }
+                                // Staff Circ
+                                RibbonButton {
+                                    objectName: "ribbonCircRetag"
+                                    visible: backend.page === "staffcirc"
+                                    checkable: true
+                                    checked: backend.settings.circRetag === true
+                                    icon.source: "qrc:/retagger.svg"
+                                    text: qsTr("Rewrite older tags")
+                                    hint: qsTr("Rewrite older tags as ISO 28560-2 as soon as they're read, before Koha checks them in or out.")
+                                    onToggled: backend.setCircRetag(checked)
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "staffcirc"
+                                    enabled: win.circ.kohaState !== "closed"
+                                    icon.source: "qrc:/icons/color/security.svg"
+                                    text: qsTr("Security")
+                                    hint: qsTr("Turn an item's security on or off by hand.")
+                                    onClicked: manualDialog.open()
+                                }
+                                // Inventory and Shelf Order
+                                RibbonButton {
+                                    objectName: "ribbonNewReport"
+                                    visible: backend.page === "inventory" || backend.page === "shelforder"
+                                    readonly property var target: backend.page === "shelforder" ? win.shelf : win.inv
+                                    icon.source: target.kohaConfigured ? "qrc:/icons/color/new-report.svg" : "qrc:/icons/color/koha-settings.svg"
+                                    text: !target.kohaConfigured ? qsTr("Set up Koha")
+                                        : backend.page === "shelforder" ? qsTr("New report") : qsTr("New inventory")
+                                    hint: qsTr("Pull a shelf list from Koha.")
+                                    onClicked: target.kohaConfigured ? pullDialog.start(target) : settingsEditor.editOne(win.settingsPages.koha)
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "inventory"
+                                    icon.source: "qrc:/icons/color/end.svg"
+                                    text: qsTr("End inventory")
+                                    hint: qsTr("Finish this inventory and save its reports.")
+                                    onClicked: endDialog.open()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "shelforder"
+                                    enabled: (win.shelf.counts.scans || 0) > 0
+                                    icon.source: "qrc:/icons/color/sweep.svg"
+                                    text: qsTr("New sweep")
+                                    hint: qsTr("Start the shelves again with the same report.")
+                                    onClicked: sweepDialog.open()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "inventory" || backend.page === "shelforder"
+                                    icon.source: "qrc:/icons/color/export.svg"
+                                    readonly property string list: backend.page === "shelforder" ? shelfPage.list : inventoryPage.list
+                                    text: qsTr("Export list")
+                                    hint: qsTr("Export the list that's showing as a spreadsheet.")
+                                    onClicked: exportListDialog.start(list)
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "inventory" || backend.page === "shelforder"
+                                    icon.source: "qrc:/icons/color/save.svg"
+                                    text: qsTr("Save reports")
+                                    hint: qsTr("Save every list as spreadsheets in one folder.")
+                                    onClicked: exportAllDialog.start(false)
+                                }
+                                // Inspector
+                                RibbonButton {
+                                    visible: backend.page === "inspector"
+                                    enabled: win.tagPresent && backend.running
+                                    icon.source: "qrc:/icons/color/read-again.svg"
+                                    text: qsTr("Read again")
+                                    hint: qsTr("Read the tags on the reader again.")
+                                    onClicked: backend.readAgain()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "inspector"
+                                    enabled: inspectorPage.current !== null
+                                    icon.source: "qrc:/icons/color/copy.svg"
+                                    text: qsTr("Copy")
+                                    hint: qsTr("Copy the chosen tag's details.")
+                                    onClicked: backend.copyInspection(inspectorPage.selected)
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "inspector"
+                                    enabled: backend.inspections.length > 0
+                                    icon.source: "qrc:/icons/color/save.svg"
+                                    text: qsTr("Save all")
+                                    onClicked: saveInspectionsDialog.open()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "inspector"
+                                    enabled: backend.inspections.length > 0
+                                    icon.source: "qrc:/icons/color/clear.svg"
+                                    text: qsTr("Clear")
+                                    onClicked: backend.clearInspections()
+                                }
+                                // Retagger and Tag Writer results
+                                RibbonButton {
+                                    visible: backend.page === "retagger" || backend.page === "writer"
+                                    enabled: backend.page === "writer" ? writerList.count > 0 : resultList.count > 0
+                                    icon.source: "qrc:/icons/color/save.svg"
+                                    text: qsTr("Save results")
+                                    hint: qsTr("Save this session's results as a spreadsheet.")
+                                    onClicked: backend.page === "writer" ? saveWriterResultsDialog.open() : saveResultsDialog.open()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "retagger" || backend.page === "writer"
+                                    enabled: backend.page === "writer" ? writerList.count > 0 : resultList.count > 0
+                                    icon.source: "qrc:/icons/color/clear.svg"
+                                    text: qsTr("Clear")
+                                    onClicked: clearDialog.open()
+                                }
+                                // Spine Labels
+                                RibbonButton {
+                                    objectName: "ribbonNewBatch"
+                                    visible: backend.page === "labels"
+                                    icon.source: "qrc:/icons/color/new-batch.svg"
+                                    text: qsTr("New batch")
+                                    hint: qsTr("Clear the queue and scan a new batch (Ctrl+L)")
+                                    onClicked: labelsPage.newBatch()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "labels"
+                                    enabled: labelsPage.canReview
+                                    icon.source: "qrc:/icons/color/review.svg"
+                                    text: qsTr("Review labels")
+                                    onClicked: labelsPage.review()
+                                }
+                                RibbonButton {
+                                    objectName: "ribbonPrint"
+                                    visible: backend.page === "labels"
+                                    enabled: labelsPage.canPrint
+                                    icon.source: "qrc:/icons/color/print.svg"
+                                    text: qsTr("Print")
+                                    hint: qsTr("Print the reviewed labels (Ctrl+P)")
+                                    onClicked: labelsPage.printBatch()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "labels"
+                                    enabled: labelsPage.hasBranch
+                                    icon.source: "qrc:/icons/color/new-template.svg"
+                                    text: qsTr("New template")
+                                    onClicked: labelsPage.newTemplate()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "labels"
+                                    icon.source: "qrc:/icons/color/add-branch.svg"
+                                    text: qsTr("Add branch")
+                                    onClicked: labelsPage.addBranch()
+                                }
+                                RibbonStack {
+                                    visible: backend.page === "labels"
+                                    RibbonSmallButton {
+                                        icon.source: "qrc:/icons/color/import.svg"
+                                        text: qsTr("Import templates")
+                                        hint: qsTr("Import branches and templates from Spine Labels or Chiroprinter.")
+                                        onClicked: labelsPage.importTemplates()
+                                    }
+                                    RibbonSmallButton {
+                                        icon.source: "qrc:/icons/color/export.svg"
+                                        enabled: labelsPage.hasBranch
+                                        text: qsTr("Export templates")
+                                        hint: qsTr("Save branches and templates to share with other computers.")
+                                        onClicked: labelsPage.exportTemplates()
+                                    }
+                                }
+                                // Every module keeps its log files in the data folder.
+                                RibbonButton {
+                                    visible: backend.page !== "labels"
+                                    icon.source: "qrc:/icons/color/folder.svg"
+                                    text: qsTr("Data folder")
+                                    hint: qsTr("Open the folder with STACKS's logs, reports and settings.")
+                                    onClicked: backend.openDataFolder()
+                                }
+                            }
+
+                            // ---- The reader ----
+                            RibbonSeparator { visible: backend.usesReader }
+                            RibbonGroup {
+                                visible: backend.usesReader
+                                title: qsTr("Reader")
+                                RibbonButton {
+                                    objectName: "ribbonReading"
+                                    icon.source: backend.running ? "qrc:/icons/color/disconnect.svg" : "qrc:/icons/color/connect.svg"
+                                    text: backend.running ? qsTr("Disconnect") : qsTr("Connect")
+                                    hint: backend.running ? qsTr("Stop reading and let other programs use the reader (Ctrl+R)")
+                                                          : qsTr("Connect to the reader and start reading (Ctrl+R)")
+                                    onClicked: backend.running ? backend.stop() : backend.start()
+                                }
+                                RibbonButton {
+                                    objectName: "ribbonTest"
+                                    icon.source: "qrc:/icons/color/test.svg"
+                                    text: qsTr("Test")
+                                    hint: qsTr("Check the connection to the reader and see what it reports.")
+                                    onClicked: readerTestDialog.start()
+                                }
+                                RibbonStack {
+                                    RibbonSmallButton {
+                                        objectName: "ribbonReaderSettings"
+                                        icon.source: "qrc:/icons/color/reader-settings.svg"
+                                        text: qsTr("Reader settings")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.reader)
+                                    }
+                                    RibbonSmallButton {
+                                        icon.source: "qrc:/icons/color/formats.svg"
+                                        text: qsTr("Tag formats")
+                                        hint: qsTr("Which older tag formats STACKS reads.")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.formats)
+                                    }
+                                    RibbonSmallButton {
+                                        icon.source: "qrc:/icons/color/sound.svg"
+                                        text: qsTr("Sounds")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.sound)
+                                    }
+                                }
+                            }
+
+                            // ---- Settings for this module, one popup each ----
+                            RibbonSeparator {}
+                            RibbonGroup {
+                                objectName: "ribbonSettings"
+                                title: qsTr("Settings")
+                                RibbonStack {
+                                    RibbonSmallButton {
+                                        objectName: "ribbonKohaSettings"
+                                        visible: ["inventory", "shelforder", "writer", "staffcirc", "labels"].includes(backend.page)
+                                        icon.source: "qrc:/icons/color/koha-settings.svg"
+                                        text: qsTr("Koha settings")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.koha)
+                                    }
+                                    RibbonSmallButton {
+                                        visible: backend.page === "inventory" || backend.page === "shelforder"
+                                        icon.source: "qrc:/icons/color/inventory-settings.svg"
+                                        text: qsTr("Inventory rules")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.inventory)
+                                    }
+                                    RibbonSmallButton {
+                                        visible: ["retagger", "writer", "staffcirc"].includes(backend.page)
+                                        icon.source: "qrc:/icons/color/iso-output.svg"
+                                        text: qsTr("ISO output")
+                                        hint: qsTr("What STACKS writes to ISO tags.")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.iso)
+                                    }
+                                    RibbonSmallButton {
+                                        objectName: "ribbonPrintSettings"
+                                        visible: backend.page === "labels"
+                                        icon.source: "qrc:/icons/color/print-settings.svg"
+                                        text: qsTr("Print settings")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.labelPrint)
+                                    }
+                                    RibbonSmallButton {
+                                        visible: backend.page === "labels"
+                                        icon.source: "qrc:/icons/color/lookup-settings.svg"
+                                        text: qsTr("Item lookup")
+                                        hint: qsTr("Look items up in Koha or over SIP2.")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.labelLookup)
+                                    }
+                                    RibbonSmallButton {
+                                        visible: backend.page === "labels"
+                                        icon.source: "qrc:/icons/color/title-words.svg"
+                                        text: qsTr("Title words")
+                                        hint: qsTr("Words the first word of a title skips, such as The and A.")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.titleWords)
+                                    }
+                                    RibbonSmallButton {
+                                        icon.source: "qrc:/icons/color/appearance.svg"
+                                        text: qsTr("Appearance")
+                                        onClicked: settingsEditor.editOne(win.settingsPages.appearance)
+                                    }
+                                    RibbonSmallButton {
+                                        objectName: "ribbonAllSettings"
+                                        icon.source: "qrc:/icons/color/settings.svg"
+                                        text: qsTr("All settings")
+                                        hint: qsTr("Settings (Ctrl+,)")
+                                        onClicked: win.openSettings()
+                                    }
+                                }
+                            }
+
+                            RibbonSeparator {}
+                            RibbonGroup {
+                                title: qsTr("Help")
+                                RibbonButton {
+                                    icon.source: "qrc:/icons/color/help.svg"
+                                    text: qsTr("Help")
+                                    hint: qsTr("Help (F1)")
+                                    onClicked: helpDialog.open()
+                                }
+                                RibbonButton {
+                                    icon.source: "qrc:/icons/color/about.svg"
+                                    text: qsTr("About")
+                                    onClicked: settingsEditor.editOne(win.settingsPages.about)
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                        }
+                    }
+                }
+            }
+
+            // An Office-style message bar for a new release.
+            Rectangle {
+                objectName: "releaseNotice"
+                visible: updates.latestVersion.length > 0 && updates.latestVersion !== win.dismissedUpdate
+                Layout.fillWidth: true
+                Layout.leftMargin: 8
+                Layout.rightMargin: 8
+                Layout.topMargin: 6
+                implicitHeight: releaseNoticeContent.implicitHeight + 12
+                radius: 4
+                color: Qt.tint(win.surfaceColor, Qt.alpha(win.selectionColor, 0.1))
+                border.color: Qt.alpha(win.selectionColor, 0.35)
+                RowLayout {
+                    id: releaseNoticeContent
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 6
+                    anchors.topMargin: 6
+                    anchors.bottomMargin: 6
+                    spacing: 10
+                    Impl.IconImage {
+                        Layout.preferredWidth: 16
+                        Layout.preferredHeight: 16
+                        sourceSize: Qt.size(32, 32)
+                        source: "qrc:/icons/info.svg"
+                        color: win.selectionColor
+                    }
+                    Label {
+                        text: qsTr("UPDATE AVAILABLE")
+                        font.pixelSize: 12
+                        font.weight: Font.DemiBold
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("STACKS %1 is available.").arg(updates.latestVersion)
+                        elide: Text.ElideRight
+                    }
+                    Button {
+                        text: qsTr("View release")
+                        onClicked: Qt.openUrlExternally(updates.releaseUrl)
+                    }
+                    Button {
+                        objectName: "dismissReleaseNotice"
+                        text: qsTr("Dismiss")
+                        flat: true
+                        onClicked: win.dismissedUpdate = updates.latestVersion
+                    }
+                }
+            }
+
+            StackLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.margins: win.onTool ? 8 : 0
+                currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : backend.page === "inspector" ? 3
+                            : backend.page === "shelforder" ? 4 : backend.page === "writer" ? 5
+                            : backend.page === "staffcirc" ? 6 : backend.page === "labels" ? 7 : 0
+
+                // ---- Start screen: the chosen menu's modules ------------------------
+                Item {
+                    objectName: "homePage"
+                    ScrollView {
+                        anchors.fill: parent
+                        contentWidth: availableWidth
+                        clip: true
+                        ColumnLayout {
+                            id: homeColumn
+                            width: parent.width
+                            spacing: 0
+                            readonly property real cardWidth: Math.max(240, Math.min(320, (width - 80 - 2 * 16) / 3))
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 40
+                                Layout.rightMargin: 40
+                                Layout.topMargin: 36
+                                spacing: 16
+                                Image {
+                                    Layout.preferredWidth: 56
+                                    Layout.preferredHeight: 56
+                                    sourceSize: Qt.size(112, 112)
+                                    source: "qrc:/icons/color/" + win.currentCategory.id + ".svg"
+                                }
                                 ColumnLayout {
-                                    id: inspectedRowContent
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label {
+                                        objectName: "categoryTitle"
+                                        text: win.currentCategory.name
+                                        font.pixelSize: 30
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: win.currentCategory.description
+                                        font.pixelSize: 15
+                                    }
+                                }
+                            }
+                            // A grid, so the cards in a row are the same height.
+                            GridLayout {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 40
+                                Layout.rightMargin: 40
+                                Layout.topMargin: 28
+                                columns: Math.max(1, Math.floor((homeColumn.width - 80 + 16) / (homeColumn.cardWidth + 16)))
+                                columnSpacing: 16
+                                rowSpacing: 16
+                                Repeater {
+                                    model: win.currentCategory.modules
+                                    delegate: ModuleCard {
+                                        required property string modelData
+                                        moduleId: modelData
+                                        Layout.preferredWidth: homeColumn.cardWidth
+                                        Layout.fillHeight: true
+                                        onClicked: win.openModule(modelData, win.category)
+                                    }
+                                }
+                                Item { Layout.fillWidth: true }
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 40
+                                Layout.rightMargin: 40
+                                Layout.topMargin: 28
+                                Layout.bottomMargin: 28
+                                text: qsTr("Reader: %1. It connects when a module that uses it opens, and is free for other programs while the main menu is showing.").arg(win.readerSummary())
+                            }
+                        }
+                    }
+                }
+
+                // ---- Retagger -----------------------------------------------------
+                RowLayout {
+                    spacing: 18
+
+                    Panel {
+                        Layout.preferredWidth: 360
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+
+                            ReaderStatus { Layout.fillWidth: true }
+
+                            Rectangle {
+                                id: statusCard
+                                objectName: "statusCard"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                implicitHeight: card.implicitHeight + 32
+                                radius: 4
+                                readonly property bool showResult: win.hasResult && backend.phase === "idle"
+                                readonly property color tint: showResult && win.tagPresent ? win.outcomeColor(win.last.outcome) : win.gridColor
+                                color: showResult && win.tagPresent ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                                border.color: tint
+                                border.width: showResult && win.tagPresent ? 2 : 1
+                                ColumnLayout {
+                                    id: card
                                     anchors.left: parent.left
                                     anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 10
-                                    anchors.rightMargin: 10
-                                    spacing: 1
+                                    anchors.top: parent.top
+                                    anchors.margins: 16
+                                    spacing: 6
                                     RowLayout {
                                         Layout.fillWidth: true
+                                        spacing: 8
+                                        BusyIndicator {
+                                            visible: backend.phase !== "idle"
+                                            running: visible
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                        }
                                         Label {
+                                            objectName: "cardHeadline"
                                             Layout.fillWidth: true
-                                            text: inspectedRow.modelData.outcome !== "read" ? qsTr("Couldn't read")
-                                                : inspectedRow.modelData.itemId || qsTr("No item ID")
+                                            text: win.cardHeadline()
+                                            font.pixelSize: 19
                                             font.bold: true
-                                            font.family: inspectedRow.modelData.itemId ? "monospace" : win.font.family
-                                            elide: Text.ElideRight
-                                        }
-                                        Label {
-                                            text: inspectedRow.modelData.fromName || ""
-                                            color: win.formatColor(inspectedRow.modelData.from)
-                                        }
-                                    }
-                                    Caption {
-                                        Layout.fillWidth: true
-                                        text: qsTr("%1 · UID %2").arg(win.timeOf(inspectedRow.modelData.time)).arg(inspectedRow.modelData.uid)
-                                        elide: Text.ElideRight
-                                        wrapMode: Text.NoWrap
-                                    }
-                                }
-                                HoverHandler { id: rowHover }
-                                TapHandler { onTapped: inspectorPage.selected = inspectedRow.index }
-                            }
-                            Caption {
-                                anchors.centerIn: parent
-                                width: Math.min(parent.width - 40, 280)
-                                horizontalAlignment: Text.AlignHCenter
-                                visible: inspectedList.count === 0
-                                text: qsTr("Each tag you place on the reader is listed here.")
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Button {
-                                objectName: "readAgain"
-                                Layout.fillWidth: true
-                                text: qsTr("Read again")
-                                enabled: win.tagPresent && backend.running
-                                onClicked: backend.readAgain()
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Read the tags on the reader once more (F5)")
-                            }
-                            Button {
-                                Layout.fillWidth: true
-                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
-                                onClicked: backend.running ? backend.stop() : backend.start()
-                            }
-                        }
-
-                        TagSimulator {}
-                    }
-                }
-
-                Panel {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 8
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 10
-                            BusyIndicator {
-                                visible: backend.phase === "reading"
-                                running: visible
-                                Layout.preferredWidth: 28
-                                Layout.preferredHeight: 28
-                            }
-                            Label {
-                                objectName: "inspectedItemId"
-                                Layout.fillWidth: true
-                                text: !inspectorPage.current ? qsTr("Place a tag on the reader")
-                                    : !inspectorPage.readOk ? qsTr("Couldn't read the tag")
-                                    : inspectorPage.current.itemId || qsTr("No item ID")
-                                font.pixelSize: 24
-                                font.bold: true
-                                font.family: inspectorPage.readOk && inspectorPage.current.itemId ? "monospace" : win.font.family
-                                elide: Text.ElideRight
-                            }
-                            Chip {
-                                visible: inspectorPage.readOk
-                                text: inspectorPage.readOk ? inspectorPage.current.fromName : ""
-                                tint: win.formatColor(inspectorPage.readOk ? inspectorPage.current.from : "")
-                            }
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            visible: inspectorPage.current !== null
-                            text: inspectorPage.current ? qsTr("UID %1 · read at %2").arg(inspectorPage.current.uid).arg(win.timeOf(inspectorPage.current.time)) : ""
-                        }
-                        Label {
-                            objectName: "inspectedMessage"
-                            Layout.fillWidth: true
-                            visible: text.length > 0
-                            text: inspectorPage.current ? inspectorPage.current.message || "" : ""
-                            color: inspectorPage.readOk ? win.warningColor : win.dangerColor
-                            wrapMode: Text.Wrap
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            visible: inspectorPage.current === null
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
-                            text: qsTr("Every tag placed on the reader is read in full: the chip, its security (AFI) and data format bytes, every block, and each field of its library data. Nothing is written.")
-                        }
-
-                        ScrollView {
-                            id: inspectorScroll
-                            objectName: "inspectorDetails"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            Layout.topMargin: 6
-                            visible: inspectorPage.readOk
-                            clip: true
-                            contentWidth: availableWidth
-                            ColumnLayout {
-                                width: inspectorScroll.availableWidth - 12
-                                spacing: 12
-                                FieldGroup {
-                                    objectName: "tagFields"
-                                    title: qsTr("Tag")
-                                    rows: inspectorPage.readOk ? inspectorPage.current.tag : []
-                                }
-                                Repeater {
-                                    model: inspectorPage.readOk ? inspectorPage.current.sections : []
-                                    delegate: FieldGroup {
-                                        required property var modelData
-                                        objectName: "formatFields"
-                                        title: modelData.title
-                                        subtitle: modelData.detail !== modelData.title ? modelData.detail : ""
-                                        rows: modelData.fields
-                                        tint: win.formatColor(modelData.key)
-                                    }
-                                }
-                                Rectangle {
-                                    objectName: "memoryDump"
-                                    Layout.fillWidth: true
-                                    implicitHeight: memoryContent.implicitHeight + 24
-                                    radius: 4
-                                    color: "transparent"
-                                    border.color: win.gridColor
-                                    ColumnLayout {
-                                        id: memoryContent
-                                        anchors.left: parent.left
-                                        anchors.right: parent.right
-                                        anchors.top: parent.top
-                                        anchors.margins: 12
-                                        spacing: 3
-                                        Label { text: qsTr("Memory"); font.bold: true }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            Layout.bottomMargin: 4
-                                            text: qsTr("Every block, in tag order. If each block's bytes look back to front, change Settings → Reader → Block byte order.")
-                                        }
-                                        RowLayout {
-                                            spacing: 16
-                                            Label { Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight; text: qsTr("Block"); color: win.secondaryColor }
-                                            Label { Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight; text: qsTr("Byte"); color: win.secondaryColor }
-                                            Label { Layout.preferredWidth: hexMetrics.advanceWidth * (inspectorPage.readOk ? inspectorPage.current.blockSize * 3 : 12); text: qsTr("Data"); color: win.secondaryColor }
-                                            Label { text: qsTr("Text"); color: win.secondaryColor }
-                                        }
-                                        TextMetrics { id: hexMetrics; font.family: "monospace"; text: "0" }
-                                        Repeater {
-                                            model: inspectorPage.readOk ? inspectorPage.current.blocks : []
-                                            delegate: RowLayout {
-                                                required property var modelData
-                                                spacing: 16
-                                                Label {
-                                                    Layout.preferredWidth: 44
-                                                    horizontalAlignment: Text.AlignRight
-                                                    text: modelData.index
-                                                    font.family: "monospace"
-                                                    color: win.secondaryColor
-                                                }
-                                                Label {
-                                                    Layout.preferredWidth: 44
-                                                    horizontalAlignment: Text.AlignRight
-                                                    text: modelData.offset
-                                                    font.family: "monospace"
-                                                    color: win.secondaryColor
-                                                }
-                                                TextEdit {
-                                                    Layout.preferredWidth: hexMetrics.advanceWidth * inspectorPage.current.blockSize * 3
-                                                    text: modelData.hex
-                                                    readOnly: true
-                                                    selectByMouse: true
-                                                    font.family: "monospace"
-                                                    font.pixelSize: win.font.pixelSize
-                                                    color: modelData.unreadable ? win.dangerColor : win.foregroundColor
-                                                    selectionColor: win.selectionColor
-                                                    selectedTextColor: win.colors.highlightText
-                                                }
-                                                Label {
-                                                    Layout.preferredWidth: hexMetrics.advanceWidth * (inspectorPage.current.blockSize + 1)
-                                                    text: modelData.text
-                                                    textFormat: Text.PlainText
-                                                    font.family: "monospace"
-                                                }
-                                                Label {
-                                                    visible: modelData.locked || modelData.unreadable
-                                                    text: modelData.unreadable ? qsTr("unreadable") : qsTr("locked")
-                                                    color: modelData.unreadable ? win.dangerColor : win.warningColor
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Button {
-                                objectName: "copyInspection"
-                                text: qsTr("Copy")
-                                enabled: inspectorPage.current !== null
-                                onClicked: backend.copyInspection(inspectorPage.selected)
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Copy this tag's details as text")
-                            }
-                            Button {
-                                objectName: "saveInspections"
-                                text: qsTr("Save all…")
-                                enabled: backend.inspections.length > 0
-                                onClicked: saveInspectionsDialog.open()
-                            }
-                            Button {
-                                text: qsTr("Clear")
-                                enabled: backend.inspections.length > 0
-                                onClicked: backend.clearInspections()
-                            }
-                            Caption {
-                                Layout.fillWidth: true
-                                text: backend.status
-                                elide: Text.ElideRight
-                                wrapMode: Text.NoWrap
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---- Shelf Order --------------------------------------------------
-            RowLayout {
-                id: shelfPage
-                objectName: "shelfPage"
-                property string list: "misplaced"
-                readonly property var model: list === "unknown" ? win.shelf.unknown
-                                           : list === "sequence" ? win.shelf.sequence : win.shelf.misplaced
-                spacing: 18
-
-                Panel {
-                    Layout.preferredWidth: 360
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-
-                        ReaderStatus { Layout.fillWidth: true }
-
-                        Rectangle {
-                            id: shelfCard
-                            objectName: "shelfCard"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: shelfCardContent.implicitHeight + 32
-                            radius: 4
-                            readonly property var scan: win.shelf.lastScan
-                            readonly property bool showScan: win.shelf.state === "ready" && scan.list !== undefined
-                            readonly property var earlier: showScan ? (scan.earlier || []) : []
-                            readonly property string kind: scan.list === "failed" ? "problems" : earlier.length > 0 ? "misplaced" : (scan.kind || "")
-                            readonly property color tint: showScan ? win.listColor(kind) : win.gridColor
-                            color: showScan ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
-                            border.color: tint
-                            border.width: showScan ? 2 : 1
-                            ColumnLayout {
-                                id: shelfCardContent
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 16
-                                spacing: 6
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    BusyIndicator {
-                                        visible: backend.phase !== "idle"
-                                        running: visible
-                                        Layout.preferredWidth: 28
-                                        Layout.preferredHeight: 28
-                                    }
-                                    Label {
-                                        objectName: "shelfHeadline"
-                                        Layout.fillWidth: true
-                                        text: win.shelfHeadline()
-                                        font.pixelSize: 19
-                                        font.bold: true
-                                        wrapMode: Text.Wrap
-                                        color: shelfCard.showScan ? shelfCard.tint : win.foregroundColor
-                                    }
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: !shelfCard.showScan
-                                    text: win.shelf.state === "ready"
-                                        ? qsTr("Sweep the wand along the shelves in call number order, one tag after the next. Items in order tick; items out of place buzz.")
-                                        : qsTr("Pull a report from Koha for the shelves you're putting in order, then sweep them.")
-                                }
-                                Label {
-                                    objectName: "shelfCallNumber"
-                                    Layout.fillWidth: true
-                                    visible: shelfCard.showScan && !!shelfCard.scan.callNumber
-                                    text: shelfCard.scan.callNumber || ""
-                                    font.pixelSize: 24
-                                    font.bold: true
-                                    font.family: "monospace"
-                                    elide: Text.ElideRight
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    visible: shelfCard.showScan && shelfCard.scan.list !== "failed"
-                                    text: shelfCard.scan.title || ""
-                                    font.bold: true
-                                    wrapMode: Text.Wrap
-                                    maximumLineCount: 2
-                                    elide: Text.ElideRight
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: text.length > 0 && shelfCard.showScan
-                                    text: [shelfCard.scan.barcode, shelfCard.scan.author].filter(part => !!part).join(" · ")
-                                    elide: Text.ElideRight
-                                    wrapMode: Text.NoWrap
-                                }
-                                Label {
-                                    objectName: "shelfStatus"
-                                    Layout.fillWidth: true
-                                    visible: shelfCard.showScan && shelfCard.scan.kind !== "order"
-                                    text: shelfCard.scan.status || ""
-                                    color: win.listColor(shelfCard.scan.list === "failed" ? "problems" : shelfCard.scan.kind)
-                                    wrapMode: Text.Wrap
-                                }
-                                Repeater {
-                                    model: shelfCard.earlier
-                                    delegate: ColumnLayout {
-                                        required property var modelData
-                                        Layout.fillWidth: true
-                                        Layout.topMargin: 6
-                                        spacing: 2
-                                        Rectangle {
-                                            Layout.fillWidth: true
-                                            Layout.bottomMargin: 4
-                                            implicitHeight: 1
-                                            color: Qt.alpha(win.dangerColor, 0.4)
-                                        }
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: modelData.callNumber || modelData.barcode || ""
-                                            font.family: "monospace"
-                                            font.bold: true
-                                            color: win.dangerColor
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: modelData.title || ""
-                                            elide: Text.ElideRight
-                                            wrapMode: Text.NoWrap
-                                        }
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: modelData.status || ""
-                                            color: win.dangerColor
                                             wrapMode: Text.Wrap
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            enabled: win.shelf.state === "ready"
-                            OutlinedTextField {
-                                id: shelfBarcode
-                                objectName: "shelfBarcode"
-                                Layout.fillWidth: true
-                                placeholderText: qsTr("Barcode (Ctrl+B)")
-                                Accessible.name: qsTr("Barcode")
-                                onAccepted: {
-                                    win.shelf.addBarcode(text)
-                                    clear()
-                                }
-                            }
-                            Button {
-                                text: qsTr("Add")
-                                enabled: shelfBarcode.text.trim().length > 0
-                                onClicked: shelfBarcode.accepted()
-                            }
-                        }
-
-
-                        Item { Layout.fillHeight: true }
-
-                        Button {
-                            Layout.alignment: Qt.AlignRight
-                            enabled: win.shelf.state === "ready"
-                            text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
-                            onClicked: backend.running ? backend.stop() : backend.start()
-                        }
-
-                        Rectangle {
-                            objectName: "shelfSimulatorPanel"
-                            visible: backend.simulator && win.shelf.state === "ready"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: shelfSimulatorContent.implicitHeight + 24
-                            radius: 4
-                            color: "transparent"
-                            border.color: Qt.alpha(win.warningColor, 0.6)
-                            ColumnLayout {
-                                id: shelfSimulatorContent
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 6
-                                Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Fictional items (Ctrl+1 to Ctrl+4):")
-                                }
-                                GridLayout {
-                                    Layout.fillWidth: true
-                                    columns: 2
-                                    columnSpacing: 6
-                                    rowSpacing: 6
-                                    SimulateButton { scan: true; kind: "shelf"; text: qsTr("Next along") }
-                                    SimulateButton { scan: true; kind: "misplaced"; text: qsTr("Out of place") }
-                                    SimulateButton { scan: true; kind: "unknown"; text: qsTr("Not in report") }
-                                    SimulateButton { scan: true; kind: "unreadable"; text: qsTr("Blank tag") }
-                                }
-                                Button {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Take the tags away (Ctrl+0)")
-                                    enabled: win.tagPresent
-                                    onClicked: win.simulate("clear")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Panel {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-
-                    // No report yet.
-                    ColumnLayout {
-                        anchors.centerIn: parent
-                        width: Math.min(parent.width - 60, 460)
-                        visible: win.shelf.state === "empty"
-                        spacing: 12
-                        Image {
-                            Layout.alignment: Qt.AlignHCenter
-                            Layout.preferredWidth: 72
-                            Layout.preferredHeight: 72
-                            sourceSize: Qt.size(144, 144)
-                            source: "qrc:/shelforder.svg"
-                        }
-                        Heading {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("No shelf report yet")
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            text: win.shelf.kohaConfigured
-                                ? qsTr("Choose the library and shelving location you're putting in order. GIFT pulls their call numbers from Koha once, then checks each item's place as you sweep, without asking Koha again.")
-                                : qsTr("GIFT needs a Koha API key to pull the call numbers. Add it in Settings → Koha.")
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            visible: text.length > 0
-                            text: win.shelf.message
-                            wrapMode: Text.Wrap
-                            color: win.warningColor
-                        }
-                        PrimaryButton {
-                            objectName: "newShelfReport"
-                            Layout.alignment: Qt.AlignHCenter
-                            text: win.shelf.kohaConfigured ? qsTr("New shelf report…") : qsTr("Set up Koha…")
-                            onClicked: win.shelf.kohaConfigured ? pullDialog.start(win.shelf) : settingsEditor.edit(1)
-                        }
-                    }
-
-                    // Pulling.
-                    ColumnLayout {
-                        anchors.centerIn: parent
-                        width: Math.min(parent.width - 60, 460)
-                        visible: win.shelf.state === "pulling"
-                        spacing: 12
-                        Heading {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("Pulling the report from Koha…")
-                        }
-                        ProgressBar {
-                            Layout.fillWidth: true
-                            from: 0
-                            to: Math.max(1, win.shelf.pullTotal)
-                            value: win.shelf.pullDone
-                            indeterminate: win.shelf.pullTotal === 0
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            horizontalAlignment: Text.AlignHCenter
-                            text: win.shelf.pullTotal > 0
-                                ? qsTr("%1 of %2 items. Large reports take a few minutes: Koha is asked in small steps so it isn't overloaded.").arg(win.number(win.shelf.pullDone)).arg(win.number(win.shelf.pullTotal))
-                                : qsTr("Asking Koha…")
-                        }
-                        Button {
-                            Layout.alignment: Qt.AlignHCenter
-                            text: qsTr("Cancel")
-                            onClicked: win.shelf.cancelPull()
-                        }
-                    }
-
-                    // The sweep.
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-                        visible: win.shelf.state === "ready"
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Heading { text: qsTr("Shelf order") }
-                            Item { Layout.fillWidth: true }
-                            Button {
-                                text: qsTr("New report…")
-                                enabled: win.shelf.kohaConfigured
-                                onClicked: pullDialog.start(win.shelf)
-                            }
-                            Button {
-                                objectName: "newSweep"
-                                text: qsTr("New sweep…")
-                                enabled: (win.shelf.counts.scans || 0) > 0
-                                onClicked: sweepDialog.open()
-                            }
-                        }
-                        Caption {
-                            objectName: "shelfScope"
-                            Layout.fillWidth: true
-                            text: (win.shelf.scope.description || "") + (win.shelf.scope.pulledAt
-                                  ? qsTr(" · pulled %1").arg(new Date(win.shelf.scope.pulledAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : "")
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Label {
-                                objectName: "shelfProgress"
-                                Layout.fillWidth: true
-                                readonly property var counts: win.shelf.counts
-                                text: qsTr("%1 scanned · %2 in order · %3 out of place").arg(win.number(counts.scans)).arg(win.number(counts.inOrder)).arg(win.number(counts.misplaced))
-                                      + ((counts.unknown || 0) > 0 ? qsTr(" · %1 not in the report").arg(win.number(counts.unknown)) : "")
-                                      + ((counts.noCallNumber || 0) > 0 ? qsTr(" · %1 without a call number").arg(win.number(counts.noCallNumber)) : "")
-                                      + ((counts.unreadable || 0) > 0 ? qsTr(" · %1 without an item ID").arg(win.number(counts.unreadable)) : "")
-                                wrapMode: Text.Wrap
-                            }
-                            OutlinedComboBox {
-                                objectName: "sweepDirection"
-                                Layout.alignment: Qt.AlignTop
-                                Layout.preferredWidth: 190
-                                textRole: "text"
-                                valueRole: "value"
-                                model: [{ text: qsTr("Sweeping left to right"), value: false },
-                                        { text: qsTr("Sweeping right to left"), value: true }]
-                                currentIndex: backend.settings.shelfRightToLeft ? 1 : 0
-                                onActivated: backend.saveSettings({ shelfRightToLeft: currentValue })
-                                Accessible.name: qsTr("Sweep direction")
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Left to right, call numbers go up along the shelf; right to left, they go down")
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 6
-                            Flow {
-                                Layout.fillWidth: true
-                                spacing: 6
-                                Repeater {
-                                    model: ["misplaced", "unknown", "sequence"]
-                                    delegate: NavigationButton {
-                                        required property string modelData
-                                        objectName: "shelfList-" + modelData
-                                        readonly property var listModel: modelData === "unknown" ? win.shelf.unknown
-                                                                       : modelData === "sequence" ? win.shelf.sequence : win.shelf.misplaced
-                                        text: win.listLabel(modelData) + "  " + win.number(listModel.total)
-                                        checked: shelfPage.list === modelData
-                                        onClicked: shelfPage.list = modelData
-                                    }
-                                }
-                            }
-                            OutlinedTextField {
-                                id: shelfFilter
-                                objectName: "shelfFilter"
-                                Layout.alignment: Qt.AlignTop
-                                Layout.preferredWidth: 160
-                                placeholderText: qsTr("Filter (Ctrl+F)")
-                                Accessible.name: qsTr("Filter the lists")
-                                text: win.shelf.search
-                                onTextEdited: win.shelf.search = text
-                            }
-                        }
-
-                        ListView {
-                            id: shelfList
-                            objectName: "shelfList"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            model: shelfPage.model
-                            // The scan number only when there's room for the titles too.
-                            readonly property bool showPosition: width >= 640
-                            readonly property real positionWidth: 64
-                            readonly property real callWidth: Math.max(110, Math.min(200, (width - 12) * 0.24))
-                            readonly property real statusWidth: Math.max(140, Math.min(340, (width - 12) * 0.34))
-                            ScrollBar.vertical: ScrollBar {}
-                            headerPositioning: ListView.OverlayHeader
-                            header: GridRow {
-                                z: 2
-                                heading: true
-                                width: shelfList.width - 12
-                                implicitHeight: 36
-                                visible: shelfList.count > 0
-                                height: visible ? implicitHeight : 0
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
-                                    CellColumn {
-                                        visible: shelfList.showPosition
-                                        columnWidth: shelfList.positionWidth
-                                        Label { text: qsTr("Scan"); color: win.secondaryColor; font.bold: true }
-                                    }
-                                    GridDivider { visible: shelfList.showPosition }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.leftMargin: 12
-                                        text: qsTr("Item")
-                                        color: win.secondaryColor
-                                        font.bold: true
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: shelfList.callWidth
-                                        Label { text: qsTr("Call number"); color: win.secondaryColor; font.bold: true }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: shelfList.statusWidth
-                                        Label { text: qsTr("Place"); color: win.secondaryColor; font.bold: true }
-                                    }
-                                }
-                            }
-                            delegate: GridRow {
-                                id: shelfEntry
-                                required property int index
-                                required property string barcode
-                                required property string title
-                                required property string author
-                                required property string callNumber
-                                required property string location
-                                required property string status
-                                required property string time
-                                required property string kind
-                                required property int position
-                                alternate: index % 2 !== 0
-                                width: ListView.view.width - 12
-                                height: Math.max(56, Math.max(shelfEntryItem.implicitHeight, shelfEntryStatus.implicitHeight) + 16)
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
-                                    CellColumn {
-                                        visible: shelfList.showPosition
-                                        columnWidth: shelfList.positionWidth
-                                        Label {
-                                            text: "#" + shelfEntry.position
-                                            color: win.secondaryColor
-                                            font.family: "monospace"
-                                        }
-                                    }
-                                    GridDivider { visible: shelfList.showPosition }
-                                    ColumnLayout {
-                                        id: shelfEntryItem
-                                        Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.leftMargin: 12
-                                        Layout.rightMargin: 12
-                                        spacing: 2
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: shelfEntry.title
-                                            font.bold: true
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: [shelfEntry.barcode, shelfEntry.author].filter(part => !!part).join(" · ")
-                                            elide: Text.ElideRight
-                                            wrapMode: Text.NoWrap
-                                        }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: shelfList.callWidth
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: shelfEntry.callNumber
-                                            font.family: "monospace"
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: shelfEntry.location
-                                            elide: Text.ElideRight
-                                            wrapMode: Text.NoWrap
-                                        }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        id: shelfEntryStatus
-                                        columnWidth: shelfList.statusWidth
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: shelfEntry.status
-                                            color: win.listColor(shelfEntry.kind === "unreadable" ? "problems" : shelfEntry.kind)
-                                            font.bold: shelfEntry.kind !== "order"
-                                            wrapMode: Text.Wrap
-                                            maximumLineCount: 3
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            visible: shelfEntry.time.length > 0
-                                            text: qsTr("Scanned %1").arg(win.timeOf(shelfEntry.time))
-                                        }
-                                    }
-                                }
-                            }
-                            Caption {
-                                anchors.centerIn: parent
-                                width: Math.min(parent.width - 40, 380)
-                                horizontalAlignment: Text.AlignHCenter
-                                visible: shelfList.count === 0
-                                text: shelfPage.model.total > 0 ? qsTr("Nothing here matches the filter.")
-                                    : shelfPage.list === "misplaced" ? qsTr("Nothing out of place so far. Items out of call number order are listed here, with where each one belongs.")
-                                    : shelfPage.list === "unknown" ? qsTr("Every item scanned so far is in the report. Items from other shelves or collections are listed here.")
-                                    : qsTr("Every item you scan is listed here, newest first, with its place on the shelf.")
-                            }
-                        }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Button {
-                                objectName: "exportShelfList"
-                                text: qsTr("Export %1…").arg(win.listLabel(shelfPage.list).toLowerCase())
-                                onClicked: exportListDialog.start(shelfPage.list)
-                            }
-                            Button {
-                                objectName: "exportShelfAll"
-                                text: qsTr("Save reports…")
-                                onClicked: exportAllDialog.start(false)
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Out of place, not in the report and the whole sweep, as three CSV files in a folder you choose")
-                            }
-                            Caption {
-                                objectName: "shelfMessage"
-                                Layout.fillWidth: true
-                                text: win.shelf.message
-                                elide: Text.ElideMiddle
-                                wrapMode: Text.NoWrap
-                                ToolTip.visible: shelfMessageHover.hovered && truncated
-                                ToolTip.text: text
-                                HoverHandler { id: shelfMessageHover }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ---- Tag Writer ---------------------------------------------------
-            RowLayout {
-                id: writerPage
-                objectName: "writerPage"
-                spacing: 18
-                onVisibleChanged: if (visible) writerBarcode.forceActiveFocus()
-
-                Panel {
-                    Layout.preferredWidth: 360
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-
-                        ReaderStatus { Layout.fillWidth: true }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            OutlinedTextField {
-                                id: writerBarcode
-                                objectName: "writerBarcode"
-                                Layout.fillWidth: true
-                                placeholderText: qsTr("Barcode (Ctrl+B)")
-                                Accessible.name: qsTr("Barcode for the next tag")
-                                onAccepted: {
-                                    if (win.writer.setBarcode(text))
-                                        clear()
-                                    else
-                                        selectAll()
-                                }
-                            }
-                            Button {
-                                text: qsTr("Use")
-                                enabled: writerBarcode.text.trim().length > 0
-                                onClicked: {
-                                    writerBarcode.accepted()
-                                    writerBarcode.forceActiveFocus()
-                                }
-                            }
-                        }
-                        Label {
-                            objectName: "writerProblem"
-                            Layout.fillWidth: true
-                            visible: text.length > 0
-                            text: win.writer.problem
-                            color: win.dangerColor
-                            wrapMode: Text.Wrap
-                        }
-                        Rectangle {
-                            id: writerCard
-                            objectName: "writerCard"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: writerCardContent.implicitHeight + 32
-                            radius: 4
-                            readonly property var last: win.writer.lastResult
-                            readonly property bool waiting: win.writer.barcode.length > 0
-                            readonly property bool several: backend.fieldCount > 1
-                            readonly property bool occupied: win.writer.occupied.uid !== undefined && backend.fieldCount === 1
-                                                             && backend.phase === "idle"
-                            readonly property bool onReader: !waiting && win.tagPresent && win.writer.onReader.uid !== undefined
-                            // The last result, while its tag is still on the reader or no other tag is.
-                            readonly property bool showResult: !waiting && !onReader && last.outcome !== undefined
-                                                               && backend.phase === "idle"
-                            readonly property bool failedHere: waiting && win.tagPresent && last.outcome === "failed"
-                                                               && last.itemId === win.writer.barcode && backend.phase === "idle"
-                            readonly property string mode: backend.phase !== "idle" ? "busy"
-                                : backend.readerState !== "ready" ? "reader"
-                                : several ? "several"
-                                : occupied ? "occupied"
-                                : failedHere ? "failed"
-                                : waiting ? (win.tagPresent && last.outcome !== undefined ? "lift" : "place")
-                                : onReader ? "onreader"
-                                : showResult ? "result" : "start"
-                            readonly property color tint: mode === "result" && win.tagPresent ? win.writerColor(last.outcome)
-                                : mode === "failed" ? win.dangerColor
-                                : mode === "occupied" || mode === "several" ? win.warningColor : win.gridColor
-                            readonly property bool tinted: tint !== win.gridColor
-                            color: tinted ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
-                            border.color: tint
-                            border.width: tinted ? 2 : 1
-
-                            function headline() {
-                                switch (mode) {
-                                case "busy": return backend.phase === "writing" ? qsTr("Writing the tag…") : qsTr("Reading tag…")
-                                case "reader":
-                                    if (backend.readerState === "trouble")
-                                        return qsTr("The reader can't look for tags")
-                                    return backend.running ? qsTr("Waiting for the reader") : qsTr("Reading is paused")
-                                case "several": return qsTr("More than one tag on the reader")
-                                case "occupied": return qsTr("This tag already holds data")
-                                case "failed": return qsTr("Writing failed")
-                                case "lift": return qsTr("Take the last item off the reader")
-                                case "place": return qsTr("Place the item's tag on the reader")
-                                case "onreader": return qsTr("Scan the barcode for this tag")
-                                case "result":
-                                    if (!win.tagPresent)
-                                        return qsTr("Scan the next barcode")
-                                    switch (last.outcome) {
-                                    case "written": return qsTr("Written")
-                                    case "already": return qsTr("Already on the tag")
-                                    default: return qsTr("Writing failed")
-                                    }
-                                default: return qsTr("Scan the item's barcode")
-                                }
-                            }
-
-                            ColumnLayout {
-                                id: writerCardContent
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 16
-                                spacing: 6
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    BusyIndicator {
-                                        visible: backend.phase !== "idle"
-                                        running: visible
-                                        Layout.preferredWidth: 28
-                                        Layout.preferredHeight: 28
-                                    }
-                                    Label {
-                                        objectName: "writerHeadline"
-                                        Layout.fillWidth: true
-                                        text: writerCard.headline()
-                                        font.pixelSize: 19
-                                        font.bold: true
-                                        wrapMode: Text.Wrap
-                                        color: writerCard.tinted ? writerCard.tint : win.foregroundColor
-                                    }
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: writerCard.mode === "start"
-                                    text: qsTr("Scan or type the barcode of the item you're tagging, then place its tag on the reader. The barcode is written as ISO 28560-2, once, to that one tag.")
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: writerCard.mode === "several"
-                                    text: qsTr("Take all but one off: Tag Writer only writes when a single tag is on the reader, so the barcode can't go on the wrong one.")
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: writerCard.mode === "lift"
-                                    text: qsTr("Its tag is done. Place the next item's tag on the reader when the last one is off.")
-                                }
-
-                                // The barcode waiting for a tag, and what Koha says about it.
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    visible: writerCard.waiting
-                                    spacing: 4
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        Label {
-                                            objectName: "writerNextBarcode"
-                                            Layout.fillWidth: true
-                                            text: win.writer.barcode
-                                            font.pixelSize: 22
-                                            font.bold: true
-                                            font.family: "monospace"
-                                            elide: Text.ElideRight
-                                            Accessible.name: qsTr("Next barcode %1").arg(text)
-                                        }
-                                        Button {
-                                            objectName: "cancelBarcode"
-                                            text: qsTr("Cancel")
-                                            enabled: backend.phase !== "writing"
-                                            ToolTip.visible: hovered
-                                            ToolTip.delay: 600
-                                            ToolTip.text: qsTr("Don't write this barcode")
-                                            onClicked: {
-                                                win.writer.cancelBarcode()
-                                                writerBarcode.forceActiveFocus()
-                                            }
+                                            color: statusCard.showResult && win.tagPresent ? statusCard.tint : win.foregroundColor
                                         }
                                     }
                                     Caption {
                                         Layout.fillWidth: true
-                                        visible: win.writer.lookup.state === "looking"
-                                        text: qsTr("Looking it up in Koha…")
-                                    }
-                                    Label {
-                                        objectName: "writerTitle"
-                                        Layout.fillWidth: true
-                                        visible: win.writer.lookup.state === "found"
-                                        text: win.writer.lookup.title || qsTr("(no title)")
-                                        font.bold: true
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: 3
-                                        elide: Text.ElideRight
+                                        visible: !win.hasResult
+                                        text: backend.writeTags
+                                            ? qsTr("Older tags (ITG 16, Tech Logic, 3M, Danish, plain text) are rewritten as ISO 28560-2. A chime plays when the tag is done.")
+                                            : qsTr("Read-only mode: tags are read and checked, but nothing is written.")
                                     }
                                     Caption {
                                         Layout.fillWidth: true
-                                        visible: win.writer.lookup.state === "found"
-                                        text: [win.writer.lookup.author, win.writer.lookup.callNumber, win.writer.lookup.library]
-                                              .filter(part => part && part.length > 0).join(" · ")
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        visible: text.length > 0
-                                        color: win.warningColor
-                                        wrapMode: Text.Wrap
-                                        text: {
-                                            const lookup = win.writer.lookup
-                                            switch (lookup.state) {
-                                            case "found":
-                                                if (lookup.count > 1)
-                                                    return qsTr("Koha has %1 items with this barcode.").arg(lookup.count)
-                                                return lookup.status ? qsTr("Koha has it as %1.").arg(lookup.status) : ""
-                                            case "missing": return qsTr("Koha has no item with this barcode. Check it; it's still written if you place a tag.")
-                                            case "failed": return qsTr("Couldn't look it up in Koha: %1").arg(lookup.message)
-                                            default: return ""
-                                            }
-                                        }
-                                    }
-                                    Caption {
-                                        Layout.fillWidth: true
-                                        visible: win.writer.lookup.state === "off"
-                                        text: qsTr("Koha isn't set up (Settings → Koha), so the barcode can't be looked up.")
-                                    }
-                                }
-
-                                // A tag that holds other data: written only when asked.
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Layout.topMargin: 4
-                                    visible: writerCard.mode === "occupied"
-                                    spacing: 6
-                                    Label {
-                                        objectName: "writerOccupied"
-                                        Layout.fillWidth: true
-                                        text: win.writer.occupied.message || ""
-                                        wrapMode: Text.Wrap
-                                    }
-                                    RowLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 10
-                                        PrimaryButton {
-                                            objectName: "overwriteTag"
-                                            text: qsTr("Overwrite")
-                                            onClicked: {
-                                                win.writer.overwrite()
-                                                writerBarcode.forceActiveFocus()
-                                            }
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: qsTr("or lift the tag to keep it")
-                                        }
-                                    }
-                                }
-
-                                // What the tag on the reader holds, while no barcode waits.
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    visible: writerCard.mode === "onreader"
-                                    spacing: 6
-                                    Flow {
-                                        Layout.fillWidth: true
-                                        spacing: 6
-                                        Chip {
-                                            text: win.writer.onReader.fromName || ""
-                                            tint: win.formatColor(win.writer.onReader.from)
-                                        }
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: win.writer.onReader.message || ""
-                                        wrapMode: Text.Wrap
-                                    }
-                                }
-
-                                // The last tag written (or tried).
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    visible: writerCard.mode === "result" || writerCard.mode === "failed"
-                                    spacing: 6
-                                    Caption {
-                                        Layout.fillWidth: true
-                                        visible: writerCard.mode === "result" && !win.tagPresent
+                                        visible: win.hasResult && !win.tagPresent && backend.phase === "idle"
                                         text: qsTr("Last item")
                                     }
                                     Label {
-                                        objectName: "writerItemId"
+                                        objectName: "cardItemId"
                                         Layout.fillWidth: true
-                                        visible: writerCard.mode === "result"
-                                        text: writerCard.last.itemId || ""
+                                        visible: win.hasResult
+                                        text: win.last.itemId || qsTr("No item ID")
                                         font.pixelSize: 26
                                         font.bold: true
                                         font.family: "monospace"
                                         elide: Text.ElideRight
                                     }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        visible: writerCard.mode === "result" && text.length > 0
-                                        text: writerCard.last.title || ""
-                                        font.bold: true
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: 2
-                                        elide: Text.ElideRight
-                                    }
                                     Flow {
                                         Layout.fillWidth: true
+                                        visible: win.hasResult
                                         spacing: 6
                                         Chip {
-                                            text: writerCard.last.fromName || ""
-                                            tint: win.formatColor(writerCard.last.from)
+                                            text: win.last.fromName || ""
+                                            tint: win.formatColor(win.last.from)
                                         }
                                         Label {
-                                            visible: writerCard.last.outcome === "written"
+                                            visible: win.last.outcome === "converted"
                                             text: "→"
                                             color: win.secondaryColor
                                             topPadding: 2
                                         }
                                         Chip {
-                                            visible: writerCard.last.outcome === "written"
+                                            visible: win.last.outcome === "converted"
                                             text: qsTr("ISO 28560-2")
                                             tint: win.selectionColor
                                         }
                                         Chip {
-                                            visible: writerCard.last.outcome !== "written"
-                                            text: win.writerLabel(writerCard.last.outcome)
-                                            tint: win.writerColor(writerCard.last.outcome)
+                                            visible: win.last.outcome !== "converted"
+                                            text: win.outcomeLabel(win.last.outcome)
+                                            tint: win.outcomeColor(win.last.outcome)
                                         }
                                     }
                                     Label {
-                                        objectName: "writerMessage"
+                                        objectName: "cardMessage"
                                         Layout.fillWidth: true
-                                        text: writerCard.last.message || ""
+                                        visible: win.hasResult
+                                        text: win.last.message || ""
                                         wrapMode: Text.Wrap
                                     }
                                     Caption {
                                         Layout.fillWidth: true
-                                        text: qsTr("UID %1").arg(writerCard.last.uid || "")
+                                        visible: win.hasResult
+                                        text: qsTr("UID %1").arg(win.last.uid || "")
                                         font.family: "monospace"
                                     }
                                 }
                             }
-                        }
 
-                        Item { Layout.fillHeight: true }
+                            Item { Layout.fillHeight: true }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            OutlinedCheckBox {
-                                objectName: "writerLookup"
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: qsTr("Look up items in Koha")
-                                checked: backend.settings.writerLookup === true
-                                onToggled: {
-                                    backend.setWriterLookup(checked)
-                                    writerBarcode.forceActiveFocus()
+                                OutlinedCheckBox {
+                                    objectName: "writeTags"
+                                    Layout.fillWidth: true
+                                    text: qsTr("Write ISO data to tags")
+                                    checked: backend.writeTags
+                                    onToggled: backend.setWriteTags(checked)
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Turn this off to read tags and see what would be written without changing them.")
                                 }
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Show each barcode's title and call number from Koha before it's written. Leave it off when items are tagged before they're catalogued.")
+                                Button {
+                                    objectName: "toggleReading"
+                                    text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                    onClicked: backend.running ? backend.stop() : backend.start()
+                                }
                             }
-                            Button {
-                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
-                                onClicked: backend.running ? backend.stop() : backend.start()
-                            }
-                        }
 
-                        Rectangle {
-                            objectName: "writerSimulatorPanel"
-                            visible: backend.simulator
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: writerSimulatorContent.implicitHeight + 24
-                            radius: 4
-                            color: "transparent"
-                            border.color: Qt.alpha(win.warningColor, 0.6)
-                            ColumnLayout {
-                                id: writerSimulatorContent
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 6
-                                Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+                            TagSimulator { objectName: "simulatorPanel" }
+                        }
+                    }
+
+                    Panel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Heading { text: qsTr("Session") }
+                                Item { Layout.fillWidth: true }
+                                Repeater {
+                                    model: [
+                                        {key: "converted", label: qsTr("Converted")},
+                                        {key: "already", label: qsTr("Already ISO")},
+                                        {key: "readonly", label: qsTr("Read only")},
+                                        {key: "skipped", label: qsTr("Skipped")},
+                                        {key: "failed", label: qsTr("Failed")}
+                                    ]
+                                    delegate: Chip {
+                                        required property var modelData
+                                        objectName: "count-" + modelData.key
+                                        visible: modelData.key !== "readonly" || backend.counts.readonly > 0
+                                        tint: win.outcomeColor(modelData.key)
+                                        text: modelData.label + "  " + (backend.counts[modelData.key] || 0)
+                                    }
+                                }
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                text: qsTr("Every result is also saved to retag-log.csv in the data folder.")
+                                ToolTip.visible: logHover.hovered
+                                ToolTip.text: backend.logFile
+                                HoverHandler { id: logHover }
+                            }
+
+                            ListView {
+                                id: resultList
+                                objectName: "resultList"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                model: backend.results
+                                readonly property real formatWidth: 130
+                                readonly property real resultWidth: Math.max(220, (width - 12) * 0.46)
+                                ScrollBar.vertical: ScrollBar {}
+                                headerPositioning: ListView.OverlayHeader
+                                header: GridRow {
+                                    z: 2
+                                    heading: true
+                                    width: resultList.width - 12
+                                    implicitHeight: 36
+                                    visible: resultList.count > 0
+                                    height: visible ? implicitHeight : 0
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.leftMargin: 12
+                                            text: qsTr("Item")
+                                            color: win.secondaryColor
+                                            font.bold: true
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: resultList.formatWidth
+                                            Label { text: qsTr("Was"); color: win.secondaryColor; font.bold: true }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: resultList.resultWidth
+                                            Label { text: qsTr("Result"); color: win.secondaryColor; font.bold: true }
+                                        }
+                                    }
+                                }
+                                delegate: GridRow {
+                                    id: row
+                                    required property var modelData
+                                    required property int index
+                                    alternate: index % 2 !== 0
+                                    width: ListView.view.width - 12
+                                    height: Math.max(56, Math.max(itemColumn.implicitHeight, resultColumn.implicitHeight) + 16)
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        ColumnLayout {
+                                            id: itemColumn
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.leftMargin: 12
+                                            Layout.rightMargin: 12
+                                            spacing: 2
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: row.modelData.itemId || qsTr("No item ID")
+                                                font.bold: true
+                                                font.family: "monospace"
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: qsTr("%1 · UID %2").arg(win.timeOf(row.modelData.time)).arg(row.modelData.uid)
+                                                elide: Text.ElideRight
+                                                wrapMode: Text.NoWrap
+                                            }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: resultList.formatWidth
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: row.modelData.fromName
+                                                color: win.formatColor(row.modelData.from)
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            id: resultColumn
+                                            columnWidth: resultList.resultWidth
+                                            Label {
+                                                text: win.outcomeLabel(row.modelData.outcome)
+                                                color: win.outcomeColor(row.modelData.outcome)
+                                                font.bold: true
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: row.modelData.message
+                                                maximumLineCount: 3
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                    }
+                                }
+                                Caption {
+                                    anchors.centerIn: parent
+                                    width: Math.min(parent.width - 40, 360)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    visible: resultList.count === 0
+                                    text: qsTr("Each tag you place on the reader is listed here with what it was and what Retagger did.")
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    objectName: "saveResults"
+                                    text: qsTr("Save results…")
+                                    enabled: resultList.count > 0
+                                    onClicked: saveResultsDialog.open()
+                                }
+                                Button {
+                                    text: qsTr("Clear")
+                                    enabled: resultList.count > 0
+                                    onClicked: clearDialog.open()
+                                }
                                 Caption {
                                     Layout.fillWidth: true
-                                    text: qsTr("Tags and barcodes (Ctrl+1 to Ctrl+5):")
+                                    text: backend.status
+                                    elide: Text.ElideRight
+                                    wrapMode: Text.NoWrap
                                 }
-                                GridLayout {
-                                    Layout.fillWidth: true
-                                    columns: 3
-                                    columnSpacing: 6
-                                    rowSpacing: 6
-                                    SimulateButton { kind: "blank"; text: qsTr("Blank tag") }
-                                    SimulateButton { kind: "iso"; text: qsTr("ISO tag") }
-                                    SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
-                                    SimulateButton { kind: "locked"; text: qsTr("Locked tag") }
-                                    Button {
-                                        objectName: "demoBarcode"
-                                        Layout.fillWidth: true
-                                        text: qsTr("Barcode")
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 600
-                                        ToolTip.text: qsTr("A made-up barcode, as if scanned (Ctrl+5)")
-                                        onClicked: win.demoBarcode()
-                                    }
-                                    Button {
-                                        Layout.fillWidth: true
-                                        text: qsTr("Take off")
-                                        enabled: win.tagPresent
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 600
-                                        ToolTip.text: qsTr("Take the tags off the reader (Ctrl+0)")
-                                        onClicked: win.simulate("clear")
-                                    }
+                                Button {
+                                    text: qsTr("Open data folder")
+                                    onClicked: backend.openDataFolder()
                                 }
                             }
                         }
                     }
                 }
 
-                Panel {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
+                // ---- Inventory ----------------------------------------------------
+                RowLayout {
+                    id: inventoryPage
+                    objectName: "inventoryPage"
+                    property string list: "missing"
+                    readonly property var model: list === "problems" ? win.inv.problems
+                                               : list === "unknown" ? win.inv.unknown
+                                               : list === "found" ? win.inv.found : win.inv.missing
+                    spacing: 18
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Heading { text: qsTr("Session") }
-                            Item { Layout.fillWidth: true }
-                            Repeater {
-                                model: [
-                                    {key: "written", label: qsTr("Written")},
-                                    {key: "already", label: qsTr("Already on tag")},
-                                    {key: "failed", label: qsTr("Failed")}
-                                ]
-                                delegate: Chip {
-                                    required property var modelData
-                                    objectName: "writerCount-" + modelData.key
-                                    tint: win.writerColor(modelData.key)
-                                    text: modelData.label + "  " + (win.writer.counts[modelData.key] || 0)
-                                }
-                            }
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            text: qsTr("Every result is also saved to tag-writer-log.csv in the data folder.")
-                            ToolTip.visible: writerLogHover.hovered
-                            ToolTip.text: win.writer.logFile
-                            HoverHandler { id: writerLogHover }
-                        }
+                    Panel {
+                        Layout.preferredWidth: 360
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
 
-                        ListView {
-                            id: writerList
-                            objectName: "writerList"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            model: win.writer.results
-                            readonly property real formatWidth: 130
-                            readonly property real resultWidth: Math.max(220, (width - 12) * 0.42)
-                            ScrollBar.vertical: ScrollBar {}
-                            headerPositioning: ListView.OverlayHeader
-                            header: GridRow {
-                                z: 2
-                                heading: true
-                                width: writerList.width - 12
-                                implicitHeight: 36
-                                visible: writerList.count > 0
-                                height: visible ? implicitHeight : 0
-                                RowLayout {
-                                    anchors.fill: parent
-                                    spacing: 0
+                            ReaderStatus { Layout.fillWidth: true }
+
+                            Rectangle {
+                                id: scanCard
+                                objectName: "scanCard"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                implicitHeight: scanContent.implicitHeight + 32
+                                radius: 4
+                                readonly property var scan: win.inv.lastScan
+                                readonly property bool showScan: win.inv.state === "ready" && scan.list !== undefined
+                                readonly property color tint: showScan ? win.listColor(scan.list) : win.gridColor
+                                color: showScan ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                                border.color: tint
+                                border.width: showScan ? 2 : 1
+                                ColumnLayout {
+                                    id: scanContent
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 16
+                                    spacing: 6
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        BusyIndicator {
+                                            visible: backend.phase !== "idle"
+                                            running: visible
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                        }
+                                        Label {
+                                            objectName: "scanHeadline"
+                                            Layout.fillWidth: true
+                                            text: win.scanHeadline()
+                                            font.pixelSize: 19
+                                            font.bold: true
+                                            wrapMode: Text.Wrap
+                                            color: scanCard.showScan ? scanCard.tint : win.foregroundColor
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: !scanCard.showScan
+                                        text: win.inv.state === "ready"
+                                            ? qsTr("Hold the wand over each item's tag, or type or scan its barcode below. Items on the list tick; problem items buzz.")
+                                            : qsTr("Pull a report from Koha for the shelves you're checking, then scan them.")
+                                    }
+                                    Label {
+                                        objectName: "scanBarcode"
+                                        Layout.fillWidth: true
+                                        visible: scanCard.showScan && !!scanCard.scan.barcode
+                                        text: scanCard.scan.barcode || ""
+                                        font.pixelSize: 24
+                                        font.bold: true
+                                        font.family: "monospace"
+                                        elide: Text.ElideRight
+                                    }
                                     Label {
                                         Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.leftMargin: 12
-                                        text: qsTr("Item")
-                                        color: win.secondaryColor
+                                        visible: scanCard.showScan && scanCard.scan.list !== "failed"
+                                        text: scanCard.scan.title || ""
                                         font.bold: true
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 2
+                                        elide: Text.ElideRight
                                     }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: writerList.formatWidth
-                                        Label { text: qsTr("Was"); color: win.secondaryColor; font.bold: true }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: text.length > 0 && scanCard.showScan
+                                        text: [scanCard.scan.author, scanCard.scan.callNumber, scanCard.scan.location].filter(part => !!part).join(" · ")
+                                        elide: Text.ElideRight
+                                        wrapMode: Text.NoWrap
                                     }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: writerList.resultWidth
-                                        Label { text: qsTr("Result"); color: win.secondaryColor; font.bold: true }
+                                    Label {
+                                        objectName: "scanStatus"
+                                        Layout.fillWidth: true
+                                        visible: scanCard.showScan && scanCard.scan.list !== "found"
+                                        text: scanCard.scan.status || ""
+                                        color: scanCard.tint
+                                        wrapMode: Text.Wrap
                                     }
                                 }
                             }
-                            delegate: GridRow {
-                                id: writerRow
-                                required property var modelData
-                                required property int index
-                                alternate: index % 2 !== 0
-                                width: ListView.view.width - 12
-                                height: Math.max(56, Math.max(writerItemColumn.implicitHeight, writerResultColumn.implicitHeight) + 16)
-                                RowLayout {
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                enabled: win.inv.state === "ready"
+                                OutlinedTextField {
+                                    id: barcodeEntry
+                                    objectName: "barcodeEntry"
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("Barcode (Ctrl+B)")
+                                    Accessible.name: qsTr("Barcode")
+                                    onAccepted: {
+                                        win.inv.addBarcode(text)
+                                        clear()
+                                    }
+                                }
+                                Button {
+                                    text: qsTr("Add")
+                                    enabled: barcodeEntry.text.trim().length > 0
+                                    onClicked: barcodeEntry.accepted()
+                                }
+                            }
+
+                            Item { Layout.fillHeight: true }
+
+                            Button {
+                                Layout.alignment: Qt.AlignRight
+                                enabled: win.inv.state === "ready"
+                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                onClicked: backend.running ? backend.stop() : backend.start()
+                            }
+
+                            Rectangle {
+                                objectName: "scanSimulatorPanel"
+                                visible: backend.simulator && win.inv.state === "ready"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                implicitHeight: scanSimulatorContent.implicitHeight + 24
+                                radius: 4
+                                color: "transparent"
+                                border.color: Qt.alpha(win.warningColor, 0.6)
+                                ColumnLayout {
+                                    id: scanSimulatorContent
                                     anchors.fill: parent
-                                    spacing: 0
-                                    ColumnLayout {
-                                        id: writerItemColumn
+                                    anchors.margins: 12
+                                    spacing: 6
+                                    Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+                                    Caption {
                                         Layout.fillWidth: true
-                                        Layout.preferredWidth: 1
-                                        Layout.leftMargin: 12
-                                        Layout.rightMargin: 12
-                                        spacing: 2
+                                        text: qsTr("Fictional items (Ctrl+1 to Ctrl+5):")
+                                    }
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: 2
+                                        columnSpacing: 6
+                                        rowSpacing: 6
+                                        SimulateButton { scan: true; kind: "shelf"; text: qsTr("On the list") }
+                                        SimulateButton { scan: true; kind: "problem"; text: qsTr("Problem item") }
+                                        SimulateButton { scan: true; kind: "unknown"; text: qsTr("Not in report") }
+                                        SimulateButton { scan: true; kind: "unreadable"; text: qsTr("Blank tag") }
+                                        SimulateButton { scan: true; kind: "security"; text: qsTr("Security off") }
+                                    }
+                                    Button {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Take the tags away (Ctrl+0)")
+                                        enabled: win.tagPresent
+                                        onClicked: win.simulate("clear")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Panel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        // No report yet.
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 60, 460)
+                            visible: win.inv.state === "empty"
+                            spacing: 12
+                            Image {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 72
+                                Layout.preferredHeight: 72
+                                sourceSize: Qt.size(144, 144)
+                                source: "qrc:/inventory.svg"
+                            }
+                            Heading {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("No inventory in progress")
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: win.inv.kohaConfigured
+                                    ? qsTr("Choose the library and shelving location you're checking. STACKS pulls those items from Koha once, then checks every scan against that list without asking Koha again.")
+                                    : qsTr("STACKS needs a Koha API key to pull the list of items. Add it in Settings → Koha.")
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: text.length > 0
+                                text: win.inv.message
+                                wrapMode: Text.Wrap
+                                color: win.warningColor
+                            }
+                            PrimaryButton {
+                                objectName: "newInventory"
+                                Layout.alignment: Qt.AlignHCenter
+                                text: win.inv.kohaConfigured ? qsTr("New inventory…") : qsTr("Set up Koha…")
+                                onClicked: win.inv.kohaConfigured ? pullDialog.start(win.inv) : settingsEditor.editOne(win.settingsPages.koha)
+                            }
+                        }
+
+                        // Pulling.
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 60, 460)
+                            visible: win.inv.state === "pulling"
+                            spacing: 12
+                            Heading {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("Pulling the report from Koha…")
+                            }
+                            ProgressBar {
+                                Layout.fillWidth: true
+                                from: 0
+                                to: Math.max(1, win.inv.pullTotal)
+                                value: win.inv.pullDone
+                                indeterminate: win.inv.pullTotal === 0
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: win.inv.pullTotal > 0
+                                    ? qsTr("%1 of %2 items. Large reports take a few minutes: Koha is asked in small steps so it isn't overloaded.").arg(win.number(win.inv.pullDone)).arg(win.number(win.inv.pullTotal))
+                                    : qsTr("Asking Koha…")
+                            }
+                            Button {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("Cancel")
+                                onClicked: win.inv.cancelPull()
+                            }
+                        }
+
+                        // The lists.
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+                            visible: win.inv.state === "ready"
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Heading { text: qsTr("Inventory") }
+                                Item { Layout.fillWidth: true }
+                                Button {
+                                    text: qsTr("New inventory…")
+                                    enabled: win.inv.kohaConfigured
+                                    onClicked: pullDialog.start(win.inv)
+                                }
+                                Button {
+                                    objectName: "endInventory"
+                                    text: qsTr("End inventory…")
+                                    onClicked: endDialog.open()
+                                }
+                            }
+                            Caption {
+                                objectName: "inventoryScope"
+                                Layout.fillWidth: true
+                                text: (win.inv.scope.description || "") + (win.inv.scope.pulledAt
+                                      ? qsTr(" · pulled %1").arg(new Date(win.inv.scope.pulledAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : "")
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                            }
+                            ProgressBar {
+                                Layout.fillWidth: true
+                                from: 0
+                                to: Math.max(1, win.inv.counts.expected || 0)
+                                value: win.inv.counts.foundExpected || 0
+                            }
+                            Label {
+                                objectName: "inventoryProgress"
+                                Layout.fillWidth: true
+                                text: qsTr("%1 of %2 expected items found").arg(win.number(win.inv.counts.foundExpected)).arg(win.number(win.inv.counts.expected))
+                                      + ((win.inv.counts.away || 0) > 0
+                                         ? qsTr(" · %1 more aren't expected on the shelf (checked out, lost, withdrawn or elsewhere)").arg(win.number(win.inv.counts.away)) : "")
+                                wrapMode: Text.Wrap
+                            }
+                            RowLayout {
+                                objectName: "lastSeenStatus"
+                                Layout.fillWidth: true
+                                visible: !!win.inv.lastSeen.enabled
+                                spacing: 8
+                                readonly property var seen: win.inv.lastSeen
+                                BusyIndicator {
+                                    visible: !!parent.seen.working
+                                    running: visible
+                                    Layout.preferredWidth: 20
+                                    Layout.preferredHeight: 20
+                                }
+                                Caption {
+                                    objectName: "lastSeenText"
+                                    Layout.fillWidth: true
+                                    text: parent.seen.problem
+                                        ? qsTr("Last seen updates stopped: %1").arg(parent.seen.problem)
+                                        : qsTr("Last seen in Koha: %1 updated").arg(win.number(parent.seen.updated))
+                                          + ((parent.seen.waiting || 0) > 0 ? qsTr(" · %1 waiting").arg(win.number(parent.seen.waiting)) : "")
+                                          + ((parent.seen.skipped || 0) > 0 ? qsTr(" · %1 skipped (see the scanned report)").arg(win.number(parent.seen.skipped)) : "")
+                                    color: parent.seen.problem ? win.dangerColor : win.secondaryColor
+                                    wrapMode: Text.Wrap
+                                }
+                                Button {
+                                    visible: !!parent.seen.problem
+                                    text: qsTr("Try again")
+                                    onClicked: win.inv.retryLastSeen()
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Repeater {
+                                        model: ["missing", "problems", "unknown", "found"]
+                                        delegate: SegmentButton {
+                                            required property string modelData
+                                            objectName: "list-" + modelData
+                                            readonly property var listModel: modelData === "problems" ? win.inv.problems
+                                                                           : modelData === "unknown" ? win.inv.unknown
+                                                                           : modelData === "found" ? win.inv.found : win.inv.missing
+                                            text: win.listLabel(modelData) + "  " + win.number(listModel.total)
+                                            checked: inventoryPage.list === modelData
+                                            onClicked: inventoryPage.list = modelData
+                                        }
+                                    }
+                                }
+                                OutlinedTextField {
+                                    id: listFilter
+                                    objectName: "listFilter"
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.preferredWidth: 160
+                                    placeholderText: qsTr("Filter (Ctrl+F)")
+                                    Accessible.name: qsTr("Filter the lists")
+                                    text: win.inv.search
+                                    onTextEdited: win.inv.search = text
+                                }
+                            }
+
+                            ListView {
+                                id: inventoryList
+                                objectName: "inventoryList"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                model: inventoryPage.model
+                                readonly property real callWidth: Math.max(110, Math.min(200, (width - 12) * 0.26))
+                                readonly property real statusWidth: Math.max(130, Math.min(320, (width - 12) * 0.32))
+                                ScrollBar.vertical: ScrollBar {}
+                                headerPositioning: ListView.OverlayHeader
+                                header: GridRow {
+                                    z: 2
+                                    heading: true
+                                    width: inventoryList.width - 12
+                                    implicitHeight: 36
+                                    visible: inventoryList.count > 0
+                                    height: visible ? implicitHeight : 0
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
                                         Label {
                                             Layout.fillWidth: true
-                                            text: writerRow.modelData.itemId
+                                            Layout.preferredWidth: 1
+                                            Layout.leftMargin: 12
+                                            text: qsTr("Item")
+                                            color: win.secondaryColor
+                                            font.bold: true
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: inventoryList.callWidth
+                                            Label { text: qsTr("Call number"); color: win.secondaryColor; font.bold: true }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: inventoryList.statusWidth
+                                            Label {
+                                                text: inventoryPage.list === "missing" ? qsTr("Last seen") : qsTr("Status")
+                                                color: win.secondaryColor
+                                                font.bold: true
+                                            }
+                                        }
+                                    }
+                                }
+                                delegate: GridRow {
+                                    id: entry
+                                    required property int index
+                                    required property string barcode
+                                    required property string title
+                                    required property string author
+                                    required property string callNumber
+                                    required property string location
+                                    required property string status
+                                    required property string time
+                                    alternate: index % 2 !== 0
+                                    width: ListView.view.width - 12
+                                    height: Math.max(56, Math.max(entryItem.implicitHeight, entryStatus.implicitHeight) + 16)
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        ColumnLayout {
+                                            id: entryItem
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.leftMargin: 12
+                                            Layout.rightMargin: 12
+                                            spacing: 2
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: entry.title
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: [entry.barcode, entry.author].filter(part => !!part).join(" · ")
+                                                elide: Text.ElideRight
+                                                wrapMode: Text.NoWrap
+                                            }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: inventoryList.callWidth
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: entry.callNumber
+                                                font.family: "monospace"
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: entry.location
+                                                elide: Text.ElideRight
+                                                wrapMode: Text.NoWrap
+                                            }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            id: entryStatus
+                                            columnWidth: inventoryList.statusWidth
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: entry.status
+                                                color: win.listColor(inventoryPage.list)
+                                                font.bold: inventoryPage.list !== "missing"
+                                                wrapMode: Text.Wrap
+                                                maximumLineCount: 3
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                visible: entry.time.length > 0
+                                                text: qsTr("Scanned %1").arg(win.timeOf(entry.time))
+                                            }
+                                        }
+                                    }
+                                }
+                                Caption {
+                                    anchors.centerIn: parent
+                                    width: Math.min(parent.width - 40, 380)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    visible: inventoryList.count === 0
+                                    text: inventoryPage.model.total > 0 ? qsTr("Nothing here matches the filter.")
+                                        : inventoryPage.list === "missing" ? qsTr("Every item expected on these shelves has been found.")
+                                        : inventoryPage.list === "problems" ? qsTr("No problem items so far. Scanned items whose Koha status needs attention are listed here.")
+                                        : inventoryPage.list === "unknown" ? qsTr("Every item scanned so far is in the report.")
+                                        : qsTr("Items you scan that are in the report and in order are listed here.")
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    objectName: "exportList"
+                                    text: qsTr("Export %1…").arg(win.listLabel(inventoryPage.list).toLowerCase())
+                                    onClicked: exportListDialog.start(inventoryPage.list)
+                                }
+                                Button {
+                                    objectName: "exportAll"
+                                    text: qsTr("Save reports…")
+                                    onClicked: exportAllDialog.start(false)
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Missing, problems and every scan, as three CSV files in a folder you choose")
+                                }
+                                Caption {
+                                    objectName: "inventoryMessage"
+                                    Layout.fillWidth: true
+                                    text: win.inv.message
+                                    elide: Text.ElideMiddle
+                                    wrapMode: Text.NoWrap
+                                    ToolTip.visible: messageHover.hovered && truncated
+                                    ToolTip.text: text
+                                    HoverHandler { id: messageHover }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- Inspector ----------------------------------------------------
+                RowLayout {
+                    id: inspectorPage
+                    objectName: "inspectorPage"
+                    property int selected: 0
+                    readonly property var current: selected < backend.inspections.length ? backend.inspections[selected] : null
+                    readonly property bool readOk: current !== null && current.outcome === "read"
+                    spacing: 18
+
+                    // A new tag is shown as soon as it's read.
+                    Connections {
+                        target: backend
+                        function onInspectionsChanged() { inspectorPage.selected = 0 }
+                    }
+
+                    Panel {
+                        Layout.preferredWidth: 360
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+
+                            ReaderStatus { Layout.fillWidth: true }
+                            Caption {
+                                Layout.fillWidth: true
+                                text: qsTr("Inspector only reads: nothing on the tag is changed.")
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                Label { text: qsTr("Tags read"); font.bold: true }
+                                Item { Layout.fillWidth: true }
+                                Caption { text: win.number(backend.inspections.length) }
+                            }
+
+                            ListView {
+                                id: inspectedList
+                                objectName: "inspectedList"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 2
+                                model: backend.inspections
+                                ScrollBar.vertical: ScrollBar {}
+                                delegate: Rectangle {
+                                    id: inspectedRow
+                                    required property var modelData
+                                    required property int index
+                                    readonly property bool chosen: index === inspectorPage.selected
+                                    width: ListView.view.width - 12
+                                    height: inspectedRowContent.implicitHeight + 14
+                                    radius: 4
+                                    color: chosen ? Qt.alpha(win.selectionColor, 0.16) : rowHover.hovered ? win.activeColor : "transparent"
+                                    border.color: chosen ? win.selectionColor : "transparent"
+                                    ColumnLayout {
+                                        id: inspectedRowContent
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 10
+                                        anchors.rightMargin: 10
+                                        spacing: 1
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: inspectedRow.modelData.outcome !== "read" ? qsTr("Couldn't read")
+                                                    : inspectedRow.modelData.itemId || qsTr("No item ID")
+                                                font.bold: true
+                                                font.family: inspectedRow.modelData.itemId ? "monospace" : win.font.family
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                text: inspectedRow.modelData.fromName || ""
+                                                color: win.formatColor(inspectedRow.modelData.from)
+                                            }
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: qsTr("%1 · UID %2").arg(win.timeOf(inspectedRow.modelData.time)).arg(inspectedRow.modelData.uid)
+                                            elide: Text.ElideRight
+                                            wrapMode: Text.NoWrap
+                                        }
+                                    }
+                                    HoverHandler { id: rowHover }
+                                    TapHandler { onTapped: inspectorPage.selected = inspectedRow.index }
+                                }
+                                Caption {
+                                    anchors.centerIn: parent
+                                    width: Math.min(parent.width - 40, 280)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    visible: inspectedList.count === 0
+                                    text: qsTr("Each tag you place on the reader is listed here.")
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    objectName: "readAgain"
+                                    Layout.fillWidth: true
+                                    text: qsTr("Read again")
+                                    enabled: win.tagPresent && backend.running
+                                    onClicked: backend.readAgain()
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Read the tags on the reader once more (F5)")
+                                }
+                                Button {
+                                    Layout.fillWidth: true
+                                    text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                    onClicked: backend.running ? backend.stop() : backend.start()
+                                }
+                            }
+
+                            TagSimulator {}
+                        }
+                    }
+
+                    Panel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 8
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 10
+                                BusyIndicator {
+                                    visible: backend.phase === "reading"
+                                    running: visible
+                                    Layout.preferredWidth: 28
+                                    Layout.preferredHeight: 28
+                                }
+                                Label {
+                                    objectName: "inspectedItemId"
+                                    Layout.fillWidth: true
+                                    text: !inspectorPage.current ? qsTr("Place a tag on the reader")
+                                        : !inspectorPage.readOk ? qsTr("Couldn't read the tag")
+                                        : inspectorPage.current.itemId || qsTr("No item ID")
+                                    font.pixelSize: 24
+                                    font.bold: true
+                                    font.family: inspectorPage.readOk && inspectorPage.current.itemId ? "monospace" : win.font.family
+                                    elide: Text.ElideRight
+                                }
+                                Chip {
+                                    visible: inspectorPage.readOk
+                                    text: inspectorPage.readOk ? inspectorPage.current.fromName : ""
+                                    tint: win.formatColor(inspectorPage.readOk ? inspectorPage.current.from : "")
+                                }
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                visible: inspectorPage.current !== null
+                                text: inspectorPage.current ? qsTr("UID %1 · read at %2").arg(inspectorPage.current.uid).arg(win.timeOf(inspectorPage.current.time)) : ""
+                            }
+                            Label {
+                                objectName: "inspectedMessage"
+                                Layout.fillWidth: true
+                                visible: text.length > 0
+                                text: inspectorPage.current ? inspectorPage.current.message || "" : ""
+                                color: inspectorPage.readOk ? win.warningColor : win.dangerColor
+                                wrapMode: Text.Wrap
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                visible: inspectorPage.current === null
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                                text: qsTr("Every tag placed on the reader is read in full: the chip, its security (AFI) and data format bytes, every block, and each field of its library data. Nothing is written.")
+                            }
+
+                            ScrollView {
+                                id: inspectorScroll
+                                objectName: "inspectorDetails"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                Layout.topMargin: 6
+                                visible: inspectorPage.readOk
+                                clip: true
+                                contentWidth: availableWidth
+                                ColumnLayout {
+                                    width: inspectorScroll.availableWidth - 12
+                                    spacing: 12
+                                    FieldGroup {
+                                        objectName: "tagFields"
+                                        title: qsTr("Tag")
+                                        rows: inspectorPage.readOk ? inspectorPage.current.tag : []
+                                    }
+                                    Repeater {
+                                        model: inspectorPage.readOk ? inspectorPage.current.sections : []
+                                        delegate: FieldGroup {
+                                            required property var modelData
+                                            objectName: "formatFields"
+                                            title: modelData.title
+                                            subtitle: modelData.detail !== modelData.title ? modelData.detail : ""
+                                            rows: modelData.fields
+                                            tint: win.formatColor(modelData.key)
+                                        }
+                                    }
+                                    Rectangle {
+                                        objectName: "memoryDump"
+                                        Layout.fillWidth: true
+                                        implicitHeight: memoryContent.implicitHeight + 24
+                                        radius: 4
+                                        color: "transparent"
+                                        border.color: win.gridColor
+                                        ColumnLayout {
+                                            id: memoryContent
+                                            anchors.left: parent.left
+                                            anchors.right: parent.right
+                                            anchors.top: parent.top
+                                            anchors.margins: 12
+                                            spacing: 3
+                                            Label { text: qsTr("Memory"); font.bold: true }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                Layout.bottomMargin: 4
+                                                text: qsTr("Every block, in tag order. If each block's bytes look back to front, change Settings → Reader → Block byte order.")
+                                            }
+                                            RowLayout {
+                                                spacing: 16
+                                                Label { Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight; text: qsTr("Block"); color: win.secondaryColor }
+                                                Label { Layout.preferredWidth: 44; horizontalAlignment: Text.AlignRight; text: qsTr("Byte"); color: win.secondaryColor }
+                                                Label { Layout.preferredWidth: hexMetrics.advanceWidth * (inspectorPage.readOk ? inspectorPage.current.blockSize * 3 : 12); text: qsTr("Data"); color: win.secondaryColor }
+                                                Label { text: qsTr("Text"); color: win.secondaryColor }
+                                            }
+                                            TextMetrics { id: hexMetrics; font.family: "monospace"; text: "0" }
+                                            Repeater {
+                                                model: inspectorPage.readOk ? inspectorPage.current.blocks : []
+                                                delegate: RowLayout {
+                                                    required property var modelData
+                                                    spacing: 16
+                                                    Label {
+                                                        Layout.preferredWidth: 44
+                                                        horizontalAlignment: Text.AlignRight
+                                                        text: modelData.index
+                                                        font.family: "monospace"
+                                                        color: win.secondaryColor
+                                                    }
+                                                    Label {
+                                                        Layout.preferredWidth: 44
+                                                        horizontalAlignment: Text.AlignRight
+                                                        text: modelData.offset
+                                                        font.family: "monospace"
+                                                        color: win.secondaryColor
+                                                    }
+                                                    TextEdit {
+                                                        Layout.preferredWidth: hexMetrics.advanceWidth * inspectorPage.current.blockSize * 3
+                                                        text: modelData.hex
+                                                        readOnly: true
+                                                        selectByMouse: true
+                                                        font.family: "monospace"
+                                                        font.pixelSize: win.font.pixelSize
+                                                        color: modelData.unreadable ? win.dangerColor : win.foregroundColor
+                                                        selectionColor: win.selectionColor
+                                                        selectedTextColor: win.colors.highlightText
+                                                    }
+                                                    Label {
+                                                        Layout.preferredWidth: hexMetrics.advanceWidth * (inspectorPage.current.blockSize + 1)
+                                                        text: modelData.text
+                                                        textFormat: Text.PlainText
+                                                        font.family: "monospace"
+                                                    }
+                                                    Label {
+                                                        visible: modelData.locked || modelData.unreadable
+                                                        text: modelData.unreadable ? qsTr("unreadable") : qsTr("locked")
+                                                        color: modelData.unreadable ? win.dangerColor : win.warningColor
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    objectName: "copyInspection"
+                                    text: qsTr("Copy")
+                                    enabled: inspectorPage.current !== null
+                                    onClicked: backend.copyInspection(inspectorPage.selected)
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Copy this tag's details as text")
+                                }
+                                Button {
+                                    objectName: "saveInspections"
+                                    text: qsTr("Save all…")
+                                    enabled: backend.inspections.length > 0
+                                    onClicked: saveInspectionsDialog.open()
+                                }
+                                Button {
+                                    text: qsTr("Clear")
+                                    enabled: backend.inspections.length > 0
+                                    onClicked: backend.clearInspections()
+                                }
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: backend.status
+                                    elide: Text.ElideRight
+                                    wrapMode: Text.NoWrap
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- Shelf Order --------------------------------------------------
+                RowLayout {
+                    id: shelfPage
+                    objectName: "shelfPage"
+                    property string list: "misplaced"
+                    readonly property var model: list === "unknown" ? win.shelf.unknown
+                                               : list === "sequence" ? win.shelf.sequence : win.shelf.misplaced
+                    spacing: 18
+
+                    Panel {
+                        Layout.preferredWidth: 360
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+
+                            ReaderStatus { Layout.fillWidth: true }
+
+                            Rectangle {
+                                id: shelfCard
+                                objectName: "shelfCard"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                implicitHeight: shelfCardContent.implicitHeight + 32
+                                radius: 4
+                                readonly property var scan: win.shelf.lastScan
+                                readonly property bool showScan: win.shelf.state === "ready" && scan.list !== undefined
+                                readonly property var earlier: showScan ? (scan.earlier || []) : []
+                                readonly property string kind: scan.list === "failed" ? "problems" : earlier.length > 0 ? "misplaced" : (scan.kind || "")
+                                readonly property color tint: showScan ? win.listColor(kind) : win.gridColor
+                                color: showScan ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                                border.color: tint
+                                border.width: showScan ? 2 : 1
+                                ColumnLayout {
+                                    id: shelfCardContent
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 16
+                                    spacing: 6
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        BusyIndicator {
+                                            visible: backend.phase !== "idle"
+                                            running: visible
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                        }
+                                        Label {
+                                            objectName: "shelfHeadline"
+                                            Layout.fillWidth: true
+                                            text: win.shelfHeadline()
+                                            font.pixelSize: 19
+                                            font.bold: true
+                                            wrapMode: Text.Wrap
+                                            color: shelfCard.showScan ? shelfCard.tint : win.foregroundColor
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: !shelfCard.showScan
+                                        text: win.shelf.state === "ready"
+                                            ? qsTr("Sweep the wand along the shelves in call number order, one tag after the next. Items in order tick; items out of place buzz.")
+                                            : qsTr("Pull a report from Koha for the shelves you're putting in order, then sweep them.")
+                                    }
+                                    Label {
+                                        objectName: "shelfCallNumber"
+                                        Layout.fillWidth: true
+                                        visible: shelfCard.showScan && !!shelfCard.scan.callNumber
+                                        text: shelfCard.scan.callNumber || ""
+                                        font.pixelSize: 24
+                                        font.bold: true
+                                        font.family: "monospace"
+                                        elide: Text.ElideRight
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: shelfCard.showScan && shelfCard.scan.list !== "failed"
+                                        text: shelfCard.scan.title || ""
+                                        font.bold: true
+                                        wrapMode: Text.Wrap
+                                        maximumLineCount: 2
+                                        elide: Text.ElideRight
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: text.length > 0 && shelfCard.showScan
+                                        text: [shelfCard.scan.barcode, shelfCard.scan.author].filter(part => !!part).join(" · ")
+                                        elide: Text.ElideRight
+                                        wrapMode: Text.NoWrap
+                                    }
+                                    Label {
+                                        objectName: "shelfStatus"
+                                        Layout.fillWidth: true
+                                        visible: shelfCard.showScan && shelfCard.scan.kind !== "order"
+                                        text: shelfCard.scan.status || ""
+                                        color: win.listColor(shelfCard.scan.list === "failed" ? "problems" : shelfCard.scan.kind)
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Repeater {
+                                        model: shelfCard.earlier
+                                        delegate: ColumnLayout {
+                                            required property var modelData
+                                            Layout.fillWidth: true
+                                            Layout.topMargin: 6
+                                            spacing: 2
+                                            Rectangle {
+                                                Layout.fillWidth: true
+                                                Layout.bottomMargin: 4
+                                                implicitHeight: 1
+                                                color: Qt.alpha(win.dangerColor, 0.4)
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.callNumber || modelData.barcode || ""
+                                                font.family: "monospace"
+                                                font.bold: true
+                                                color: win.dangerColor
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: modelData.title || ""
+                                                elide: Text.ElideRight
+                                                wrapMode: Text.NoWrap
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: modelData.status || ""
+                                                color: win.dangerColor
+                                                wrapMode: Text.Wrap
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                enabled: win.shelf.state === "ready"
+                                OutlinedTextField {
+                                    id: shelfBarcode
+                                    objectName: "shelfBarcode"
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("Barcode (Ctrl+B)")
+                                    Accessible.name: qsTr("Barcode")
+                                    onAccepted: {
+                                        win.shelf.addBarcode(text)
+                                        clear()
+                                    }
+                                }
+                                Button {
+                                    text: qsTr("Add")
+                                    enabled: shelfBarcode.text.trim().length > 0
+                                    onClicked: shelfBarcode.accepted()
+                                }
+                            }
+
+
+                            Item { Layout.fillHeight: true }
+
+                            Button {
+                                Layout.alignment: Qt.AlignRight
+                                enabled: win.shelf.state === "ready"
+                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                onClicked: backend.running ? backend.stop() : backend.start()
+                            }
+
+                            Rectangle {
+                                objectName: "shelfSimulatorPanel"
+                                visible: backend.simulator && win.shelf.state === "ready"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                implicitHeight: shelfSimulatorContent.implicitHeight + 24
+                                radius: 4
+                                color: "transparent"
+                                border.color: Qt.alpha(win.warningColor, 0.6)
+                                ColumnLayout {
+                                    id: shelfSimulatorContent
+                                    anchors.fill: parent
+                                    anchors.margins: 12
+                                    spacing: 6
+                                    Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Fictional items (Ctrl+1 to Ctrl+4):")
+                                    }
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: 2
+                                        columnSpacing: 6
+                                        rowSpacing: 6
+                                        SimulateButton { scan: true; kind: "shelf"; text: qsTr("Next along") }
+                                        SimulateButton { scan: true; kind: "misplaced"; text: qsTr("Out of place") }
+                                        SimulateButton { scan: true; kind: "unknown"; text: qsTr("Not in report") }
+                                        SimulateButton { scan: true; kind: "unreadable"; text: qsTr("Blank tag") }
+                                    }
+                                    Button {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Take the tags away (Ctrl+0)")
+                                        enabled: win.tagPresent
+                                        onClicked: win.simulate("clear")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Panel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        // No report yet.
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 60, 460)
+                            visible: win.shelf.state === "empty"
+                            spacing: 12
+                            Image {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 72
+                                Layout.preferredHeight: 72
+                                sourceSize: Qt.size(144, 144)
+                                source: "qrc:/shelforder.svg"
+                            }
+                            Heading {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("No shelf report yet")
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: win.shelf.kohaConfigured
+                                    ? qsTr("Choose the library and shelving location you're putting in order. STACKS pulls their call numbers from Koha once, then checks each item's place as you sweep, without asking Koha again.")
+                                    : qsTr("STACKS needs a Koha API key to pull the call numbers. Add it in Settings → Koha.")
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                visible: text.length > 0
+                                text: win.shelf.message
+                                wrapMode: Text.Wrap
+                                color: win.warningColor
+                            }
+                            PrimaryButton {
+                                objectName: "newShelfReport"
+                                Layout.alignment: Qt.AlignHCenter
+                                text: win.shelf.kohaConfigured ? qsTr("New shelf report…") : qsTr("Set up Koha…")
+                                onClicked: win.shelf.kohaConfigured ? pullDialog.start(win.shelf) : settingsEditor.editOne(win.settingsPages.koha)
+                            }
+                        }
+
+                        // Pulling.
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            width: Math.min(parent.width - 60, 460)
+                            visible: win.shelf.state === "pulling"
+                            spacing: 12
+                            Heading {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("Pulling the report from Koha…")
+                            }
+                            ProgressBar {
+                                Layout.fillWidth: true
+                                from: 0
+                                to: Math.max(1, win.shelf.pullTotal)
+                                value: win.shelf.pullDone
+                                indeterminate: win.shelf.pullTotal === 0
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                horizontalAlignment: Text.AlignHCenter
+                                text: win.shelf.pullTotal > 0
+                                    ? qsTr("%1 of %2 items. Large reports take a few minutes: Koha is asked in small steps so it isn't overloaded.").arg(win.number(win.shelf.pullDone)).arg(win.number(win.shelf.pullTotal))
+                                    : qsTr("Asking Koha…")
+                            }
+                            Button {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("Cancel")
+                                onClicked: win.shelf.cancelPull()
+                            }
+                        }
+
+                        // The sweep.
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+                            visible: win.shelf.state === "ready"
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Heading { text: qsTr("Shelf order") }
+                                Item { Layout.fillWidth: true }
+                                Button {
+                                    text: qsTr("New report…")
+                                    enabled: win.shelf.kohaConfigured
+                                    onClicked: pullDialog.start(win.shelf)
+                                }
+                                Button {
+                                    objectName: "newSweep"
+                                    text: qsTr("New sweep…")
+                                    enabled: (win.shelf.counts.scans || 0) > 0
+                                    onClicked: sweepDialog.open()
+                                }
+                            }
+                            Caption {
+                                objectName: "shelfScope"
+                                Layout.fillWidth: true
+                                text: (win.shelf.scope.description || "") + (win.shelf.scope.pulledAt
+                                      ? qsTr(" · pulled %1").arg(new Date(win.shelf.scope.pulledAt).toLocaleString(Qt.locale(), Locale.ShortFormat)) : "")
+                                maximumLineCount: 2
+                                elide: Text.ElideRight
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Label {
+                                    objectName: "shelfProgress"
+                                    Layout.fillWidth: true
+                                    readonly property var counts: win.shelf.counts
+                                    text: qsTr("%1 scanned · %2 in order · %3 out of place").arg(win.number(counts.scans)).arg(win.number(counts.inOrder)).arg(win.number(counts.misplaced))
+                                          + ((counts.unknown || 0) > 0 ? qsTr(" · %1 not in the report").arg(win.number(counts.unknown)) : "")
+                                          + ((counts.noCallNumber || 0) > 0 ? qsTr(" · %1 without a call number").arg(win.number(counts.noCallNumber)) : "")
+                                          + ((counts.unreadable || 0) > 0 ? qsTr(" · %1 without an item ID").arg(win.number(counts.unreadable)) : "")
+                                    wrapMode: Text.Wrap
+                                }
+                                OutlinedComboBox {
+                                    objectName: "sweepDirection"
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.preferredWidth: 190
+                                    textRole: "text"
+                                    valueRole: "value"
+                                    model: [{ text: qsTr("Sweeping left to right"), value: false },
+                                            { text: qsTr("Sweeping right to left"), value: true }]
+                                    currentIndex: backend.settings.shelfRightToLeft ? 1 : 0
+                                    onActivated: backend.saveSettings({ shelfRightToLeft: currentValue })
+                                    Accessible.name: qsTr("Sweep direction")
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Left to right, call numbers go up along the shelf; right to left, they go down")
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 6
+                                    Repeater {
+                                        model: ["misplaced", "unknown", "sequence"]
+                                        delegate: SegmentButton {
+                                            required property string modelData
+                                            objectName: "shelfList-" + modelData
+                                            readonly property var listModel: modelData === "unknown" ? win.shelf.unknown
+                                                                           : modelData === "sequence" ? win.shelf.sequence : win.shelf.misplaced
+                                            text: win.listLabel(modelData) + "  " + win.number(listModel.total)
+                                            checked: shelfPage.list === modelData
+                                            onClicked: shelfPage.list = modelData
+                                        }
+                                    }
+                                }
+                                OutlinedTextField {
+                                    id: shelfFilter
+                                    objectName: "shelfFilter"
+                                    Layout.alignment: Qt.AlignTop
+                                    Layout.preferredWidth: 160
+                                    placeholderText: qsTr("Filter (Ctrl+F)")
+                                    Accessible.name: qsTr("Filter the lists")
+                                    text: win.shelf.search
+                                    onTextEdited: win.shelf.search = text
+                                }
+                            }
+
+                            ListView {
+                                id: shelfList
+                                objectName: "shelfList"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                model: shelfPage.model
+                                // The scan number only when there's room for the titles too.
+                                readonly property bool showPosition: width >= 640
+                                readonly property real positionWidth: 64
+                                readonly property real callWidth: Math.max(110, Math.min(200, (width - 12) * 0.24))
+                                readonly property real statusWidth: Math.max(140, Math.min(340, (width - 12) * 0.34))
+                                ScrollBar.vertical: ScrollBar {}
+                                headerPositioning: ListView.OverlayHeader
+                                header: GridRow {
+                                    z: 2
+                                    heading: true
+                                    width: shelfList.width - 12
+                                    implicitHeight: 36
+                                    visible: shelfList.count > 0
+                                    height: visible ? implicitHeight : 0
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        CellColumn {
+                                            visible: shelfList.showPosition
+                                            columnWidth: shelfList.positionWidth
+                                            Label { text: qsTr("Scan"); color: win.secondaryColor; font.bold: true }
+                                        }
+                                        GridDivider { visible: shelfList.showPosition }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.leftMargin: 12
+                                            text: qsTr("Item")
+                                            color: win.secondaryColor
+                                            font.bold: true
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: shelfList.callWidth
+                                            Label { text: qsTr("Call number"); color: win.secondaryColor; font.bold: true }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: shelfList.statusWidth
+                                            Label { text: qsTr("Place"); color: win.secondaryColor; font.bold: true }
+                                        }
+                                    }
+                                }
+                                delegate: GridRow {
+                                    id: shelfEntry
+                                    required property int index
+                                    required property string barcode
+                                    required property string title
+                                    required property string author
+                                    required property string callNumber
+                                    required property string location
+                                    required property string status
+                                    required property string time
+                                    required property string kind
+                                    required property int position
+                                    alternate: index % 2 !== 0
+                                    width: ListView.view.width - 12
+                                    height: Math.max(56, Math.max(shelfEntryItem.implicitHeight, shelfEntryStatus.implicitHeight) + 16)
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        CellColumn {
+                                            visible: shelfList.showPosition
+                                            columnWidth: shelfList.positionWidth
+                                            Label {
+                                                text: "#" + shelfEntry.position
+                                                color: win.secondaryColor
+                                                font.family: "monospace"
+                                            }
+                                        }
+                                        GridDivider { visible: shelfList.showPosition }
+                                        ColumnLayout {
+                                            id: shelfEntryItem
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.leftMargin: 12
+                                            Layout.rightMargin: 12
+                                            spacing: 2
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: shelfEntry.title
+                                                font.bold: true
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: [shelfEntry.barcode, shelfEntry.author].filter(part => !!part).join(" · ")
+                                                elide: Text.ElideRight
+                                                wrapMode: Text.NoWrap
+                                            }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: shelfList.callWidth
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: shelfEntry.callNumber
+                                                font.family: "monospace"
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: shelfEntry.location
+                                                elide: Text.ElideRight
+                                                wrapMode: Text.NoWrap
+                                            }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            id: shelfEntryStatus
+                                            columnWidth: shelfList.statusWidth
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: shelfEntry.status
+                                                color: win.listColor(shelfEntry.kind === "unreadable" ? "problems" : shelfEntry.kind)
+                                                font.bold: shelfEntry.kind !== "order"
+                                                wrapMode: Text.Wrap
+                                                maximumLineCount: 3
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                visible: shelfEntry.time.length > 0
+                                                text: qsTr("Scanned %1").arg(win.timeOf(shelfEntry.time))
+                                            }
+                                        }
+                                    }
+                                }
+                                Caption {
+                                    anchors.centerIn: parent
+                                    width: Math.min(parent.width - 40, 380)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    visible: shelfList.count === 0
+                                    text: shelfPage.model.total > 0 ? qsTr("Nothing here matches the filter.")
+                                        : shelfPage.list === "misplaced" ? qsTr("Nothing out of place so far. Items out of call number order are listed here, with where each one belongs.")
+                                        : shelfPage.list === "unknown" ? qsTr("Every item scanned so far is in the report. Items from other shelves or collections are listed here.")
+                                        : qsTr("Every item you scan is listed here, newest first, with its place on the shelf.")
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    objectName: "exportShelfList"
+                                    text: qsTr("Export %1…").arg(win.listLabel(shelfPage.list).toLowerCase())
+                                    onClicked: exportListDialog.start(shelfPage.list)
+                                }
+                                Button {
+                                    objectName: "exportShelfAll"
+                                    text: qsTr("Save reports…")
+                                    onClicked: exportAllDialog.start(false)
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Out of place, not in the report and the whole sweep, as three CSV files in a folder you choose")
+                                }
+                                Caption {
+                                    objectName: "shelfMessage"
+                                    Layout.fillWidth: true
+                                    text: win.shelf.message
+                                    elide: Text.ElideMiddle
+                                    wrapMode: Text.NoWrap
+                                    ToolTip.visible: shelfMessageHover.hovered && truncated
+                                    ToolTip.text: text
+                                    HoverHandler { id: shelfMessageHover }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- Tag Writer ---------------------------------------------------
+                RowLayout {
+                    id: writerPage
+                    objectName: "writerPage"
+                    spacing: 18
+                    onVisibleChanged: if (visible) writerBarcode.forceActiveFocus()
+
+                    Panel {
+                        Layout.preferredWidth: 360
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+
+                            ReaderStatus { Layout.fillWidth: true }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                OutlinedTextField {
+                                    id: writerBarcode
+                                    objectName: "writerBarcode"
+                                    Layout.fillWidth: true
+                                    placeholderText: qsTr("Barcode (Ctrl+B)")
+                                    Accessible.name: qsTr("Barcode for the next tag")
+                                    onAccepted: {
+                                        if (win.writer.setBarcode(text))
+                                            clear()
+                                        else
+                                            selectAll()
+                                    }
+                                }
+                                Button {
+                                    text: qsTr("Use")
+                                    enabled: writerBarcode.text.trim().length > 0
+                                    onClicked: {
+                                        writerBarcode.accepted()
+                                        writerBarcode.forceActiveFocus()
+                                    }
+                                }
+                            }
+                            Label {
+                                objectName: "writerProblem"
+                                Layout.fillWidth: true
+                                visible: text.length > 0
+                                text: win.writer.problem
+                                color: win.dangerColor
+                                wrapMode: Text.Wrap
+                            }
+                            Rectangle {
+                                id: writerCard
+                                objectName: "writerCard"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                implicitHeight: writerCardContent.implicitHeight + 32
+                                radius: 4
+                                readonly property var last: win.writer.lastResult
+                                readonly property bool waiting: win.writer.barcode.length > 0
+                                readonly property bool several: backend.fieldCount > 1
+                                readonly property bool occupied: win.writer.occupied.uid !== undefined && backend.fieldCount === 1
+                                                                 && backend.phase === "idle"
+                                readonly property bool onReader: !waiting && win.tagPresent && win.writer.onReader.uid !== undefined
+                                // The last result, while its tag is still on the reader or no other tag is.
+                                readonly property bool showResult: !waiting && !onReader && last.outcome !== undefined
+                                                                   && backend.phase === "idle"
+                                readonly property bool failedHere: waiting && win.tagPresent && last.outcome === "failed"
+                                                                   && last.itemId === win.writer.barcode && backend.phase === "idle"
+                                readonly property string mode: backend.phase !== "idle" ? "busy"
+                                    : backend.readerState !== "ready" ? "reader"
+                                    : several ? "several"
+                                    : occupied ? "occupied"
+                                    : failedHere ? "failed"
+                                    : waiting ? (win.tagPresent && last.outcome !== undefined ? "lift" : "place")
+                                    : onReader ? "onreader"
+                                    : showResult ? "result" : "start"
+                                readonly property color tint: mode === "result" && win.tagPresent ? win.writerColor(last.outcome)
+                                    : mode === "failed" ? win.dangerColor
+                                    : mode === "occupied" || mode === "several" ? win.warningColor : win.gridColor
+                                readonly property bool tinted: tint !== win.gridColor
+                                color: tinted ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                                border.color: tint
+                                border.width: tinted ? 2 : 1
+
+                                function headline() {
+                                    switch (mode) {
+                                    case "busy": return backend.phase === "writing" ? qsTr("Writing the tag…") : qsTr("Reading tag…")
+                                    case "reader":
+                                        if (backend.readerState === "trouble")
+                                            return qsTr("The reader can't look for tags")
+                                        return backend.running ? qsTr("Waiting for the reader") : qsTr("Reading is paused")
+                                    case "several": return qsTr("More than one tag on the reader")
+                                    case "occupied": return qsTr("This tag already holds data")
+                                    case "failed": return qsTr("Writing failed")
+                                    case "lift": return qsTr("Take the last item off the reader")
+                                    case "place": return qsTr("Place the item's tag on the reader")
+                                    case "onreader": return qsTr("Scan the barcode for this tag")
+                                    case "result":
+                                        if (!win.tagPresent)
+                                            return qsTr("Scan the next barcode")
+                                        switch (last.outcome) {
+                                        case "written": return qsTr("Written")
+                                        case "already": return qsTr("Already on the tag")
+                                        default: return qsTr("Writing failed")
+                                        }
+                                    default: return qsTr("Scan the item's barcode")
+                                    }
+                                }
+
+                                ColumnLayout {
+                                    id: writerCardContent
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 16
+                                    spacing: 6
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 8
+                                        BusyIndicator {
+                                            visible: backend.phase !== "idle"
+                                            running: visible
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                        }
+                                        Label {
+                                            objectName: "writerHeadline"
+                                            Layout.fillWidth: true
+                                            text: writerCard.headline()
+                                            font.pixelSize: 19
+                                            font.bold: true
+                                            wrapMode: Text.Wrap
+                                            color: writerCard.tinted ? writerCard.tint : win.foregroundColor
+                                        }
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: writerCard.mode === "start"
+                                        text: qsTr("Scan or type the barcode of the item you're tagging, then place its tag on the reader. The barcode is written as ISO 28560-2, once, to that one tag.")
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: writerCard.mode === "several"
+                                        text: qsTr("Take all but one off: Tag Writer only writes when a single tag is on the reader, so the barcode can't go on the wrong one.")
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: writerCard.mode === "lift"
+                                        text: qsTr("Its tag is done. Place the next item's tag on the reader when the last one is off.")
+                                    }
+
+                                    // The barcode waiting for a tag, and what Koha says about it.
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        visible: writerCard.waiting
+                                        spacing: 4
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Label {
+                                                objectName: "writerNextBarcode"
+                                                Layout.fillWidth: true
+                                                text: win.writer.barcode
+                                                font.pixelSize: 22
+                                                font.bold: true
+                                                font.family: "monospace"
+                                                elide: Text.ElideRight
+                                                Accessible.name: qsTr("Next barcode %1").arg(text)
+                                            }
+                                            Button {
+                                                objectName: "cancelBarcode"
+                                                text: qsTr("Cancel")
+                                                enabled: backend.phase !== "writing"
+                                                ToolTip.visible: hovered
+                                                ToolTip.delay: 600
+                                                ToolTip.text: qsTr("Don't write this barcode")
+                                                onClicked: {
+                                                    win.writer.cancelBarcode()
+                                                    writerBarcode.forceActiveFocus()
+                                                }
+                                            }
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            visible: win.writer.lookup.state === "looking"
+                                            text: qsTr("Looking it up in Koha…")
+                                        }
+                                        Label {
+                                            objectName: "writerTitle"
+                                            Layout.fillWidth: true
+                                            visible: win.writer.lookup.state === "found"
+                                            text: win.writer.lookup.title || qsTr("(no title)")
+                                            font.bold: true
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 3
+                                            elide: Text.ElideRight
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            visible: win.writer.lookup.state === "found"
+                                            text: [win.writer.lookup.author, win.writer.lookup.callNumber, win.writer.lookup.library]
+                                                  .filter(part => part && part.length > 0).join(" · ")
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            visible: text.length > 0
+                                            color: win.warningColor
+                                            wrapMode: Text.Wrap
+                                            text: {
+                                                const lookup = win.writer.lookup
+                                                switch (lookup.state) {
+                                                case "found":
+                                                    if (lookup.count > 1)
+                                                        return qsTr("Koha has %1 items with this barcode.").arg(lookup.count)
+                                                    return lookup.status ? qsTr("Koha has it as %1.").arg(lookup.status) : ""
+                                                case "missing": return qsTr("Koha has no item with this barcode. Check it; it's still written if you place a tag.")
+                                                case "failed": return qsTr("Couldn't look it up in Koha: %1").arg(lookup.message)
+                                                default: return ""
+                                                }
+                                            }
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            visible: win.writer.lookup.state === "off"
+                                            text: qsTr("Koha isn't set up (Settings → Koha), so the barcode can't be looked up.")
+                                        }
+                                    }
+
+                                    // A tag that holds other data: written only when asked.
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        Layout.topMargin: 4
+                                        visible: writerCard.mode === "occupied"
+                                        spacing: 6
+                                        Label {
+                                            objectName: "writerOccupied"
+                                            Layout.fillWidth: true
+                                            text: win.writer.occupied.message || ""
+                                            wrapMode: Text.Wrap
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 10
+                                            PrimaryButton {
+                                                objectName: "overwriteTag"
+                                                text: qsTr("Overwrite")
+                                                onClicked: {
+                                                    win.writer.overwrite()
+                                                    writerBarcode.forceActiveFocus()
+                                                }
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: qsTr("or lift the tag to keep it")
+                                            }
+                                        }
+                                    }
+
+                                    // What the tag on the reader holds, while no barcode waits.
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        visible: writerCard.mode === "onreader"
+                                        spacing: 6
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            Chip {
+                                                text: win.writer.onReader.fromName || ""
+                                                tint: win.formatColor(win.writer.onReader.from)
+                                            }
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: win.writer.onReader.message || ""
+                                            wrapMode: Text.Wrap
+                                        }
+                                    }
+
+                                    // The last tag written (or tried).
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        visible: writerCard.mode === "result" || writerCard.mode === "failed"
+                                        spacing: 6
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            visible: writerCard.mode === "result" && !win.tagPresent
+                                            text: qsTr("Last item")
+                                        }
+                                        Label {
+                                            objectName: "writerItemId"
+                                            Layout.fillWidth: true
+                                            visible: writerCard.mode === "result"
+                                            text: writerCard.last.itemId || ""
+                                            font.pixelSize: 26
                                             font.bold: true
                                             font.family: "monospace"
                                             elide: Text.ElideRight
                                         }
                                         Label {
                                             Layout.fillWidth: true
-                                            visible: text.length > 0
-                                            text: writerRow.modelData.title || ""
-                                            elide: Text.ElideRight
-                                        }
-                                        Caption {
-                                            Layout.fillWidth: true
-                                            text: qsTr("%1 · UID %2").arg(win.timeOf(writerRow.modelData.time)).arg(writerRow.modelData.uid)
-                                            elide: Text.ElideRight
-                                            wrapMode: Text.NoWrap
-                                        }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        columnWidth: writerList.formatWidth
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: writerRow.modelData.fromName
-                                            color: win.formatColor(writerRow.modelData.from)
-                                            elide: Text.ElideRight
-                                        }
-                                    }
-                                    GridDivider {}
-                                    CellColumn {
-                                        id: writerResultColumn
-                                        columnWidth: writerList.resultWidth
-                                        Label {
-                                            text: win.writerLabel(writerRow.modelData.outcome)
-                                            color: win.writerColor(writerRow.modelData.outcome)
+                                            visible: writerCard.mode === "result" && text.length > 0
+                                            text: writerCard.last.title || ""
                                             font.bold: true
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                        }
+                                        Flow {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            Chip {
+                                                text: writerCard.last.fromName || ""
+                                                tint: win.formatColor(writerCard.last.from)
+                                            }
+                                            Label {
+                                                visible: writerCard.last.outcome === "written"
+                                                text: "→"
+                                                color: win.secondaryColor
+                                                topPadding: 2
+                                            }
+                                            Chip {
+                                                visible: writerCard.last.outcome === "written"
+                                                text: qsTr("ISO 28560-2")
+                                                tint: win.selectionColor
+                                            }
+                                            Chip {
+                                                visible: writerCard.last.outcome !== "written"
+                                                text: win.writerLabel(writerCard.last.outcome)
+                                                tint: win.writerColor(writerCard.last.outcome)
+                                            }
+                                        }
+                                        Label {
+                                            objectName: "writerMessage"
+                                            Layout.fillWidth: true
+                                            text: writerCard.last.message || ""
+                                            wrapMode: Text.Wrap
                                         }
                                         Caption {
                                             Layout.fillWidth: true
-                                            text: writerRow.modelData.message
-                                            maximumLineCount: 3
-                                            elide: Text.ElideRight
+                                            text: qsTr("UID %1").arg(writerCard.last.uid || "")
+                                            font.family: "monospace"
                                         }
                                     }
                                 }
                             }
-                            Caption {
-                                anchors.centerIn: parent
-                                width: Math.min(parent.width - 40, 360)
-                                horizontalAlignment: Text.AlignHCenter
-                                visible: writerList.count === 0
-                                text: qsTr("Each tag written is listed here with its barcode and what the tag held before.")
-                            }
-                        }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Button {
-                                objectName: "saveWriterResults"
-                                text: qsTr("Save results…")
-                                enabled: writerList.count > 0
-                                onClicked: saveWriterResultsDialog.open()
-                            }
-                            Button {
-                                text: qsTr("Clear")
-                                enabled: writerList.count > 0
-                                onClicked: clearDialog.open()
-                            }
-                            Caption {
+                            Item { Layout.fillHeight: true }
+
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: win.writer.status
-                                elide: Text.ElideRight
-                                wrapMode: Text.NoWrap
+                                OutlinedCheckBox {
+                                    objectName: "writerLookup"
+                                    Layout.fillWidth: true
+                                    text: qsTr("Look up items in Koha")
+                                    checked: backend.settings.writerLookup === true
+                                    onToggled: {
+                                        backend.setWriterLookup(checked)
+                                        writerBarcode.forceActiveFocus()
+                                    }
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Show each barcode's title and call number from Koha before it's written. Leave it off when items are tagged before they're catalogued.")
+                                }
+                                Button {
+                                    text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                    onClicked: backend.running ? backend.stop() : backend.start()
+                                }
                             }
-                            Button {
-                                text: qsTr("Open data folder")
-                                onClicked: backend.openDataFolder()
-                            }
-                        }
-                    }
-                }
-            }
 
-            // ---- Staff Circ ---------------------------------------------------
-            RowLayout {
-                id: staffCircPage
-                objectName: "staffCircPage"
-                spacing: 18
-
-                Panel {
-                    Layout.preferredWidth: 360
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
-
-                        ReaderStatus { Layout.fillWidth: true }
-
-                        // Koha's side: whether the plugin has found GIFT.
-                        Rectangle {
-                            id: circCard
-                            objectName: "circCard"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: circCardContent.implicitHeight + 32
-                            radius: 4
-                            readonly property string mode: win.circ.kohaState === "off" ? "off"
-                                : win.circ.askingSite.length > 0 ? "ask"
-                                : win.circ.kohaState === "connected" ? "connected" : "waiting"
-                            readonly property color tint: mode === "off" ? win.dangerColor
-                                : mode === "ask" ? win.warningColor
-                                : mode === "connected" ? win.successColor : win.gridColor
-                            readonly property bool tinted: tint !== win.gridColor
-                            // Sites allowed in Staff Circ, besides the one in Settings → Koha.
-                            readonly property bool forgettable: win.circ.sites.length > (win.circ.kohaSettingsSite.length > 0 ? 1 : 0)
-                            color: tinted ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
-                            border.color: tint
-                            border.width: tinted ? 2 : 1
-
-                            ColumnLayout {
-                                id: circCardContent
-                                anchors.left: parent.left
-                                anchors.right: parent.right
-                                anchors.top: parent.top
-                                anchors.margins: 16
-                                spacing: 6
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    BusyIndicator {
-                                        visible: backend.phase !== "idle"
-                                        running: visible
-                                        Layout.preferredWidth: 28
-                                        Layout.preferredHeight: 28
-                                    }
-                                    Label {
-                                        objectName: "circHeadline"
-                                        Layout.fillWidth: true
-                                        text: circCard.mode === "off" ? qsTr("Koha can't reach GIFT")
-                                            : circCard.mode === "ask" ? qsTr("A web page asks for the reader")
-                                            : circCard.mode === "connected" ? qsTr("Koha is using the reader")
-                                            : qsTr("Waiting for Koha")
-                                        font.pixelSize: 19
-                                        font.bold: true
-                                        wrapMode: Text.Wrap
-                                        color: circCard.tinted ? circCard.tint : win.foregroundColor
-                                    }
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    visible: circCard.mode === "off"
-                                    text: win.circ.problem
-                                    wrapMode: Text.Wrap
-                                }
-                                Label {
-                                    objectName: "circAskingSite"
-                                    Layout.fillWidth: true
-                                    visible: circCard.mode === "ask"
-                                    text: win.circ.askingSite
-                                    font.bold: true
-                                    wrapMode: Text.WrapAnywhere
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: circCard.mode === "ask"
-                                    text: qsTr("Allow it only if it's your Koha staff interface, then reload the page in Koha. An allowed site sees the items on the reader and turns their security on and off.")
-                                }
-                                RowLayout {
-                                    visible: circCard.mode === "ask"
-                                    spacing: 10
-                                    PrimaryButton {
-                                        objectName: "allowSite"
-                                        text: qsTr("Allow")
-                                        onClicked: win.circ.allowSite()
-                                    }
-                                    Button {
-                                        text: qsTr("Refuse")
-                                        onClicked: win.circ.refuseSite()
-                                    }
-                                }
-                                Caption {
-                                    objectName: "circSite"
-                                    Layout.fillWidth: true
-                                    visible: circCard.mode === "connected"
-                                    text: win.circ.kohaSite.length > 0 ? win.circ.kohaSite : qsTr("A program on this computer")
-                                    wrapMode: Text.WrapAnywhere
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: circCard.mode === "connected"
-                                    text: qsTr("Check items in and out in Koha as usual.")
-                                }
-                                Caption {
-                                    Layout.fillWidth: true
-                                    visible: circCard.mode === "waiting"
-                                    text: qsTr("Open Check out or Check in in Koha, or reload it: Koha's RFID plugin looks for the reader as the page loads.")
-                                }
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    visible: circCard.mode === "waiting"
+                            Rectangle {
+                                objectName: "writerSimulatorPanel"
+                                visible: backend.simulator
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                implicitHeight: writerSimulatorContent.implicitHeight + 24
+                                radius: 4
+                                color: "transparent"
+                                border.color: Qt.alpha(win.warningColor, 0.6)
+                                ColumnLayout {
+                                    id: writerSimulatorContent
+                                    anchors.fill: parent
+                                    anchors.margins: 12
+                                    spacing: 6
+                                    Label { text: qsTr("Simulated reader"); font.bold: true; color: win.warningColor }
                                     Caption {
                                         Layout.fillWidth: true
-                                        text: win.circ.sites.length > 0 ? qsTr("Allowed: %1").arg(win.circ.sites.join(", "))
-                                                                       : qsTr("GIFT asks before a site can use the reader.")
+                                        text: qsTr("Tags and barcodes (Ctrl+1 to Ctrl+5):")
                                     }
-                                    Button {
-                                        visible: circCard.forgettable
-                                        text: qsTr("Forget")
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 600
-                                        ToolTip.text: qsTr("Ask again before these sites use the reader (the Koha staff address in Settings → Koha stays allowed)")
-                                        onClicked: win.circ.forgetSites()
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: 3
+                                        columnSpacing: 6
+                                        rowSpacing: 6
+                                        SimulateButton { kind: "blank"; text: qsTr("Blank tag") }
+                                        SimulateButton { kind: "iso"; text: qsTr("ISO tag") }
+                                        SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
+                                        SimulateButton { kind: "locked"; text: qsTr("Locked tag") }
+                                        Button {
+                                            objectName: "demoBarcode"
+                                            Layout.fillWidth: true
+                                            text: qsTr("Barcode")
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 600
+                                            ToolTip.text: qsTr("A made-up barcode, as if scanned (Ctrl+5)")
+                                            onClicked: win.demoBarcode()
+                                        }
+                                        Button {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Take off")
+                                            enabled: win.tagPresent
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 600
+                                            ToolTip.text: qsTr("Take the tags off the reader (Ctrl+0)")
+                                            onClicked: win.simulate("clear")
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
 
-                        Button {
-                            objectName: "manualToggle"
-                            Layout.fillWidth: true
-                            Layout.topMargin: 4
-                            text: qsTr("Manual security toggle")
-                            enabled: win.circ.kohaState !== "closed"
-                            ToolTip.visible: hovered
-                            ToolTip.delay: 600
-                            ToolTip.text: qsTr("Turn security on or off without checking anything in or out: Koha can't see the reader while it's open")
-                            onClicked: manualDialog.open()
-                        }
+                    Panel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
 
-                        Item { Layout.fillHeight: true }
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            OutlinedCheckBox {
-                                objectName: "circRetag"
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: qsTr("Rewrite older tags")
-                                checked: backend.settings.circRetag === true
-                                onToggled: backend.setCircRetag(checked)
-                                ToolTip.visible: hovered
-                                ToolTip.delay: 600
-                                ToolTip.text: qsTr("Rewrite ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as they're read, before Koha checks them in or out. Their security stays as it was.")
-                            }
-                            Button {
-                                text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
-                                onClicked: backend.running ? backend.stop() : backend.start()
-                            }
-                        }
-
-                        Rectangle {
-                            objectName: "circSimulatorPanel"
-                            visible: backend.simulator
-                            Layout.fillWidth: true
-                            Layout.topMargin: 6
-                            implicitHeight: circSimulatorContent.implicitHeight + 24
-                            radius: 4
-                            color: "transparent"
-                            border.color: Qt.alpha(win.warningColor, 0.6)
-                            ColumnLayout {
-                                id: circSimulatorContent
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 6
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: qsTr("Simulated reader and Koha (Ctrl+1 to Ctrl+5)")
-                                    font.bold: true
-                                    color: win.warningColor
-                                    elide: Text.ElideRight
+                                spacing: 8
+                                Heading { text: qsTr("Session") }
+                                Item { Layout.fillWidth: true }
+                                Repeater {
+                                    model: [
+                                        {key: "written", label: qsTr("Written")},
+                                        {key: "already", label: qsTr("Already on tag")},
+                                        {key: "failed", label: qsTr("Failed")}
+                                    ]
+                                    delegate: Chip {
+                                        required property var modelData
+                                        objectName: "writerCount-" + modelData.key
+                                        tint: win.writerColor(modelData.key)
+                                        text: modelData.label + "  " + (win.writer.counts[modelData.key] || 0)
+                                    }
                                 }
-                                GridLayout {
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                text: qsTr("Every result is also saved to tag-writer-log.csv in the data folder.")
+                                ToolTip.visible: writerLogHover.hovered
+                                ToolTip.text: win.writer.logFile
+                                HoverHandler { id: writerLogHover }
+                            }
+
+                            ListView {
+                                id: writerList
+                                objectName: "writerList"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                model: win.writer.results
+                                readonly property real formatWidth: 130
+                                readonly property real resultWidth: Math.max(220, (width - 12) * 0.42)
+                                ScrollBar.vertical: ScrollBar {}
+                                headerPositioning: ListView.OverlayHeader
+                                header: GridRow {
+                                    z: 2
+                                    heading: true
+                                    width: writerList.width - 12
+                                    implicitHeight: 36
+                                    visible: writerList.count > 0
+                                    height: visible ? implicitHeight : 0
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        Label {
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.leftMargin: 12
+                                            text: qsTr("Item")
+                                            color: win.secondaryColor
+                                            font.bold: true
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: writerList.formatWidth
+                                            Label { text: qsTr("Was"); color: win.secondaryColor; font.bold: true }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: writerList.resultWidth
+                                            Label { text: qsTr("Result"); color: win.secondaryColor; font.bold: true }
+                                        }
+                                    }
+                                }
+                                delegate: GridRow {
+                                    id: writerRow
+                                    required property var modelData
+                                    required property int index
+                                    alternate: index % 2 !== 0
+                                    width: ListView.view.width - 12
+                                    height: Math.max(56, Math.max(writerItemColumn.implicitHeight, writerResultColumn.implicitHeight) + 16)
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 0
+                                        ColumnLayout {
+                                            id: writerItemColumn
+                                            Layout.fillWidth: true
+                                            Layout.preferredWidth: 1
+                                            Layout.leftMargin: 12
+                                            Layout.rightMargin: 12
+                                            spacing: 2
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: writerRow.modelData.itemId
+                                                font.bold: true
+                                                font.family: "monospace"
+                                                elide: Text.ElideRight
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                visible: text.length > 0
+                                                text: writerRow.modelData.title || ""
+                                                elide: Text.ElideRight
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: qsTr("%1 · UID %2").arg(win.timeOf(writerRow.modelData.time)).arg(writerRow.modelData.uid)
+                                                elide: Text.ElideRight
+                                                wrapMode: Text.NoWrap
+                                            }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            columnWidth: writerList.formatWidth
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: writerRow.modelData.fromName
+                                                color: win.formatColor(writerRow.modelData.from)
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                        GridDivider {}
+                                        CellColumn {
+                                            id: writerResultColumn
+                                            columnWidth: writerList.resultWidth
+                                            Label {
+                                                text: win.writerLabel(writerRow.modelData.outcome)
+                                                color: win.writerColor(writerRow.modelData.outcome)
+                                                font.bold: true
+                                            }
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: writerRow.modelData.message
+                                                maximumLineCount: 3
+                                                elide: Text.ElideRight
+                                            }
+                                        }
+                                    }
+                                }
+                                Caption {
+                                    anchors.centerIn: parent
+                                    width: Math.min(parent.width - 40, 360)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    visible: writerList.count === 0
+                                    text: qsTr("Each tag written is listed here with its barcode and what the tag held before.")
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Button {
+                                    objectName: "saveWriterResults"
+                                    text: qsTr("Save results…")
+                                    enabled: writerList.count > 0
+                                    onClicked: saveWriterResultsDialog.open()
+                                }
+                                Button {
+                                    text: qsTr("Clear")
+                                    enabled: writerList.count > 0
+                                    onClicked: clearDialog.open()
+                                }
+                                Caption {
                                     Layout.fillWidth: true
-                                    columns: 3
-                                    columnSpacing: 6
-                                    rowSpacing: 6
-                                    SimulateButton { kind: "iso"; text: qsTr("ISO tag") }
-                                    SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
-                                    SimulateButton { kind: "3m"; text: qsTr("3M tag") }
-                                    Button {
-                                        objectName: "simulateCheckOut"
-                                        Layout.fillWidth: true
-                                        text: qsTr("Check out")
-                                        enabled: win.circ.items.length > 0
-                                        onClicked: win.circ.simulateKoha(false)
-                                    }
-                                    Button {
-                                        objectName: "simulateCheckIn"
-                                        Layout.fillWidth: true
-                                        text: qsTr("Check in")
-                                        enabled: win.circ.items.length > 0
-                                        onClicked: win.circ.simulateKoha(true)
-                                    }
-                                    Button {
-                                        Layout.fillWidth: true
-                                        text: qsTr("Take off")
-                                        enabled: win.tagPresent
-                                        ToolTip.visible: hovered
-                                        ToolTip.delay: 600
-                                        ToolTip.text: qsTr("Take the tags off the reader (Ctrl+0)")
-                                        onClicked: win.simulate("clear")
-                                    }
+                                    text: win.writer.status
+                                    elide: Text.ElideRight
+                                    wrapMode: Text.NoWrap
+                                }
+                                Button {
+                                    text: qsTr("Open data folder")
+                                    onClicked: backend.openDataFolder()
                                 }
                             }
                         }
                     }
                 }
 
-                Panel {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: 20
-                        spacing: 10
+                // ---- Staff Circ ---------------------------------------------------
+                RowLayout {
+                    id: staffCircPage
+                    objectName: "staffCircPage"
+                    spacing: 18
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-                            Heading {
+                    Panel {
+                        Layout.preferredWidth: 360
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+
+                            ReaderStatus { Layout.fillWidth: true }
+
+                            // Koha's side: whether the plugin has found STACKS.
+                            Rectangle {
+                                id: circCard
+                                objectName: "circCard"
                                 Layout.fillWidth: true
-                                text: qsTr("On the reader")
-                            }
-                            Caption {
-                                visible: circItems.count > 0
-                                text: qsTr("%n item(s)", "", circItems.count)
-                            }
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            visible: !win.circ.kohaChecks
-                            text: qsTr("To see whether Koha checked each item out or in, add Koha's API key in Settings → Koha.")
-                        }
-
-                        ListView {
-                            id: circItems
-                            objectName: "circItems"
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-                            clip: true
-                            spacing: 6
-                            model: win.circ.items
-                            ScrollBar.vertical: ScrollBar {}
-                            delegate: Rectangle {
-                                id: circRow
-                                required property var modelData
-                                readonly property var item: modelData
-                                readonly property bool hasItem: (item.itemId || "").length > 0
-                                readonly property bool failed: item.actionOutcome === "failed"
-                                readonly property bool alarming: failed || item.koha === "notOut" || item.koha === "unknown"
-                                width: ListView.view.width - 12
-                                implicitHeight: circRowContent.implicitHeight + 18
+                                Layout.topMargin: 6
+                                implicitHeight: circCardContent.implicitHeight + 32
                                 radius: 4
-                                color: win.tableHeaderColor
-                                border.color: alarming ? Qt.alpha(win.dangerColor, 0.7) : "transparent"
+                                readonly property string mode: win.circ.kohaState === "off" ? "off"
+                                    : win.circ.askingSite.length > 0 ? "ask"
+                                    : win.circ.kohaState === "connected" ? "connected" : "waiting"
+                                readonly property color tint: mode === "off" ? win.dangerColor
+                                    : mode === "ask" ? win.warningColor
+                                    : mode === "connected" ? win.successColor : win.gridColor
+                                readonly property bool tinted: tint !== win.gridColor
+                                // Sites allowed in Staff Circ, besides the one in Settings → Koha.
+                                readonly property bool forgettable: win.circ.sites.length > (win.circ.kohaSettingsSite.length > 0 ? 1 : 0)
+                                color: tinted ? Qt.alpha(tint, win.colors.light ? 0.08 : 0.1) : win.tableHeaderColor
+                                border.color: tint
+                                border.width: tinted ? 2 : 1
+
                                 ColumnLayout {
-                                    id: circRowContent
+                                    id: circCardContent
                                     anchors.left: parent.left
                                     anchors.right: parent.right
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    anchors.leftMargin: 12
-                                    anchors.rightMargin: 12
-                                    spacing: 4
+                                    anchors.top: parent.top
+                                    anchors.margins: 16
+                                    spacing: 6
                                     RowLayout {
                                         Layout.fillWidth: true
                                         spacing: 8
+                                        BusyIndicator {
+                                            visible: backend.phase !== "idle"
+                                            running: visible
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                        }
                                         Label {
+                                            objectName: "circHeadline"
                                             Layout.fillWidth: true
-                                            text: circRow.hasItem ? circRow.item.itemId : qsTr("No item ID")
+                                            text: circCard.mode === "off" ? qsTr("Koha can't reach STACKS")
+                                                : circCard.mode === "ask" ? qsTr("A web page asks for the reader")
+                                                : circCard.mode === "connected" ? qsTr("Koha is using the reader")
+                                                : qsTr("Waiting for Koha")
+                                            font.pixelSize: 19
                                             font.bold: true
-                                            font.family: circRow.hasItem ? "monospace" : Qt.application.font.family
-                                            color: circRow.hasItem ? win.foregroundColor : win.secondaryColor
-                                            elide: Text.ElideRight
+                                            wrapMode: Text.Wrap
+                                            color: circCard.tinted ? circCard.tint : win.foregroundColor
                                         }
-                                        Chip {
-                                            objectName: "circKoha"
-                                            visible: text.length > 0
-                                            text: circRow.item.kohaText || ""
-                                            tint: win.kohaColor(circRow.item.koha)
-                                        }
-                                        Chip {
-                                            visible: circRow.hasItem
-                                            text: circRow.item.mixed ? qsTr("Security partly on")
-                                                : circRow.item.secured ? qsTr("Security on") : qsTr("Security off")
-                                            tint: circRow.item.mixed ? win.warningColor
-                                                : circRow.item.secured ? win.successColor : win.selectionColor
-                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        visible: circCard.mode === "off"
+                                        text: win.circ.problem
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Label {
+                                        objectName: "circAskingSite"
+                                        Layout.fillWidth: true
+                                        visible: circCard.mode === "ask"
+                                        text: win.circ.askingSite
+                                        font.bold: true
+                                        wrapMode: Text.WrapAnywhere
                                     }
                                     Caption {
                                         Layout.fillWidth: true
-                                        readonly property string outcome: circRow.item.outcome || ""
-                                        text: [circRow.item.formatName || "",
-                                               outcome === "converted" ? qsTr("was %1").arg(circRow.item.fromName) : "",
-                                               outcome === "unconverted" || outcome === "unreadable" ? (circRow.item.message || "") : "",
-                                               circRow.item.tags > 1 ? qsTr("%n tags", "", circRow.item.tags) : "",
-                                               circRow.item.afi ? qsTr("AFI %1").arg(circRow.item.afi) : "",
-                                               circRow.item.action === "manual" ? qsTr("security changed by hand") : "",
-                                               circRow.item.held && !win.circ.manual ? qsTr("hidden from Koha until it's lifted off") : ""]
-                                              .filter(part => part.length > 0).join(" · ")
-                                        color: outcome === "unconverted" ? win.warningColor
-                                             : outcome === "converted" ? win.infoColor : win.secondaryColor
+                                        visible: circCard.mode === "ask"
+                                        text: qsTr("Allow it only if it's your Koha staff interface, then reload the page in Koha. An allowed site sees the items on the reader and turns their security on and off.")
+                                    }
+                                    RowLayout {
+                                        visible: circCard.mode === "ask"
+                                        spacing: 10
+                                        PrimaryButton {
+                                            objectName: "allowSite"
+                                            text: qsTr("Allow")
+                                            onClicked: win.circ.allowSite()
+                                        }
+                                        Button {
+                                            text: qsTr("Refuse")
+                                            onClicked: win.circ.refuseSite()
+                                        }
+                                    }
+                                    Caption {
+                                        objectName: "circSite"
+                                        Layout.fillWidth: true
+                                        visible: circCard.mode === "connected"
+                                        text: win.circ.kohaSite.length > 0 ? win.circ.kohaSite : qsTr("A program on this computer")
+                                        wrapMode: Text.WrapAnywhere
                                     }
                                     Caption {
                                         Layout.fillWidth: true
-                                        visible: text.length > 0
-                                        text: circRow.failed ? (circRow.item.actionMessage || "") : (circRow.item.kohaMessage || "")
-                                        color: circRow.failed ? win.dangerColor : win.warningColor
+                                        visible: circCard.mode === "connected"
+                                        text: qsTr("Check items in and out in Koha as usual.")
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        visible: circCard.mode === "waiting"
+                                        text: qsTr("Open Check out or Check in in Koha, or reload it: Koha's RFID plugin looks for the reader as the page loads.")
+                                    }
+                                    RowLayout {
+                                        Layout.fillWidth: true
+                                        visible: circCard.mode === "waiting"
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            text: win.circ.sites.length > 0 ? qsTr("Allowed: %1").arg(win.circ.sites.join(", "))
+                                                                           : qsTr("STACKS asks before a site can use the reader.")
+                                        }
+                                        Button {
+                                            visible: circCard.forgettable
+                                            text: qsTr("Forget")
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 600
+                                            ToolTip.text: qsTr("Ask again before these sites use the reader (the Koha staff address in Settings → Koha stays allowed)")
+                                            onClicked: win.circ.forgetSites()
+                                        }
                                     }
                                 }
                             }
-                            Caption {
-                                anchors.centerIn: parent
-                                width: Math.min(parent.width - 40, 420)
-                                horizontalAlignment: Text.AlignHCenter
-                                visible: circItems.count === 0
-                                text: backend.running ? qsTr("Place items on the reader. Each one is listed here with its security, and whether Koha checked it out or in.")
-                                                      : qsTr("Reading is paused.")
-                            }
-                        }
 
-                        RowLayout {
-                            Layout.fillWidth: true
-                            Caption {
-                                objectName: "circStatus"
-                                Layout.fillWidth: true
-                                text: win.circ.status
-                                elide: Text.ElideRight
-                                wrapMode: Text.NoWrap
-                            }
                             Button {
-                                text: qsTr("Open data folder")
-                                onClicked: backend.openDataFolder()
+                                objectName: "manualToggle"
+                                Layout.fillWidth: true
+                                Layout.topMargin: 4
+                                text: qsTr("Manual security toggle")
+                                enabled: win.circ.kohaState !== "closed"
+                                ToolTip.visible: hovered
+                                ToolTip.delay: 600
+                                ToolTip.text: qsTr("Turn security on or off without checking anything in or out: Koha can't see the reader while it's open")
+                                onClicked: manualDialog.open()
+                            }
+
+                            Item { Layout.fillHeight: true }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                OutlinedCheckBox {
+                                    objectName: "circRetag"
+                                    Layout.fillWidth: true
+                                    text: qsTr("Rewrite older tags")
+                                    checked: backend.settings.circRetag === true
+                                    onToggled: backend.setCircRetag(checked)
+                                    ToolTip.visible: hovered
+                                    ToolTip.delay: 600
+                                    ToolTip.text: qsTr("Rewrite ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as they're read, before Koha checks them in or out. Their security stays as it was.")
+                                }
+                                Button {
+                                    text: backend.running ? qsTr("Pause reading") : qsTr("Resume reading")
+                                    onClicked: backend.running ? backend.stop() : backend.start()
+                                }
+                            }
+
+                            Rectangle {
+                                objectName: "circSimulatorPanel"
+                                visible: backend.simulator
+                                Layout.fillWidth: true
+                                Layout.topMargin: 6
+                                implicitHeight: circSimulatorContent.implicitHeight + 24
+                                radius: 4
+                                color: "transparent"
+                                border.color: Qt.alpha(win.warningColor, 0.6)
+                                ColumnLayout {
+                                    id: circSimulatorContent
+                                    anchors.fill: parent
+                                    anchors.margins: 12
+                                    spacing: 6
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: qsTr("Simulated reader and Koha (Ctrl+1 to Ctrl+5)")
+                                        font.bold: true
+                                        color: win.warningColor
+                                        elide: Text.ElideRight
+                                    }
+                                    GridLayout {
+                                        Layout.fillWidth: true
+                                        columns: 3
+                                        columnSpacing: 6
+                                        rowSpacing: 6
+                                        SimulateButton { kind: "iso"; text: qsTr("ISO tag") }
+                                        SimulateButton { kind: "itg16"; text: qsTr("ITG 16") }
+                                        SimulateButton { kind: "3m"; text: qsTr("3M tag") }
+                                        Button {
+                                            objectName: "simulateCheckOut"
+                                            Layout.fillWidth: true
+                                            text: qsTr("Check out")
+                                            enabled: win.circ.items.length > 0
+                                            onClicked: win.circ.simulateKoha(false)
+                                        }
+                                        Button {
+                                            objectName: "simulateCheckIn"
+                                            Layout.fillWidth: true
+                                            text: qsTr("Check in")
+                                            enabled: win.circ.items.length > 0
+                                            onClicked: win.circ.simulateKoha(true)
+                                        }
+                                        Button {
+                                            Layout.fillWidth: true
+                                            text: qsTr("Take off")
+                                            enabled: win.tagPresent
+                                            ToolTip.visible: hovered
+                                            ToolTip.delay: 600
+                                            ToolTip.text: qsTr("Take the tags off the reader (Ctrl+0)")
+                                            onClicked: win.simulate("clear")
+                                        }
+                                    }
+                                }
                             }
                         }
+                    }
+
+                    Panel {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        ColumnLayout {
+                            anchors.fill: parent
+                            anchors.margins: 20
+                            spacing: 10
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Heading {
+                                    Layout.fillWidth: true
+                                    text: qsTr("On the reader")
+                                }
+                                Caption {
+                                    visible: circItems.count > 0
+                                    text: qsTr("%n item(s)", "", circItems.count)
+                                }
+                            }
+                            Caption {
+                                Layout.fillWidth: true
+                                visible: !win.circ.kohaChecks
+                                text: qsTr("To see whether Koha checked each item out or in, add Koha's API key in Settings → Koha.")
+                            }
+
+                            ListView {
+                                id: circItems
+                                objectName: "circItems"
+                                Layout.fillWidth: true
+                                Layout.fillHeight: true
+                                clip: true
+                                spacing: 6
+                                model: win.circ.items
+                                ScrollBar.vertical: ScrollBar {}
+                                delegate: Rectangle {
+                                    id: circRow
+                                    required property var modelData
+                                    readonly property var item: modelData
+                                    readonly property bool hasItem: (item.itemId || "").length > 0
+                                    readonly property bool failed: item.actionOutcome === "failed"
+                                    readonly property bool alarming: failed || item.koha === "notOut" || item.koha === "unknown"
+                                    width: ListView.view.width - 12
+                                    implicitHeight: circRowContent.implicitHeight + 18
+                                    radius: 4
+                                    color: win.tableHeaderColor
+                                    border.color: alarming ? Qt.alpha(win.dangerColor, 0.7) : "transparent"
+                                    ColumnLayout {
+                                        id: circRowContent
+                                        anchors.left: parent.left
+                                        anchors.right: parent.right
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        anchors.leftMargin: 12
+                                        anchors.rightMargin: 12
+                                        spacing: 4
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 8
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: circRow.hasItem ? circRow.item.itemId : qsTr("No item ID")
+                                                font.bold: true
+                                                font.family: circRow.hasItem ? "monospace" : Qt.application.font.family
+                                                color: circRow.hasItem ? win.foregroundColor : win.secondaryColor
+                                                elide: Text.ElideRight
+                                            }
+                                            Chip {
+                                                objectName: "circKoha"
+                                                visible: text.length > 0
+                                                text: circRow.item.kohaText || ""
+                                                tint: win.kohaColor(circRow.item.koha)
+                                            }
+                                            Chip {
+                                                visible: circRow.hasItem
+                                                text: circRow.item.mixed ? qsTr("Security partly on")
+                                                    : circRow.item.secured ? qsTr("Security on") : qsTr("Security off")
+                                                tint: circRow.item.mixed ? win.warningColor
+                                                    : circRow.item.secured ? win.successColor : win.selectionColor
+                                            }
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            readonly property string outcome: circRow.item.outcome || ""
+                                            text: [circRow.item.formatName || "",
+                                                   outcome === "converted" ? qsTr("was %1").arg(circRow.item.fromName) : "",
+                                                   outcome === "unconverted" || outcome === "unreadable" ? (circRow.item.message || "") : "",
+                                                   circRow.item.tags > 1 ? qsTr("%n tags", "", circRow.item.tags) : "",
+                                                   circRow.item.afi ? qsTr("AFI %1").arg(circRow.item.afi) : "",
+                                                   circRow.item.action === "manual" ? qsTr("security changed by hand") : "",
+                                                   circRow.item.held && !win.circ.manual ? qsTr("hidden from Koha until it's lifted off") : ""]
+                                                  .filter(part => part.length > 0).join(" · ")
+                                            color: outcome === "unconverted" ? win.warningColor
+                                                 : outcome === "converted" ? win.infoColor : win.secondaryColor
+                                        }
+                                        Caption {
+                                            Layout.fillWidth: true
+                                            visible: text.length > 0
+                                            text: circRow.failed ? (circRow.item.actionMessage || "") : (circRow.item.kohaMessage || "")
+                                            color: circRow.failed ? win.dangerColor : win.warningColor
+                                        }
+                                    }
+                                }
+                                Caption {
+                                    anchors.centerIn: parent
+                                    width: Math.min(parent.width - 40, 420)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    visible: circItems.count === 0
+                                    text: backend.running ? qsTr("Place items on the reader. Each one is listed here with its security, and whether Koha checked it out or in.")
+                                                          : qsTr("Reading is paused.")
+                                }
+                            }
+
+                            RowLayout {
+                                Layout.fillWidth: true
+                                Caption {
+                                    objectName: "circStatus"
+                                    Layout.fillWidth: true
+                                    text: win.circ.status
+                                    elide: Text.ElideRight
+                                    wrapMode: Text.NoWrap
+                                }
+                                Button {
+                                    text: qsTr("Open data folder")
+                                    onClicked: backend.openDataFolder()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- Spine Labels -------------------------------------------------
+                SpineLabels {
+                    id: labelsPage
+                    objectName: "labelsPage"
+                    app: win
+                }
+            }
+
+            // ---- Status bar, as at the foot of Word or Excel ----------------------
+            Rectangle {
+                objectName: "statusBar"
+                visible: win.onTool
+                Layout.fillWidth: true
+                implicitHeight: 26
+                color: win.backgroundColor
+                Rectangle { width: parent.width; height: 1; color: win.gridColor }
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 14
+                    anchors.rightMargin: 14
+                    spacing: 18
+                    RowLayout {
+                        visible: backend.usesReader
+                        spacing: 6
+                        Rectangle {
+                            Layout.preferredWidth: 8
+                            Layout.preferredHeight: 8
+                            radius: 4
+                            color: win.readerColor()
+                        }
+                        Label {
+                            objectName: "statusReader"
+                            text: win.readerHeadline()
+                            font.pixelSize: 12
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: backend.page === "labels" ? labelsPage.statusText : backend.status
+                        font.pixelSize: 12
+                        color: win.secondaryColor
+                        elide: Text.ElideRight
+                    }
+                    Label {
+                        visible: backend.simulator && backend.usesReader
+                        text: qsTr("Simulated reader")
+                        font.pixelSize: 12
+                        color: win.warningColor
+                    }
+                    Label {
+                        text: qsTr("STACKS %1").arg(backend.version)
+                        font.pixelSize: 12
+                        color: win.secondaryColor
                     }
                 }
             }
@@ -3741,15 +4462,15 @@ ApplicationWindow {
                     visible: pullDialog.target.state === "ready"
                     text: pullDialog.target.shelfOrder
                         ? qsTr("This replaces the current report and its sweep (%1 scanned). Export the lists first if you need them.").arg(win.number(pullDialog.target.counts.scans))
-                        : qsTr("This ends the current inventory (%1 scanned). Save its reports first if you need them; GIFT keeps its files as the previous inventory.").arg(win.number(pullDialog.target.counts.scans))
+                        : qsTr("This ends the current inventory (%1 scanned). Save its reports first if you need them; STACKS keeps its files as the previous inventory.").arg(win.number(pullDialog.target.counts.scans))
                     color: win.warningColor
                     wrapMode: Text.Wrap
                 }
                 Caption {
                     Layout.fillWidth: true
                     text: pullDialog.target.shelfOrder
-                        ? qsTr("Choose the shelves you're putting in order. GIFT pulls their items and call numbers from Koha once, then checks each scan's place along the shelf.")
-                        : qsTr("Choose what you're checking. GIFT pulls those items from Koha once, with their status, and checks every scan against that list.")
+                        ? qsTr("Choose the shelves you're putting in order. STACKS pulls their items and call numbers from Koha once, then checks each scan's place along the shelf.")
+                        : qsTr("Choose what you're checking. STACKS pulls those items from Koha once, with their status, and checks every scan against that list.")
                 }
                 RowLayout {
                     visible: pullDialog.loading
@@ -3913,14 +4634,270 @@ ApplicationWindow {
         }
     }
 
+    // Testing the reader, from the ribbon: what it reports, and where the full
+    // report was saved.
+    EditorDialog {
+        id: readerTestDialog
+        objectName: "readerTestDialog"
+        title: qsTr("Test the reader")
+        width: Math.min(win.width - 36, 600)
+        function start() {
+            backend.testConnection()
+            open()
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            RowLayout {
+                spacing: 8
+                Rectangle {
+                    implicitWidth: 10
+                    implicitHeight: 10
+                    radius: 5
+                    color: win.readerColor()
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: backend.readerText
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                }
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(320, testOutput.implicitHeight + 24)
+                contentWidth: availableWidth
+                clip: true
+                TextArea {
+                    id: testOutput
+                    objectName: "readerTestResult"
+                    text: backend.testResult
+                    readOnly: true
+                    selectByMouse: true
+                    wrapMode: TextEdit.Wrap
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Button { text: qsTr("Test again"); onClicked: backend.testConnection() }
+                Button {
+                    text: qsTr("Reader settings")
+                    onClicked: {
+                        readerTestDialog.close()
+                        settingsEditor.editOne(win.settingsPages.reader)
+                    }
+                }
+                Item { Layout.fillWidth: true }
+                PrimaryButton { text: qsTr("Close"); onClicked: readerTestDialog.close() }
+            }
+        }
+    }
+
+    // ---- Custom theme ---------------------------------------------------------
+    // Every colour of a theme, picked one by one. The whole window shows the
+    // theme while it's being made; Save writes theme.xml and chooses it.
+    EditorDialog {
+        id: themeEditor
+        objectName: "themeEditor"
+        title: qsTr("Custom theme")
+        width: Math.min(win.width - 36, 760)
+        height: Math.min(win.height - 36, 700)
+        property var draft: ({})
+        property var startThemes: []
+        readonly property var roles: [
+            {role: "background", name: qsTr("Window"), hint: qsTr("Behind everything, and the ribbon")},
+            {role: "surface", name: qsTr("Panels and boxes"), hint: qsTr("Cards, lists, text boxes and buttons")},
+            {role: "header", name: qsTr("Headers"), hint: qsTr("Column headings and tooltips")},
+            {role: "grid", name: qsTr("Lines and borders"), hint: qsTr("Dividers and outlines")},
+            {role: "text", name: qsTr("Text"), hint: qsTr("Most writing")},
+            {role: "secondary", name: qsTr("Secondary text"), hint: qsTr("Notes and captions")},
+            {role: "accent", name: qsTr("Accent"), hint: qsTr("Selected tabs, focus, links and the start screen")},
+            {role: "copy", name: qsTr("Information"), hint: qsTr("Read-only and informational notes")},
+            {role: "green", name: qsTr("Success"), hint: qsTr("Converted, checked in, on the shelf")},
+            {role: "orange", name: qsTr("Warnings"), hint: qsTr("Things to look at")},
+            {role: "remove", name: qsTr("Errors"), hint: qsTr("Failures and deleting")},
+            {role: "edit", name: qsTr("Notes"), hint: qsTr("Edit buttons and notices")},
+            {role: "pink", name: qsTr("Highlights"), hint: qsTr("Label preview lines")}
+        ]
+        function start() {
+            startThemes = backend.themes
+            const custom = backend.customTheme
+            load(custom.name ? custom : Object.assign({}, win.colors.palette, {name: qsTr("My theme")}))
+            open()
+        }
+        function load(from) {
+            draft = Object.assign({}, from)
+            themeName.text = draft.name || ""
+            backend.previewTheme(draft)
+        }
+        function set(role, value) {
+            const next = Object.assign({}, draft)
+            next[role] = value
+            draft = next
+            backend.previewTheme(draft)
+        }
+        onClosed: backend.endThemePreview()
+        contentItem: ColumnLayout {
+            spacing: 10
+            Caption {
+                Layout.fillWidth: true
+                text: qsTr("Pick each colour. The window shows the theme as you go. STACKS darkens or lightens text and accent colours a little where they'd be hard to read.")
+            }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 4
+                columnSpacing: 12
+                rowSpacing: 8
+                Label { text: qsTr("Name") }
+                TextField {
+                    id: themeName
+                    objectName: "themeName"
+                    Layout.fillWidth: true
+                    maximumLength: 60
+                    onTextEdited: themeEditor.draft = Object.assign({}, themeEditor.draft, {name: text})
+                }
+                Label { text: qsTr("Brightness") }
+                ComboBox {
+                    objectName: "themeBrightness"
+                    model: [qsTr("Light"), qsTr("Dark")]
+                    currentIndex: themeEditor.draft.light === false ? 1 : 0
+                    onActivated: themeEditor.set("light", currentIndex === 0)
+                }
+                Label { text: qsTr("Start from") }
+                ComboBox {
+                    objectName: "themeStart"
+                    Layout.fillWidth: true
+                    Layout.columnSpan: 3
+                    model: themeEditor.startThemes
+                    textRole: "name"
+                    displayText: qsTr("Copy the colours of another theme…")
+                    onActivated: themeEditor.load(Object.assign({}, themeEditor.startThemes[currentIndex].palette, {name: themeName.text}))
+                }
+            }
+            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: win.gridColor }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                GridLayout {
+                    width: parent.width
+                    columns: width > 600 ? 2 : 1
+                    columnSpacing: 20
+                    rowSpacing: 6
+                    Repeater {
+                        model: themeEditor.roles
+                        delegate: RowLayout {
+                            id: roleRow
+                            required property var modelData
+                            readonly property string value: themeEditor.draft[modelData.role] || "#000000"
+                            Layout.fillWidth: true
+                            spacing: 10
+                            AbstractButton {
+                                id: swatch
+                                objectName: "swatch-" + roleRow.modelData.role
+                                implicitWidth: 40
+                                implicitHeight: 32
+                                Accessible.name: qsTr("Pick the %1 colour").arg(roleRow.modelData.name)
+                                ToolTip.visible: hovered
+                                ToolTip.text: qsTr("Pick a colour")
+                                onClicked: colorPicker.pick(roleRow.modelData.role, roleRow.value)
+                                background: Rectangle {
+                                    radius: 4
+                                    color: roleRow.value
+                                    border.width: swatch.visualFocus ? 2 : 1
+                                    border.color: swatch.visualFocus ? win.foregroundColor : win.colors.outline
+                                }
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Label { text: roleRow.modelData.name; font.weight: Font.DemiBold }
+                                Caption { Layout.fillWidth: true; text: roleRow.modelData.hint; font.pixelSize: 12 }
+                            }
+                            TextField {
+                                objectName: "hex-" + roleRow.modelData.role
+                                Layout.preferredWidth: 96
+                                text: roleRow.value
+                                font.family: "monospace"
+                                validator: RegularExpressionValidator { regularExpression: /#?[0-9a-fA-F]{6}/ }
+                                Accessible.name: qsTr("%1 colour").arg(roleRow.modelData.name)
+                                onEditingFinished: if (acceptableInput)
+                                    themeEditor.set(roleRow.modelData.role, text.startsWith("#") ? text : "#" + text)
+                            }
+                        }
+                    }
+                }
+            }
+            Caption {
+                Layout.fillWidth: true
+                text: qsTr("Save writes theme.xml in the STACKS data folder, ready to copy to other computers.")
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Item { Layout.fillWidth: true }
+                Button { text: qsTr("Cancel"); onClicked: themeEditor.close() }
+                PrimaryButton {
+                    objectName: "saveTheme"
+                    text: qsTr("Save theme")
+                    onClicked: if (backend.saveCustomTheme(Object.assign({}, themeEditor.draft, {name: themeName.text}))) themeEditor.close()
+                }
+            }
+        }
+    }
+
+    ColorDialog {
+        id: colorPicker
+        property string role
+        title: qsTr("Pick a colour")
+        function pick(which, value) {
+            role = which
+            selectedColor = value
+            open()
+        }
+        onAccepted: themeEditor.set(role, String(selectedColor))
+    }
+
+    FileDialog {
+        id: importThemeDialog
+        title: qsTr("Import a theme")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [qsTr("STACKS themes (*.xml)")]
+        onAccepted: backend.importTheme(selectedFile)
+    }
+
+    FileDialog {
+        id: exportThemeDialog
+        title: qsTr("Export the theme")
+        fileMode: FileDialog.SaveFile
+        defaultSuffix: "xml"
+        nameFilters: [qsTr("STACKS themes (*.xml)")]
+        onAccepted: backend.exportTheme(selectedFile)
+    }
+
     // ---- Settings -----------------------------------------------------------
     EditorDialog {
         id: settingsEditor
         objectName: "settingsEditor"
-        title: qsTr("Settings")
-        width: Math.min(win.width - 36, 800)
-        height: Math.min(win.height - 36, 660)
+        // From the ribbon, one page on its own; otherwise every page, with tabs.
+        property bool single: false
+        readonly property var pageTitles: [qsTr("Reader settings"), qsTr("Koha settings"), qsTr("Inventory rules"),
+            qsTr("Tag formats"), qsTr("ISO output"), qsTr("Print settings"), qsTr("Item lookup"), qsTr("Title words"),
+            qsTr("Sounds"), qsTr("Appearance"), qsTr("About STACKS")]
+        title: single ? pageTitles[settingsTabs.currentIndex] : qsTr("Settings")
+        width: Math.min(win.width - 36, single ? 660 : 820)
+        // A page on its own is only as tall as it needs to be.
+        readonly property Item currentPage: settingsStack.children[settingsTabs.currentIndex] ?? null
+        height: Math.min(win.height - 36, single && currentPage
+                         ? currentPage.implicitHeight + implicitHeaderHeight + topPadding + bottomPadding + 4 : 660)
+        function editOne(page) {
+            single = true
+            load(page)
+        }
         function edit(page) {
+            single = false
+            load(page)
+        }
+        function load(page) {
             readerEditor.load()
             kohaEditor.load()
             inventoryEditor.load()
@@ -3938,7 +4915,9 @@ ApplicationWindow {
                 Layout.preferredWidth: 150
                 Layout.preferredHeight: contentHeight
                 Layout.alignment: Qt.AlignTop
+                visible: !settingsEditor.single
                 model: [qsTr("Reader"), qsTr("Koha"), qsTr("Inventory"), qsTr("Tag formats"), qsTr("ISO output"),
+                        qsTr("Label printing"), qsTr("Label lookup"), qsTr("Title words"),
                         qsTr("Sound"), qsTr("Appearance"), qsTr("About")]
                 delegate: NavigationButton {
                     required property int index
@@ -3949,8 +4928,9 @@ ApplicationWindow {
                     onClicked: settingsTabs.currentIndex = index
                 }
             }
-            GridDivider {}
+            GridDivider { visible: !settingsEditor.single }
             StackLayout {
+                id: settingsStack
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 currentIndex: settingsTabs.currentIndex
@@ -3983,7 +4963,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             text: readerType.currentValue === "tcp"
                                 ? qsTr("Network readers such as the ID ISC.PRH200 wand must be in ISO Host Mode and reachable from this PC. FEIG's Reader Discovery Tool or ISOStart shows a reader's address. Only one program can be connected to it at a time.")
-                                : qsTr("GIFT works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
+                                : qsTr("STACKS works with FEIG HF USB readers such as the ID MR103 and ID ISC.MR102, through FEIG's feusb.dll.")
                         }
                         GridLayout {
                             columns: 2
@@ -4029,7 +5009,7 @@ ApplicationWindow {
                                 objectName: "libraryLocation"
                                 Layout.fillWidth: true
                                 wrapMode: backend.libraryLocation ? Text.WrapAnywhere : Text.Wrap
-                                text: backend.libraryLocation || qsTr("Not found. Copy the 64-bit feusb.dll from FEIG's USB driver package next to GIFT.exe.")
+                                text: backend.libraryLocation || qsTr("Not found. Copy the 64-bit feusb.dll from FEIG's USB driver package next to STACKS.exe.")
                                 color: backend.libraryLocation ? win.secondaryColor : win.warningColor
                             }
                             Label { text: qsTr("Bus address") }
@@ -4117,7 +5097,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Inventory and Shelf Order read items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. GIFT only reads from Koha, unless you turn on Last seen updates in Settings → Inventory.")
+                            text: qsTr("Inventory and Shelf Order read items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. STACKS only reads from Koha, unless you turn on Last seen updates in Settings → Inventory.")
                         }
                         GridLayout {
                             columns: 2
@@ -4250,7 +5230,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("The only change GIFT makes in Koha. Each item on the report you scan gets Last seen set to when you scanned it, one item at a time with a pause between, while you carry on scanning. The API key's staff user needs the edit_items permission (Cataloging). Koha erases an item's extra 952 subfields when its API changes the item, so items that have any are skipped; the scanned report lists them.")
+                            text: qsTr("The only change STACKS makes in Koha. Each item on the report you scan gets Last seen set to when you scanned it, one item at a time with a pause between, while you carry on scanning. The API key's staff user needs the edit_items permission (Cataloging). Koha erases an item's extra 952 subfields when its API changes the item, so items that have any are skipped; the scanned report lists them.")
                         }
                         Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
                         RowLayout {
@@ -4440,6 +5420,23 @@ ApplicationWindow {
                     }
                 }
 
+                // Spine Labels' own settings, from SpineLabels.qml.
+                Loader {
+                    objectName: "labelPrintSettings"
+                    active: settingsEditor.opened && settingsTabs.currentIndex === win.settingsPages.labelPrint
+                    sourceComponent: labelsPage.printSettings
+                }
+                Loader {
+                    objectName: "labelLookupSettings"
+                    active: settingsEditor.opened && settingsTabs.currentIndex === win.settingsPages.labelLookup
+                    sourceComponent: labelsPage.lookupSettings
+                }
+                Loader {
+                    objectName: "titleWordSettings"
+                    active: settingsEditor.opened && settingsTabs.currentIndex === win.settingsPages.titleWords
+                    sourceComponent: labelsPage.titleWordSettings
+                }
+
                 ScrollView {
                     contentWidth: availableWidth
                     clip: true
@@ -4502,99 +5499,146 @@ ApplicationWindow {
                     }
                 }
 
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Label { text: qsTr("Theme"); font.bold: true }
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: 2
-                        columnSpacing: 10
-                        rowSpacing: 6
-                        Repeater {
-                            model: backend.themes
-                            delegate: AbstractButton {
-                                id: tile
-                                required property var modelData
-                                readonly property bool selected: backend.themeId === modelData.id
-                                objectName: "theme-" + modelData.id
-                                Layout.fillWidth: true
-                                Layout.preferredWidth: 240
-                                implicitHeight: Math.max(70, contentItem.implicitHeight + 2 * padding)
-                                padding: 6
-                                text: modelData.name
-                                Accessible.role: Accessible.RadioButton
-                                Accessible.checked: selected
-                                onClicked: backend.saveTheme(modelData.id)
-                                background: Rectangle {
-                                    radius: 5
-                                    color: tile.modelData.background
-                                    border.width: tile.selected || tile.activeFocus ? 2 : 1
-                                    border.color: tile.selected || tile.hovered || tile.activeFocus
-                                                  ? win.selectionColor : win.colors.outline
-                                }
-                                contentItem: Column {
-                                    spacing: 4
-                                    Label {
-                                        width: parent.width
-                                        text: tile.text
-                                        color: tile.modelData.text
-                                        font.bold: tile.selected
-                                        elide: Text.ElideRight
-                                        rightPadding: 22
-                                        Label {
-                                            anchors.right: parent.right
-                                            text: "✓"
-                                            color: tile.modelData.accent
-                                            visible: tile.selected
-                                        }
+                ScrollView {
+                    objectName: "appearancePage"
+                    contentWidth: availableWidth
+                    clip: true
+                    ColumnLayout {
+                        width: parent.width
+                        spacing: 10
+                        Label { text: qsTr("Theme"); font.bold: true }
+                        GridLayout {
+                            Layout.fillWidth: true
+                            columns: 2
+                            columnSpacing: 10
+                            rowSpacing: 6
+                            Repeater {
+                                model: backend.themes
+                                delegate: AbstractButton {
+                                    id: tile
+                                    required property var modelData
+                                    readonly property bool selected: backend.themeId === modelData.id
+                                    objectName: "theme-" + modelData.id
+                                    Layout.fillWidth: true
+                                    Layout.preferredWidth: 240
+                                    implicitHeight: Math.max(70, contentItem.implicitHeight + 2 * padding)
+                                    padding: 6
+                                    text: modelData.name
+                                    Accessible.role: Accessible.RadioButton
+                                    Accessible.checked: selected
+                                    onClicked: backend.saveTheme(modelData.id)
+                                    background: Rectangle {
+                                        radius: 5
+                                        color: tile.modelData.background
+                                        border.width: tile.selected || tile.activeFocus ? 2 : 1
+                                        border.color: tile.selected || tile.hovered || tile.activeFocus
+                                                      ? win.selectionColor : win.colors.outline
                                     }
-                                    Rectangle {
-                                        width: parent.width
-                                        height: 35
-                                        radius: 2
-                                        color: tile.modelData.surface
-                                        border.color: tile.modelData.grid
-                                        Rectangle {
-                                            x: 1; y: 1
-                                            width: parent.width - 2
-                                            height: 11
-                                            color: tile.modelData.header
-                                        }
-                                        Repeater {
-                                            model: 3
-                                            delegate: Row {
-                                                required property int index
-                                                x: 7
-                                                y: 5 + 11 * index
-                                                spacing: 10
-                                                Rectangle {
-                                                    width: 34; height: 3
-                                                    color: index === 0 ? tile.modelData.accent : tile.modelData.secondary
-                                                }
-                                                Rectangle {
-                                                    width: [46, 88, 66][index]; height: 3
-                                                    color: index === 0 ? tile.modelData.accent : tile.modelData.text
-                                                }
+                                    contentItem: Column {
+                                        spacing: 4
+                                        Label {
+                                            width: parent.width
+                                            text: tile.text
+                                            color: tile.modelData.text
+                                            font.bold: tile.selected
+                                            elide: Text.ElideRight
+                                            rightPadding: 22
+                                            Label {
+                                                anchors.right: parent.right
+                                                text: "✓"
+                                                color: tile.modelData.accent
+                                                visible: tile.selected
                                             }
                                         }
                                         Rectangle {
-                                            anchors.right: parent.right
-                                            anchors.rightMargin: 7
-                                            y: 16
-                                            width: 32; height: 14
+                                            width: parent.width
+                                            height: 35
                                             radius: 2
-                                            color: tile.modelData.accent
+                                            color: tile.modelData.surface
+                                            border.color: tile.modelData.grid
+                                            Rectangle {
+                                                x: 1; y: 1
+                                                width: parent.width - 2
+                                                height: 11
+                                                color: tile.modelData.header
+                                            }
+                                            Repeater {
+                                                model: 3
+                                                delegate: Row {
+                                                    required property int index
+                                                    x: 7
+                                                    y: 5 + 11 * index
+                                                    spacing: 10
+                                                    Rectangle {
+                                                        width: 34; height: 3
+                                                        color: index === 0 ? tile.modelData.accent : tile.modelData.secondary
+                                                    }
+                                                    Rectangle {
+                                                        width: [46, 88, 66][index]; height: 3
+                                                        color: index === 0 ? tile.modelData.accent : tile.modelData.text
+                                                    }
+                                                }
+                                            }
+                                            Rectangle {
+                                                anchors.right: parent.right
+                                                anchors.rightMargin: 7
+                                                y: 16
+                                                width: 32; height: 14
+                                                radius: 2
+                                                color: tile.modelData.accent
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                    Item { Layout.fillHeight: true }
-                    Button {
-                        Layout.alignment: Qt.AlignRight
-                        text: qsTr("Close")
-                        onClicked: settingsEditor.close()
+                        // A theme of your own, saved as theme.xml to copy to other computers.
+                        Label { Layout.topMargin: 8; text: qsTr("Custom theme"); font.bold: true }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: backend.customTheme.name
+                                ? qsTr("%1 is saved as theme.xml in the STACKS data folder. To use it on another computer, export it and import it there, or copy theme.xml into that computer's data folder.").arg(backend.customTheme.name)
+                                : qsTr("Pick your own colours, starting from any theme. STACKS saves it as theme.xml in its data folder, so you can copy it to other computers.")
+                        }
+                        Flow {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            PrimaryButton {
+                                objectName: "createTheme"
+                                text: backend.customTheme.name ? qsTr("Edit custom theme…") : qsTr("Create custom theme…")
+                                onClicked: themeEditor.start()
+                            }
+                            Button {
+                                objectName: "importTheme"
+                                text: qsTr("Import theme…")
+                                onClicked: importThemeDialog.open()
+                            }
+                            Button {
+                                objectName: "exportTheme"
+                                enabled: !!backend.customTheme.name
+                                text: qsTr("Export theme…")
+                                onClicked: exportThemeDialog.open()
+                            }
+                            Button {
+                                enabled: !!backend.customTheme.name
+                                text: qsTr("Delete custom theme")
+                                onClicked: backend.deleteCustomTheme()
+                            }
+                            Button {
+                                text: qsTr("Open data folder")
+                                onClicked: backend.openDataFolder()
+                            }
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            visible: settingsEditor.opened && backend.status.length > 0
+                            text: backend.status
+                        }
+                        Button {
+                            Layout.alignment: Qt.AlignRight
+                            text: qsTr("Close")
+                            onClicked: settingsEditor.close()
+                        }
                     }
                 }
 
@@ -4611,18 +5655,18 @@ ApplicationWindow {
                             Layout.preferredHeight: 36
                             sourceSize: Qt.size(72, 72)
                             fillMode: Image.PreserveAspectFit
-                            source: "qrc:/gift.svg"
+                            source: "qrc:/stacks.svg"
                         }
                         Label {
                             objectName: "aboutAppName"
-                            text: qsTr("GIFT")
+                            text: qsTr("STACKS")
                             font.pixelSize: 24
                             font.bold: true
                         }
                     }
                     Label {
                         Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("GPL Interface For Tags")
+                        text: qsTr("Staff Toolkit for Automated Circulation, Koha and Shelving")
                         color: win.secondaryColor
                     }
                     Label {
@@ -4644,7 +5688,7 @@ ApplicationWindow {
                             anchors.fill: parent
                             anchors.margins: 10
                             wrapMode: Text.Wrap
-                            text: qsTr("Unofficial and experimental. GIFT is an independent project: it isn't part of the Koha project, and isn't affiliated with, endorsed by or supported by the Koha community, ByWater Solutions, FEIG or MK Solutions, whose names appear only to say what GIFT works with. It comes with no warranty: try it with test items and a test Koha before relying on it.")
+                            text: qsTr("Unofficial and experimental. STACKS is an independent project: it isn't part of the Koha project, and isn't affiliated with, endorsed by or supported by the Koha community, ByWater Solutions, FEIG or MK Solutions, whose names appear only to say what STACKS works with. It comes with no warranty: try it with test items and a test Koha before relying on it.")
                         }
                     }
                     Caption {
@@ -4655,7 +5699,7 @@ ApplicationWindow {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("GIFT is licensed under the GNU General Public License version 3 (GPLv3).")
+                        text: qsTr("STACKS is licensed under the GNU General Public License version 3 (GPLv3).")
                         wrapMode: Text.Wrap
                     }
                     Label {
@@ -4721,15 +5765,15 @@ ApplicationWindow {
                             Layout.preferredHeight: 20
                             sourceSize: Qt.size(40, 40)
                             fillMode: Image.PreserveAspectFit
-                            source: "qrc:/gift.svg"
+                            source: "qrc:/stacks.svg"
                         }
                         Label { text: qsTr("More Info:") }
                         Button {
                             id: projectLink
                             objectName: "projectLink"
-                            readonly property url repository: "https://www.github.com/Ampleforth/Koha-GIFT"
-                            text: "www.github.com/Ampleforth/Koha-GIFT"
-                            Accessible.name: qsTr("Open GIFT on GitHub")
+                            readonly property url repository: "https://www.github.com/Ampleforth/Koha-STACKS"
+                            text: "www.github.com/Ampleforth/Koha-STACKS"
+                            Accessible.name: qsTr("Open STACKS on GitHub")
                             flat: true
                             onClicked: Qt.openUrlExternally(repository)
                             contentItem: Label {
@@ -4757,7 +5801,6 @@ ApplicationWindow {
         width: 430
         anchors.centerIn: Overlay.overlay
         modal: true
-        background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
         contentItem: Caption {
             text: backend.page === "writer"
@@ -4777,7 +5820,6 @@ ApplicationWindow {
         height: Math.min(560, win.height - 80)
         anchors.centerIn: Overlay.overlay
         modal: true
-        background: Panel {}
         standardButtons: Dialog.Close
         onOpened: win.circ.manual = true
         onClosed: win.circ.manual = false
@@ -4899,13 +5941,12 @@ ApplicationWindow {
         width: 520
         anchors.centerIn: Overlay.overlay
         modal: true
-        background: Panel {}
         readonly property int waiting: win.inv.lastSeen.waiting || 0
         contentItem: ColumnLayout {
             spacing: 12
             Caption {
                 Layout.fillWidth: true
-                text: qsTr("Save the reports first: the missing items, the problem items, and every scan with its result, as three CSV files. Ending clears the lists and stops the reader; GIFT keeps this inventory's report and scans in the data folder as the previous inventory.")
+                text: qsTr("Save the reports first: the missing items, the problem items, and every scan with its result, as three CSV files. Ending clears the lists and stops the reader; STACKS keeps this inventory's report and scans in the data folder as the previous inventory.")
             }
             Label {
                 objectName: "endWaiting"
@@ -4948,7 +5989,6 @@ ApplicationWindow {
         width: 460
         anchors.centerIn: Overlay.overlay
         modal: true
-        background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
         contentItem: Caption {
             text: qsTr("The scans so far are cleared and every tag counts again; the report stays. Start a new sweep for each run of shelves you scan in one go. Export the lists first if you need them.")
@@ -4962,22 +6002,34 @@ ApplicationWindow {
         title: qsTr("A tag is being written")
         anchors.centerIn: Overlay.overlay
         modal: true
-        background: Panel {}
         standardButtons: Dialog.Yes | Dialog.Cancel
-        contentItem: Caption { text: qsTr("Quitting now can leave the tag half written. GIFT only finishes it if the tag is placed on the reader again before it closes. Quit anyway?") }
+        contentItem: Caption { text: qsTr("Quitting now can leave the tag half written. STACKS only finishes it if the tag is placed on the reader again before it closes. Quit anyway?") }
         onAccepted: Qt.quit()
+    }
+
+    Dialog {
+        id: labelsQuitDialog
+        width: 430
+        title: qsTr("Quit with labels unprinted?")
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        standardButtons: Dialog.Yes | Dialog.Cancel
+        contentItem: Caption { text: qsTr("Spine Labels' barcode queue and any label or template edits that aren't saved will be lost.") }
+        onAccepted: {
+            win.quitting = true
+            win.close()
+        }
     }
 
     Dialog {
         id: helpDialog
         objectName: "help"
-        title: qsTr("GIFT Help")
+        title: qsTr("STACKS Help")
         width: Math.min(740, win.width - 40)
         height: Math.min(680, win.height - 40)
         focus: true
         anchors.centerIn: Overlay.overlay
         modal: true
-        background: Panel {}
         standardButtons: Dialog.Close
 
         contentItem: ScrollView {
@@ -4996,31 +6048,36 @@ ApplicationWindow {
 
                 Repeater {
                     model: [
-                        {heading: qsTr("GIFT"), title: true, body: qsTr("Pick a tool on the start screen: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, Shelf Order finds items out of call number order, Inspector shows everything on a tag without changing it, Tag Writer writes barcodes to new tags, and Staff Circ lets Koha check items in and out with the reader. All six use the same FEIG reader or wand (Settings → Reader). The reader connects when a tool opens; the arrow at the top left (Alt+Left) goes back to the start screen and frees the reader for other programs.")},
-                        {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the GIFT folder, next to GIFT.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to GIFT.exe.")},
+                        {heading: qsTr("STACKS"), title: true, body: qsTr("The start screen sorts the modules into four menus. Wand: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, and Shelf Order finds items out of call number order. Circulation: Staff Circ lets Koha check items in and out with the reader, beside Tag Writer and Retagger. Cataloging: Spine Labels prints spine labels from Koha, beside Tag Writer and Inspector. Other: Inspector shows everything on a tag without changing it, beside Retagger and Tag Writer.")},
+                        {heading: qsTr("The ribbon"), body: qsTr("A module's commands are on the ribbon across the top, as in Word or Excel. The tabs switch between the four menus, and Menu (Alt+Left) goes back to the start screen. The Reader group connects to the reader and disconnects from it (Ctrl+R), and Test checks the connection. The Settings group opens each setting in its own window; All settings (Ctrl+,) opens them all. Every module but Spine Labels uses the same FEIG reader or wand. The reader connects when a module opens, and is free for other programs while the start screen is showing.")},
+                        {heading: qsTr("Themes"), body: qsTr("Settings → Appearance chooses the colours. Match Windows follows Windows' light or dark mode. Create custom theme picks every colour yourself, starting from any theme, and shows it on the window as you go. It's saved as theme.xml in the STACKS data folder: export it and import it on another computer, or copy theme.xml into that computer's data folder.")},
+                        {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the STACKS folder, next to STACKS.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to STACKS.exe.")},
                         {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
                         {heading: qsTr("Retagger"), title: true, body: qsTr("Retagger reads ITG 16, Tech Logic, 3M alphanumeric, Danish data model (ISO 28560-3) and plain text tags; Settings → Tag formats turns each one on or off and sets the barcode rules: length, an optional prefix and the check digit. Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
                         {heading: qsTr("Convert tags"), body: qsTr("Place one item on the reader (or hold the wand still on its tag) and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. Each tag is listed once: reading it again does nothing until you clear the list, except after a failure, which is tried again. If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Every result is saved in retag-log.csv in the data folder.")},
-                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory and Shelf Order need a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission. GIFT only reads from Koha, unless you turn on Last seen updates.")},
-                        {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. GIFT pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
-                        {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). GIFT saves every scan as it happens, so you can close it and carry on later.")},
+                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory and Shelf Order need a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission. STACKS only reads from Koha, unless you turn on Last seen updates.")},
+                        {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. STACKS pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
+                        {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). STACKS saves every scan as it happens, so you can close it and carry on later.")},
                         {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), items whose tag says on loan (security off) though Koha says they aren't checked out, and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
                         {heading: qsTr("Reports"), body: qsTr("Save reports (also offered when you end an inventory) saves three CSV files into a folder: the missing items, the problem items, and every scan with its result, oldest first. Their names start with the date, library and location. Export saves just the list you're looking at. Filters don't affect either.")},
-                        {heading: qsTr("Last seen in Koha"), body: qsTr("Settings → Inventory can update each scanned item's Last seen date in Koha, the one change GIFT ever makes there. Items are updated one at a time while you carry on scanning, and the inventory shows how many are done. The API key's staff user needs the edit_items permission. Koha's API erases an item's extra 952 subfields when it changes the item, so items with any are skipped, and the scanned report says why. If updates stop (no permission, no network), Try again carries on; scans made meanwhile wait their turn.")},
+                        {heading: qsTr("Last seen in Koha"), body: qsTr("Settings → Inventory can update each scanned item's Last seen date in Koha, the one change STACKS ever makes there. Items are updated one at a time while you carry on scanning, and the inventory shows how many are done. The API key's staff user needs the edit_items permission. Koha's API erases an item's extra 952 subfields when it changes the item, so items with any are skipped, and the scanned report says why. If updates stop (no permission, no network), Try again carries on; scans made meanwhile wait their turn.")},
                         {heading: qsTr("Shelf Order"), title: true, body: qsTr("Shelf Order checks that items stand in call number order. It has its own report: New shelf report pulls the call numbers of the shelves you're checking, with the same choices as an inventory. Then sweep the wand along the shelves, one tag after the next. Items in order tick; an item out of place buzzes and says where it belongs, between the call numbers around it. Nothing is written to the tags or to Koha.")},
                         {heading: qsTr("Sweeping"), body: qsTr("Tags the wand reads together, in the same moment, are taken to be in either order, so a quick sweep is fine. An item far ahead of its neighbours only shows as out of place once the next item along is read, so the card may point back at it. Items with the same call number are in order whichever way round they stand. Choose Sweeping right to left if call numbers go down the way you sweep. Start a New sweep for each run of shelves you scan in one go: going back to an earlier shelf without one makes everything after it look out of place.")},
                         {heading: qsTr("Inspector"), title: true, body: qsTr("Inspector reads a tag in full and changes nothing: the chip and its maker, the DSFID and AFI (security) bytes, every block with its lock state, and the fields of its data format with the bytes each one comes from. Each tag is read when it's placed on the reader; Read again (F5) reads the tags on the reader once more.")},
-                        {heading: qsTr("Share what's on a tag"), body: qsTr("Copy puts the selected tag's details on the clipboard as text; Save all (Ctrl+E) writes every tag read this session to a text file. Clear starts a new list. A tag in a format GIFT doesn't know shows any readable text it holds and its raw bytes, which is enough to work out the layout.")},
+                        {heading: qsTr("Share what's on a tag"), body: qsTr("Copy puts the selected tag's details on the clipboard as text; Save all (Ctrl+E) writes every tag read this session to a text file. Clear starts a new list. A tag in a format STACKS doesn't know shows any readable text it holds and its raw bytes, which is enough to work out the layout.")},
                         {heading: qsTr("Tag Writer"), title: true, body: qsTr("Tag Writer puts barcodes on new tags. Scan or type an item's barcode (Ctrl+B goes to the box; a USB barcode scanner works), then place the item's tag on the reader. The barcode is written in ISO 28560-2 format with DSFID 06 and the AFI for items in the library, read back to check it, and listed with a chime. Each barcode goes on one tag: the next tag waits for the next barcode. Barcodes must pass the barcode rules in Settings → Tag formats. Every result is saved in tag-writer-log.csv in the data folder.")},
                         {heading: qsTr("Tags that already hold data"), body: qsTr("A blank tag is written straight away. A tag that already holds data (another barcode, or an older format) is left alone: the card shows what it holds, and Overwrite writes the new barcode over it. Tag Writer only writes when a single tag is on the reader, so a barcode can't land on the wrong item in a stack.")},
                         {heading: qsTr("Koha lookup"), body: qsTr("Turn on Look up items in Koha to see each barcode's title and call number before its tag is written, and a warning when Koha doesn't know the barcode. It's off by default, because many libraries tag items before they're catalogued; the tag is written either way. It uses the Koha connection in Settings → Koha.")},
-                        {heading: qsTr("Staff Circ"), title: true, body: qsTr("Staff Circ makes the reader the RFID pad of Koha's staff interface, through ByWater Solutions' Koha RFID plugin. You check items in and out in Koha as usual: Koha reads the barcodes of the items on the reader, and GIFT turns each item's security (AFI) off when Koha checks it out and on when Koha checks it in. On the reader lists the items on the reader with their security and, when Settings → Koha has an API key, whether Koha checked each one out or in. Keep Staff Circ open while you work in Koha; Koha only finds the reader while it is, and only reads it while Koha's page is showing.")},
-                        {heading: qsTr("Setting it up"), body: qsTr("Koha needs ByWater's RFID plugin (koha-plugin-rfid), installed in Administration → Plugins. Open Staff Circ, then open Check out or Check in in Koha, or reload it. The first time, Staff Circ asks whether the Koha site may use the reader: Allow it, then reload the page in Koha. The Koha staff address in Settings → Koha is allowed without asking. The browser may also ask whether the site may use apps or devices on this computer: allow that too. GIFT answers on this computer only (127.0.0.1, port 4039, where the plugin looks for MK Solutions' StaffStation), so close any other RFID staff program first.")},
+                        {heading: qsTr("Staff Circ"), title: true, body: qsTr("Staff Circ makes the reader the RFID pad of Koha's staff interface, through ByWater Solutions' Koha RFID plugin. You check items in and out in Koha as usual: Koha reads the barcodes of the items on the reader, and STACKS turns each item's security (AFI) off when Koha checks it out and on when Koha checks it in. On the reader lists the items on the reader with their security and, when Settings → Koha has an API key, whether Koha checked each one out or in. Keep Staff Circ open while you work in Koha; Koha only finds the reader while it is, and only reads it while Koha's page is showing.")},
+                        {heading: qsTr("Setting it up"), body: qsTr("Koha needs ByWater's RFID plugin (koha-plugin-rfid), installed in Administration → Plugins. Open Staff Circ, then open Check out or Check in in Koha, or reload it. The first time, Staff Circ asks whether the Koha site may use the reader: Allow it, then reload the page in Koha. The Koha staff address in Settings → Koha is allowed without asking. The browser may also ask whether the site may use apps or devices on this computer: allow that too. STACKS answers on this computer only (127.0.0.1, port 4039, where the plugin looks for MK Solutions' StaffStation), so close any other RFID staff program first.")},
                         {heading: qsTr("Security"), body: qsTr("Checking in sets the AFI for items in the library and checking out the AFI for items on loan (Settings → ISO output); tags that still use 3M's values (D7 and DA) keep them. An item with several tags, such as a case and its disc, changes on all of them. A change that fails shows in red with a sound: that item's security is as it was, so fix it before the item leaves.")},
-                        {heading: qsTr("Koha's answer"), body: qsTr("Koha's plugin turns security off before Koha checks an item out, and checks the item out even when its security didn't change. So, a couple of seconds after each change, GIFT asks Koha's API (the key in Settings → Koha) whether the item really was checked out or in. Checked out and Checked in mean all is well. Not checked out, with a sound, means the item has no security but isn't on loan, for example because Koha refused the checkout: turn its security back on with Manual security toggle. Still checked out means Koha didn't check it in. Koha is asked again for half a minute while the item is on the reader, in case a checkout waits for you to confirm it. Without an API key, the list shows only what Koha asked for.")},
+                        {heading: qsTr("Koha's answer"), body: qsTr("Koha's plugin turns security off before Koha checks an item out, and checks the item out even when its security didn't change. So, a couple of seconds after each change, STACKS asks Koha's API (the key in Settings → Koha) whether the item really was checked out or in. Checked out and Checked in mean all is well. Not checked out, with a sound, means the item has no security but isn't on loan, for example because Koha refused the checkout: turn its security back on with Manual security toggle. Still checked out means Koha didn't check it in. Koha is asked again for half a minute while the item is on the reader, in case a checkout waits for you to confirm it. Without an API key, the list shows only what Koha asked for.")},
                         {heading: qsTr("Manual security toggle"), body: qsTr("Manual security toggle opens a window for turning security on or off by hand, without checking anything in or out. While it's open, Koha can't see the reader: put the items on the reader, then use Turn on, Turn off, All on or All off. Items that were on the reader while the window was open stay hidden from Koha until you lift them off, so closing the window doesn't check them in or out.")},
                         {heading: qsTr("Rewriting older tags"), body: qsTr("With Rewrite older tags on (it's off until you turn it on), Staff Circ rewrites ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as it reads them, before Koha sees their barcodes, the way Retagger does. Their security stays as it was until Koha changes it. A tag that can't be rewritten still circulates with its old data and is listed in orange. Rewrites are saved in retag-log.csv.")},
-                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1 to Alt+6   Open Retagger, Inventory, Shelf Order, Inspector, Tag Writer or Staff Circ\nAlt+Left   Back to the start screen\nCtrl+R   Pause or resume reading\nCtrl+N   New inventory or shelf report\nCtrl+B   Type a barcode (Inventory, Shelf Order, Tag Writer)\nCtrl+F   Filter the lists (Inventory, Shelf Order)\nCtrl+E   Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
+                        {heading: qsTr("Spine Labels"), title: true, body: qsTr("Spine Labels (which was Chiroprinter) prints spine labels. It looks each barcode up in Koha with the Koha settings the other modules use, or over SIP2 (Item lookup on the ribbon). Templates belong to branches: name each branch for its Koha home library code, so each item finds its branch's templates.")},
+                        {heading: qsTr("Build a template"), body: qsTr("On Templates, choose a branch and New template. Set the label's size, then add lines of fixed text or Koha fields such as the call number, author cutter, series volume or Accelerated Reader level, each with its own font, size and capitalization. Same line as above puts a line beside the one above it; Trim keeps part of a field; a prefix or suffix adds text. Rules on item type, shelving location or collection code decide which items a template is offered for. The preview shows each line in its own colour.")},
+                        {heading: qsTr("Scan, review and print"), body: qsTr("Scan or type each barcode on Scan (Ctrl+L goes to the box). With Auto-Query on, each one is looked up as it's added. Choose a template for every item, then Review labels to check and edit the text; edits only change this batch. Print (Ctrl+P) sends the labels to the printer in Print settings. New batch starts again. Import and Export templates share branches and templates with other computers, and with Chiroprinter.")},
+                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1 to Alt+7   Open Retagger, Inventory, Shelf Order, Inspector, Tag Writer, Staff Circ or Spine Labels\nAlt+Left   Back to the start screen\nCtrl+R   Connect to the reader or disconnect\nCtrl+L   Go to the barcode box (Spine Labels)\nCtrl+P   Print the reviewed labels (Spine Labels)\nCtrl+N   New inventory or shelf report\nCtrl+B   Type a barcode (Inventory, Shelf Order, Tag Writer)\nCtrl+F   Filter the lists (Inventory, Shelf Order)\nCtrl+E   Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
                     ]
                     delegate: ColumnLayout {
                         required property var modelData

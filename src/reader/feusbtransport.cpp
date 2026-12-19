@@ -64,7 +64,7 @@ bool FeusbTransport::load(QString *error) {
     m_library.setFileName(location.isEmpty() ? libraryFile : location);
     if (!m_library.load()) {
         if (error)
-            *error = tr("%1 wasn't found. Copy the 64-bit %1 from FEIG's USB driver package next to GIFT.exe.")
+            *error = tr("%1 wasn't found. Copy the 64-bit %1 from FEIG's USB driver package next to STACKS.exe.")
                          .arg(libraryFile);
         return false;
     }
@@ -79,7 +79,7 @@ bool FeusbTransport::load(QString *error) {
     if (!m_scanAndOpen || !m_closeDevice || !m_transceive) {
         m_library.unload();
         if (error)
-            *error = tr("%1 doesn't have the FEUSB functions GIFT needs.").arg(m_library.fileName());
+            *error = tr("%1 doesn't have the FEUSB functions STACKS needs.").arg(m_library.fileName());
         return false;
     }
     return true;

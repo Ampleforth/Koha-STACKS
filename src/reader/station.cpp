@@ -144,7 +144,7 @@ void Station::configure(const QVariantMap &map) {
         m_reader.reset();
         if (m_settings.reader == u"simulator") {
             auto simulated = std::make_unique<SimulatedTransport>();
-            simulated->setLatency(qEnvironmentVariableIsSet("GIFT_TEST") ? 0 : 12);
+            simulated->setLatency(qEnvironmentVariableIsSet("STACKS_TEST") ? 0 : 12);
             m_transport = std::move(simulated);
         } else if (m_settings.reader == u"tcp") {
             m_transport = std::make_unique<TcpTransport>(m_settings.networkHost, m_settings.networkPort);
@@ -341,8 +341,8 @@ void Station::closeReader(const QString &state, const QString &text) {
 
 void Station::testConnection() {
     QStringList report;
-    report << tr("GIFT %1 connection test, %2")
-                  .arg(QStringLiteral(GIFT_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
+    report << tr("STACKS %1 connection test, %2")
+                  .arg(QStringLiteral(STACKS_VERSION), QDateTime::currentDateTime().toString(Qt::ISODate));
     report << tr("Reader: %1").arg(m_settings.reader == u"simulator" ? tr("simulated")
                                    : m_settings.reader == u"tcp"     ? tr("FEIG network reader (TCP)")
                                                                      : tr("FEIG USB (feusb.dll)"));
@@ -683,7 +683,7 @@ void Station::setSecurity(int id, const QString &itemId, bool secure) {
         emitPad();
     };
     if (m_settings.task != u"circulate" || !m_running)
-        return finish(QStringLiteral("failed"), tr("GIFT isn't reading: resume reading in Staff Circ."));
+        return finish(QStringLiteral("failed"), tr("STACKS isn't reading: resume reading in Staff Circ."));
     if (!m_transport || !m_transport->isOpen() || m_state != u"ready")
         return finish(QStringLiteral("failed"), tr("The reader isn't ready: %1").arg(m_stateText));
     QList<QByteArray> uids;

@@ -1,19 +1,19 @@
 param (
-    [string]$Executable = "build/Release/GIFT.exe",
+    [string]$Executable = "build/Release/STACKS.exe",
     [string]$Output = "dist",
     # Optional: FEIG's 64-bit feusb.dll to include. It is FEIG's file, so it
-    # is never committed; without it, copy it next to GIFT.exe yourself.
+    # is never committed; without it, copy it next to STACKS.exe yourself.
     [string]$FeusbDll = ""
 )
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(gift VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+$version = (Select-String -Path CMakeLists.txt -Pattern 'project\(stacks VERSION ([0-9.]+)').Matches[0].Groups[1].Value
 $outputPath = [IO.Path]::GetFullPath($Output)
-$package = Join-Path $outputPath "GIFT"
+$package = Join-Path $outputPath "STACKS"
 if (Test-Path $package) { throw "Choose a fresh package output directory." }
 New-Item -ItemType Directory -Path $package | Out-Null
-$app = Join-Path $package "GIFT.exe"
+$app = Join-Path $package "STACKS.exe"
 Copy-Item $Executable $app
 & windeployqt --release --no-compiler-runtime --qmldir "$root/src" $app
 if ($LASTEXITCODE -ne 0) { throw "windeployqt failed." }
@@ -46,7 +46,7 @@ function Test-X64([string]$path) {
         return $reader.ReadUInt32() -eq 0x00004550 -and $reader.ReadUInt16() -eq 0x8664
     } finally { $reader.Dispose() }
 }
-if (-not (Test-X64 $app)) { throw "GIFT.exe is not a Windows x64 executable." }
+if (-not (Test-X64 $app)) { throw "STACKS.exe is not a Windows x64 executable." }
 if ($FeusbDll) {
     if (-not (Test-X64 $FeusbDll)) { throw "$FeusbDll is not the 64-bit feusb.dll." }
     Copy-Item $FeusbDll (Join-Path $package "feusb.dll")
@@ -57,19 +57,19 @@ foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "Qt6Network.dll
     if (-not (Test-Path (Join-Path $package $file))) { throw "The package is missing $file." }
 }
 
-Copy-Item LICENSE (Join-Path $package "LICENSE-GIFT.txt")
+Copy-Item LICENSE (Join-Path $package "LICENSE-STACKS.txt")
 Copy-Item THIRD-PARTY-NOTICES (Join-Path $package "THIRD-PARTY-NOTICES.txt")
 foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
     Invoke-WebRequest "https://raw.githubusercontent.com/qt/qtbase/v6.8.3/LICENSES/$license" -OutFile (Join-Path $package $license)
 }
-"@echo off`r`nstart `"`" `"%~dp0GIFT.exe`" --demo`r`n" | Set-Content (Join-Path $package "GIFT demo (no reader or Koha).cmd") -Encoding ascii -NoNewline
+"@echo off`r`nstart `"`" `"%~dp0STACKS.exe`" --demo`r`n" | Set-Content (Join-Path $package "STACKS demo (no reader or Koha).cmd") -Encoding ascii -NoNewline
 @"
-GIFT (GPL Interface For Tags) $version for Windows x64
+STACKS (Staff Toolkit for Automated Circulation, Koha and Shelving) $version for Windows x64
 
-UNOFFICIAL AND EXPERIMENTAL. GIFT is an independent project. It isn't part
+UNOFFICIAL AND EXPERIMENTAL. STACKS is an independent project. It isn't part
 of the Koha project, and isn't affiliated with, endorsed by or supported by
 the Koha community, ByWater Solutions, FEIG or MK Solutions; their names
-appear only to say what GIFT works with. It comes with no warranty: try it
+appear only to say what STACKS works with. It comes with no warranty: try it
 with test items and a test Koha before relying on it.
 
 Library RFID tools for FEIG HF readers: USB readers (ID MR103, ID ISC.MR102
@@ -89,9 +89,9 @@ and similar) or network readers such as the ID ISC.PRH200 wand.
 Reader setup
 1. Install FEIG's USB driver for HF readers (setup_feigidusb, v3.26 or later).
 2. Copy the 64-bit feusb.dll (v6 or later) from that driver package into this
-   folder, next to GIFT.exe. GIFT also finds it on PATH.
+   folder, next to STACKS.exe. STACKS also finds it on PATH.
 3. Close other programs that use the reader (returns machine software,
-   ISOStart), then open GIFT.exe.
+   ISOStart), then open STACKS.exe.
 
 For a PRH200 wand: put it in ISO Host Mode with ISOStart, then choose
 FEIG network reader in Settings > Reader and enter its IP address and port
@@ -101,24 +101,24 @@ Koha setup (Inventory)
 In Koha, create an API key for a staff user with the catalogue permission
 (the user's page > More > Manage API keys; the RESTOAuth2ClientCredentials
 system preference must be on). Enter the staff interface's address, the
-client ID and the secret in Settings > Koha. GIFT only reads from Koha.
+client ID and the secret in Settings > Koha. STACKS only reads from Koha.
 
 Koha setup (Staff Circ)
 Install the Koha RFID plugin in Koha (Administration > Plugins). Open Staff
-Circ in GIFT, then open Check out or Check in in Koha and allow the site when
-GIFT asks. GIFT answers on this computer only, on port 4039.
+Circ in STACKS, then open Check out or Check in in Koha and allow the site when
+STACKS asks. STACKS answers on this computer only, on port 4039.
 
 Keep the DLLs and subfolders with the executable; the folder can live
 anywhere, including a USB drive. Settings, retag-log.csv and the inventory in
-progress are stored for the current user in %LOCALAPPDATA%\GIFT; the Koha
-secret is encrypted for that Windows user. The first time GIFT opens, it
-copies the settings, logs and inventories from Tag Magic (GIFT's old name),
+progress are stored for the current user in %LOCALAPPDATA%\STACKS; the Koha
+secret is encrypted for that Windows user. The first time STACKS opens, it
+copies the settings, logs and inventories from GIFT (its old name),
 or from Wanddex 0.3 or Retagger 0.2.
 
 To look around without a reader or Koha, open
-"GIFT demo (no reader or Koha).cmd".
+"STACKS demo (no reader or Koha).cmd".
 
-GIFT is licensed under GPLv3 (LICENSE-GIFT.txt).
+STACKS is licensed under GPLv3 (LICENSE-STACKS.txt).
 Qt 6.8.3 is dynamically linked under LGPL v3.
 Corresponding Qt source, including Qt Base, Declarative, and SVG:
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
@@ -137,8 +137,8 @@ try {
     Remove-Item Env:QT_PLUGIN_PATH, Env:QML2_IMPORT_PATH, Env:QML_IMPORT_PATH -ErrorAction SilentlyContinue
     $env:QT_QPA_PLATFORM = "offscreen"
     $env:QT_QUICK_BACKEND = "software"
-    $env:OMARCHY_LOOK_SCREENSHOT = $smoke
-    $env:OMARCHY_LOOK_KEYS = "Alt+1 Ctrl+1"
+    $env:STACKS_SCREENSHOT = $smoke
+    $env:STACKS_SCREENSHOT_KEYS = "Alt+1 Ctrl+1"
     $process = Start-Process -FilePath $app -ArgumentList "--demo" -WorkingDirectory $package -PassThru
     if (-not $process.WaitForExit(30000)) {
         $process.Kill()
@@ -158,6 +158,6 @@ $unexpected = Get-ChildItem $package -Recurse -File | Where-Object {
 }
 if ($unexpected) { throw "Unexpected local data in the portable package." }
 if (-not $FeusbDll -and (Test-Path (Join-Path $package "feusb.dll"))) { throw "feusb.dll was not requested." }
-$archive = Join-Path $outputPath "GIFT-$version-Windows-x64.zip"
+$archive = Join-Path $outputPath "STACKS-$version-Windows-x64.zip"
 Compress-Archive -Path $package -DestinationPath $archive
 Get-FileHash -Algorithm SHA256 $archive

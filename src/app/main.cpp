@@ -1,10 +1,12 @@
-// GIFT desktop entry point.
+// STACKS desktop entry point.
 
 #include <QApplication>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QTimer>
@@ -15,11 +17,13 @@
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
-    app.setApplicationName("GIFT");
-    app.setApplicationVersion(GIFT_VERSION);
-    app.setDesktopFileName("gift");
-    app.setWindowIcon(QIcon(":/gift.png"));
-    QQuickStyle::setStyle("Fusion");
+    app.setApplicationName("STACKS");
+    app.setApplicationVersion(STACKS_VERSION);
+    app.setDesktopFileName("stacks");
+    app.setWindowIcon(QIcon(":/stacks.png"));
+    // The app's own controls, drawn like Windows 11's (src/app/style), in the
+    // colours of the chosen theme.
+    QQuickStyle::setStyle("StacksStyle");
 
     // --demo: use the simulated reader this session, whatever is saved.
     Backend backend({}, app.arguments().contains("--demo"));
@@ -34,16 +38,57 @@ int main(int argc, char *argv[]) {
         return 1;
     QTimer::singleShot(0, &updates, &ReleaseUpdates::check);
 
-    // `omarchy agent look app` and the Windows package check run the app
-    // offscreen with these set: size the window to OMARCHY_LOOK_SIZE, press
-    // the keys in OMARCHY_LOOK_KEYS through the window's Shortcuts, save it
-    // once it has settled, and quit.
-    if (const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT"); !shot.isEmpty()) {
-        const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
+    // Screenshots for the README and the Windows package check: with these
+    // set, size the window to STACKS_SCREENSHOT_SIZE, press the keys in
+    // STACKS_SCREENSHOT_KEYS through the window's Shortcuts (click:NAME clicks
+    // a button by its objectName, type:TEXT and press:KEY type into the focused
+    // control), save it once it
+    // has settled, and quit.
+    if (const QString shot = qEnvironmentVariable("STACKS_SCREENSHOT"); !shot.isEmpty()) {
+        const QStringList size = qEnvironmentVariable("STACKS_SCREENSHOT_SIZE").split('x');
         if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()); window && size.size() == 2)
             window->resize(size[0].toInt(), size[1].toInt());
-        const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
+        const QStringList keys = qEnvironmentVariable("STACKS_SCREENSHOT_KEYS").split(' ', Qt::SkipEmptyParts);
         for (int i = 0; i < keys.size(); ++i) {
+            // type:TEXT types into the focused control; press:KEY presses one key there.
+            if (keys[i].startsWith(u"type:") || keys[i].startsWith(u"press:")) {
+                QTimer::singleShot(800 + i * 300, &app, [&engine, entry = keys[i]] {
+                    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+                    if (!window)
+                        return;
+                    const auto send = [window](int key, const QString &text) {
+                        QKeyEvent press(QEvent::KeyPress, key, Qt::NoModifier, text);
+                        QKeyEvent release(QEvent::KeyRelease, key, Qt::NoModifier, text);
+                        QCoreApplication::sendEvent(window, &press);
+                        QCoreApplication::sendEvent(window, &release);
+                    };
+                    if (entry.startsWith(u"press:")) {
+                        const QKeySequence key(entry.mid(6));
+                        if (!key.isEmpty())
+                            send(key[0].key(), {});
+                        return;
+                    }
+                    for (const QChar c : entry.mid(5))
+                        send(c.toUpper().unicode(), QString(c));
+                });
+                continue;
+            }
+            // click:NAME clicks the button with that objectName instead.
+            if (keys[i].startsWith(u"click:")) {
+                QTimer::singleShot(800 + i * 300, &app, [&engine, name = keys[i].mid(6)] {
+                    QObject *root = engine.rootObjects().constFirst();
+                    QList<QObject *> objects = root->findChildren<QObject *>();
+                    if (auto *window = qobject_cast<QQuickWindow *>(root))
+                        objects += window->contentItem()->findChildren<QObject *>();
+                    for (QObject *object : objects) {
+                        if (object->objectName() == name) {
+                            QMetaObject::invokeMethod(object, "clicked");
+                            break;
+                        }
+                    }
+                });
+                continue;
+            }
             QTimer::singleShot(800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
                 for (QObject *shortcut : engine.rootObjects().constFirst()->findChildren<QObject *>()) {
                     if (qstrcmp(shortcut->metaObject()->className(), "QQuickShortcut") == 0
@@ -55,7 +100,7 @@ int main(int argc, char *argv[]) {
                 }
             });
         }
-        const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
+        const int delay = qEnvironmentVariableIsSet("STACKS_SCREENSHOT_DELAY_MS") ? qEnvironmentVariableIntValue("STACKS_SCREENSHOT_DELAY_MS") : 1500;
         QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [&engine, shot] {
             if (auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst()))
                 window->grabWindow().save(shot);

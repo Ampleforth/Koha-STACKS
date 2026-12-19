@@ -1,10 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
-  <g stroke="#231f33" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="39" y="32" width="178" height="204" rx="20" fill="#e9f86a"/>
-    <rect x="59" y="54" width="138" height="160" rx="9" fill="#fff8e7" stroke-width="8"/>
-    <path fill="#ff6ec7" d="M88 69V44q0-10 10-10h11a19 19 0 0 1 38 0h11q10 0 10 10v25Z"/>
-    <path fill="none" d="M77 101l10 10 19-23M77 142l10 10 19-23"/>
-    <rect x="80" y="171" width="22" height="22" rx="5" fill="#a78bfa" stroke-width="8"/>
-    <path d="M125 101h52M125 142h52M125 182h35"/>
-  </g>
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b88d8"/><stop offset="1" stop-color="#0b4f8a"/></linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0aa5aa"/><stop offset="1" stop-color="#025f62"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8692a"/><stop offset="1" stop-color="#9c3f0b"/></linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a46b8"/><stop offset="1" stop-color="#3f2066"/></linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7b8c"/><stop offset="1" stop-color="#36424f"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf3f"/><stop offset="1" stop-color="#f0a400"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect x="40" y="30" width="176" height="210" rx="16" fill="url(#teal)"/>
+  <rect x="40" y="30" width="176" height="80" rx="16" fill="url(#shine)"/>
+  <rect x="60" y="62" width="136" height="160" rx="8" fill="#fffdf8"/>
+  <rect x="90" y="16" width="76" height="40" rx="10" fill="url(#slate)"/>
+  <rect x="112" y="26" width="32" height="10" rx="5" fill="#fffdf8" fill-opacity="0.8"/>
+  <circle cx="92" cy="98" r="14" fill="#0f6cbd"/>
+  <path d="M85 98l5 5 9-10" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="116" y="92" width="64" height="12" rx="6" fill="#c5ccd6"/>
+  <circle cx="92" cy="142" r="14" fill="#0f6cbd"/>
+  <path d="M85 142l5 5 9-10" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="116" y="136" width="64" height="12" rx="6" fill="#c5ccd6"/>
+  <circle cx="92" cy="186" r="14" fill="#0f6cbd"/>
+  <path d="M85 186l5 5 9-10" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="116" y="180" width="64" height="12" rx="6" fill="#c5ccd6"/>
 </svg>
