@@ -2,6 +2,7 @@
 #include "customtheme.h"
 
 #include "appearance.h"
+#include "credentials.h"
 #include "feusbtransport.h"
 #include "inventory.h"
 #include "secrets.h"
@@ -12,6 +13,7 @@
 
 #include <QCoreApplication>
 #include <QClipboard>
+#include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QGuiApplication>
 #include <QStyleHints>
@@ -19,6 +21,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -136,6 +139,10 @@ QVariantMap Backend::defaultSettings() {
         {"theme", "system"},
         {"kohaUrl", ""},
         {"kohaClientId", ""},
+        // The secret itself is in the credential store; settings.json only says
+        // whether one is saved. kohaClientSecret is where STACKS 1.0.0 and
+        // earlier kept it, read once to move it.
+        {"kohaSecretSaved", false},
         {"kohaClientSecret", ""},
         {"inventoryTick", true},
         {"kohaUpdateLastSeen", false},
@@ -174,6 +181,7 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
             if (m_settings.contains(it.key()))
                 m_settings.insert(it.key(), it.value());
     }
+    loadKohaSecret();
     for (const char *key : {"converted", "already", "readonly", "skipped", "failed"})
         m_counts.insert(key, 0);
 
@@ -324,7 +332,8 @@ bool Backend::simulator() const { return effectiveSettings().value("reader").toS
 
 QVariantMap Backend::settings() const {
     QVariantMap settings = m_settings;
-    settings.insert("kohaSecretSaved", !m_settings.value("kohaClientSecret").toString().isEmpty());
+    settings.insert("kohaSecretSaved", m_settings.value("kohaSecretSaved").toBool()
+                                           || !m_settings.value("kohaClientSecret").toString().isEmpty());
     settings.remove("kohaClientSecret");
     return settings;
 }
@@ -395,9 +404,12 @@ bool Backend::writeSettings(const QVariantMap &settings) {
         report(tr("Couldn't create %1.").arg(QDir::toNativeSeparators(m_dataFolder)));
         return false;
     }
+    QVariantMap saved = settings;
+    if (saved.value("kohaClientSecret").toString().isEmpty())
+        saved.remove("kohaClientSecret");
     QSaveFile file(QDir(m_dataFolder).filePath("settings.json"));
     if (!file.open(QIODevice::WriteOnly)
-        || file.write(QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson()) < 0 || !file.commit()) {
+        || file.write(QJsonDocument(QJsonObject::fromVariantMap(saved)).toJson()) < 0 || !file.commit()) {
         report(tr("Couldn't save the settings."));
         return false;
     }
@@ -410,7 +422,9 @@ void Backend::configureStation() {
 
 void Backend::configureInventory() {
     QVariantMap settings = m_settings;
-    settings.insert("kohaClientSecret", secrets::unprotect(m_settings.value("kohaClientSecret").toString()));
+    // The secret never goes to a Koha over plain http.
+    settings.insert("kohaClientSecret", KohaClient::normalizeBaseUrl(m_settings.value("kohaUrl").toString()).isEmpty()
+                                            ? QString() : m_kohaSecret);
     m_inventory->configure(settings);
     m_shelf->configure(settings);
     m_writer->configure(settings);
@@ -483,22 +497,71 @@ void Backend::shelfScanned(const QString &list, bool repeat) {
     }
 }
 
+QString Backend::kohaAccount(const QVariantMap &settings) {
+    const QString url = KohaClient::normalizeBaseUrl(settings.value("kohaUrl").toString());
+    const QString clientId = settings.value("kohaClientId").toString().trimmed();
+    if (url.isEmpty() || clientId.isEmpty())
+        return {};
+    const QByteArray name = QJsonDocument(QJsonArray{QStringLiteral("koha"), url, clientId}).toJson(QJsonDocument::Compact);
+    return QString::fromLatin1(QCryptographicHash::hash(name, QCryptographicHash::Sha256).toHex());
+}
+
+void Backend::loadKohaSecret() {
+    const QString legacy = m_settings.value("kohaClientSecret").toString();
+    const QString account = kohaAccount(m_settings);
+    if (legacy.isEmpty()) {
+        if (!m_settings.value("kohaSecretSaved").toBool() || account.isEmpty())
+            return;
+        if (const auto secret = systemCredentials().read(QStringLiteral("Koha"), account))
+            m_kohaSecret = *secret;
+        else
+            report(tr("Couldn't read the Koha client secret from %1. Unlock it and restart STACKS, or enter the "
+                      "secret again in Koha settings.").arg(credentialStoreName()));
+        return;
+    }
+    const QString secret = secrets::unprotect(legacy);
+    m_kohaSecret = secret;
+    if (!secret.isEmpty() && !account.isEmpty() && systemCredentials().write(QStringLiteral("Koha"), account, secret)) {
+        m_settings.insert("kohaSecretSaved", true);
+    } else if (!secret.isEmpty() && legacy.startsWith(QStringLiteral("dpapi:"))) {
+        return; // Still encrypted for this Windows user: try again next time.
+    } else {
+        // Plain text, or encrypted for another Windows user or computer: it
+        // doesn't stay in the file either way.
+        m_settings.insert("kohaSecretSaved", false);
+        report(secret.isEmpty()
+                   ? tr("The saved Koha client secret belongs to another Windows user or computer. Enter it again in "
+                        "Koha settings.")
+                   : tr("The Koha client secret was saved as plain text and %1 couldn't take it, so it's been removed "
+                        "from settings.json. It works until STACKS closes; enter it again in Koha settings to keep it.")
+                         .arg(credentialStoreName()));
+    }
+    m_settings.insert("kohaClientSecret", QString());
+    writeSettings(m_settings);
+}
+
 bool Backend::saveSettings(const QVariantMap &changes) {
     QVariantMap next = m_settings;
     for (auto it = changes.begin(); it != changes.end(); ++it)
         if (next.contains(it.key()))
             next.insert(it.key(), it.value());
-    // An empty secret field keeps the saved secret; "forgetKohaSecret" clears it.
+    // Never taken from the caller: the secret itself, and whether one is saved.
     const QString secret = changes.value("kohaClientSecret").toString().trimmed();
-    next.insert("kohaClientSecret", changes.value("forgetKohaSecret").toBool() ? QString()
-                                    : secret.isEmpty()                         ? m_settings.value("kohaClientSecret").toString()
-                                                                               : secrets::protect(secret));
-    const QString kohaUrl = next.value("kohaUrl").toString().trimmed();
-    if (!kohaUrl.isEmpty() && KohaClient::normalizeBaseUrl(kohaUrl).isEmpty()) {
-        report(tr("%1 isn't a web address. Enter the address of Koha's staff interface.").arg(kohaUrl));
-        return false;
+    next.insert("kohaClientSecret", m_settings.value("kohaClientSecret"));
+    next.insert("kohaSecretSaved", m_settings.value("kohaSecretSaved"));
+    if (changes.contains("kohaUrl")) {
+        const QString kohaUrl = next.value("kohaUrl").toString().trimmed();
+        if (KohaClient::plainHttp(kohaUrl)) {
+            report(tr("Use Koha's https:// address: over http://, the client secret would cross the network "
+                      "unencrypted."));
+            return false;
+        }
+        if (!kohaUrl.isEmpty() && KohaClient::normalizeBaseUrl(kohaUrl).isEmpty()) {
+            report(tr("%1 isn't a web address. Enter the address of Koha's staff interface.").arg(kohaUrl));
+            return false;
+        }
+        next.insert("kohaUrl", KohaClient::normalizeBaseUrl(kohaUrl));
     }
-    next.insert("kohaUrl", KohaClient::normalizeBaseUrl(kohaUrl));
     next.insert("kohaClientId", next.value("kohaClientId").toString().trimmed());
 
     for (const char *key : {"busAddress", "afiSecured", "afiLoan"}) {
@@ -539,8 +602,47 @@ bool Backend::saveSettings(const QVariantMap &changes) {
         report(tr("Barcode length must be between 0 (any) and 32."));
         return false;
     }
+    // The Koha client secret: an empty field keeps the saved one, which is only
+    // sent to the Koha address and client ID it was saved with.
+    const QString oldAccount = kohaAccount(m_settings);
+    const QString newAccount = kohaAccount(next);
+    QString kohaSecret = m_kohaSecret;
+    QString staleAccount;
+    if (changes.value("forgetKohaSecret").toBool()) {
+        for (const QString &account : {oldAccount, newAccount}) {
+            if (!account.isEmpty() && !systemCredentials().remove(QStringLiteral("Koha"), account)) {
+                report(tr("Couldn't remove the client secret from %1.").arg(credentialStoreName()));
+                return false;
+            }
+        }
+        kohaSecret.clear();
+        next.insert("kohaSecretSaved", false);
+        next.insert("kohaClientSecret", QString());
+    } else if (!secret.isEmpty()) {
+        if (newAccount.isEmpty()) {
+            report(tr("Enter Koha's address and the client ID with the secret."));
+            return false;
+        }
+        if (!systemCredentials().write(QStringLiteral("Koha"), newAccount, secret)) {
+            report(tr("Couldn't save the client secret in %1, so nothing was saved. STACKS never keeps it "
+                      "anywhere else.").arg(credentialStoreName()));
+            return false;
+        }
+        if (oldAccount != newAccount)
+            staleAccount = oldAccount;
+        kohaSecret = secret;
+        next.insert("kohaSecretSaved", true);
+        next.insert("kohaClientSecret", QString());
+    } else if (newAccount != oldAccount && (!m_kohaSecret.isEmpty() || next.value("kohaSecretSaved").toBool())) {
+        report(tr("The client secret is only sent to the Koha address and client ID it was saved with. Enter it "
+                  "again for these, or forget it."));
+        return false;
+    }
     if (!writeSettings(next))
         return false;
+    if (!staleAccount.isEmpty())
+        systemCredentials().remove(QStringLiteral("Koha"), staleAccount);
+    m_kohaSecret = kohaSecret;
     const bool readerChanged = next.value("reader") != m_settings.value("reader");
     m_settings = next;
     emit settingsChanged();

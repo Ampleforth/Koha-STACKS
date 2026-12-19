@@ -107,8 +107,9 @@ Koha setup (Inventory, Shelf Order, Spine Labels, Tag Writer's lookup)
 In Koha, create an API key for a staff user with the catalogue permission
 (the user's page > More > Manage API keys; the RESTOAuth2ClientCredentials
 system preference must be on). Enter the staff interface's address, the
-client ID and the secret in Koha settings. Apart from Inventory's optional
-Last seen updates, STACKS only reads from Koha.
+client ID and the secret in Koha settings; the address must be https://.
+Apart from Inventory's optional Last seen updates, STACKS only reads from
+Koha.
 
 Koha setup (Staff Circ)
 Install the Koha RFID plugin in Koha (Administration > Plugins). Open Staff
@@ -118,7 +119,8 @@ STACKS asks. STACKS answers on this computer only, on port 4039.
 Keep the DLLs and subfolders with the executable; the folder can live
 anywhere, including a USB drive. Settings, logs, the inventory in progress,
 spine label templates and any custom theme are stored for the current user in
-%LOCALAPPDATA%\STACKS; the Koha secret is encrypted for that Windows user.
+%LOCALAPPDATA%\STACKS. The Koha client secret and the SIP password are kept
+in Windows Credential Manager for that Windows user, never in that folder.
 The first time STACKS opens, it copies the settings, logs and inventories from
 its old names, GIFT and Tag Magic, or from Wanddex 0.3 or Retagger 0.2.
 

@@ -57,6 +57,8 @@ public:
     Q_INVOKABLE bool savePrintSettings(double widthInches, double heightInches, const QString &printer,
                                        const QString &unit, bool usePrinterMargins, bool showWindowsPrintDialog);
     Q_INVOKABLE bool saveSipSettings(const QVariantMap &settings);
+    // Removes the saved SIP password from the credential store.
+    Q_INVOKABLE bool forgetSipPassword();
     Q_INVOKABLE bool exportBranchConfig(const QUrl &url, const QStringList &branchIds);
     Q_INVOKABLE QVariantMap reviewBranchImport(const QUrl &url);
     Q_INVOKABLE bool applyBranchImport(const QVariantList &choices, bool importTitleWords = false);

@@ -26,21 +26,30 @@
 
 namespace {
 
+// In memory, so no test touches the real store; available = false stands for
+// one that can't be reached.
 class MemoryCredentials final : public CredentialStore {
 public:
-    std::optional<QString> read(const QString &account) override {
-        if (!passwords.contains(account))
+    std::optional<QString> read(const QString &service, const QString &account) override {
+        if (!available || !passwords.contains(service + u'/' + account))
             return std::nullopt;
-        return passwords.value(account);
+        return passwords.value(service + u'/' + account);
     }
 
-    bool write(const QString &account, const QString &password) override {
-        passwords.insert(account, password);
-        return true;
+    bool write(const QString &service, const QString &account, const QString &password) override {
+        if (available)
+            passwords.insert(service + u'/' + account, password);
+        return available;
     }
 
-private:
+    bool remove(const QString &service, const QString &account) override {
+        if (available)
+            passwords.remove(service + u'/' + account);
+        return available;
+    }
+
     QMap<QString, QString> passwords;
+    bool available = true;
 };
 
 
@@ -66,6 +75,44 @@ class SpineLabelTests : public QObject {
     Q_OBJECT
 
 private slots:
+    void initTestCase() {
+        static MemoryCredentials fallback;
+        setSystemCredentialsForTests(&fallback);
+    }
+
+    // The SIP password is only in the store, and only for the server and user
+    // it was saved for.
+    void sipPasswordStaysWithItsServer() {
+        QTemporaryDir dir;
+        MemoryCredentials credentials;
+        SpineLabels labels(dir.filePath("libraries.json"), nullptr, &credentials);
+        QVariantMap sip{{"host", "127.0.0.1"}, {"port", 6001}, {"institution", "MAIN"}, {"username", "test-user"}};
+        QVERIFY(!labels.saveSipSettings(sip)); // the first save needs it
+        sip.insert("password", "pw-one");
+        QVERIFY(labels.saveSipSettings(sip));
+        QCOMPARE(credentials.passwords.size(), 1);
+        QVERIFY(credentials.passwords.firstKey().startsWith("SIP/"));
+        QFile file(dir.filePath("libraries.json"));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QVERIFY(!file.readAll().contains("pw-one"));
+        sip.insert("password", "");
+        QVERIFY(labels.saveSipSettings(sip)); // an empty field keeps it
+        sip.insert("username", "other-user");
+        QVERIFY(!labels.saveSipSettings(sip)); // not for another user
+        QVERIFY(labels.status().contains("only sent"));
+        sip.insert("password", "pw-two");
+        QVERIFY(labels.saveSipSettings(sip));
+        QCOMPARE(credentials.passwords.size(), 1); // the old one is gone
+        QCOMPARE(credentials.passwords.first(), QString("pw-two"));
+        credentials.available = false;
+        sip.insert("password", "pw-three");
+        QVERIFY(!labels.saveSipSettings(sip));
+        QVERIFY(labels.status().contains("nothing was saved"));
+        credentials.available = true;
+        QVERIFY(labels.forgetSipPassword());
+        QVERIFY(credentials.passwords.isEmpty());
+    }
+
     void looksUpKohaItem() {
         QTemporaryDir dir;
         QTcpServer server;

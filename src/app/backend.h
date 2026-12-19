@@ -160,6 +160,12 @@ signals:
 private:
     QVariantMap effectiveSettings() const;
     void configureInventory();
+    // The Koha client secret: read from the credential store at start, after
+    // moving one that settings.json held (STACKS 1.0.0 and earlier) there.
+    void loadKohaSecret();
+    // Names the secret in the store by the Koha address and client ID it is
+    // for; empty while either is missing.
+    static QString kohaAccount(const QVariantMap &settings);
     void startForPage();
     void inventoryScanned(const QString &list, bool repeat);
     void shelfScanned(const QString &list, bool repeat);
@@ -179,6 +185,8 @@ private:
     QString m_dataFolder;
     bool m_demo = false;
     QVariantMap m_settings;
+    // Only in memory, and only handed to the modules for an https:// Koha.
+    QString m_kohaSecret;
     QVariantMap m_customTheme;  // made from theme.xml
     QVariantMap m_themePreview; // while a custom theme is being made
     QThread m_thread;

@@ -35,6 +35,10 @@ public:
     // The scheme, host and port of whatever was pasted: a staff page's
     // address works too. Empty when it isn't a web address.
     static QString normalizeBaseUrl(const QString &text);
+    // An http:// address of a Koha on another computer: refused, since the
+    // client secret would cross the network unencrypted. Only this computer
+    // (localhost, as the tests use) may be reached over http.
+    static bool plainHttp(const QString &text);
 
     void setConfig(const Config &config);
     Config config() const { return m_config; }

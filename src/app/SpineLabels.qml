@@ -2190,7 +2190,8 @@ Item {
                     institution.text = settings.institution || ""
                     username.text = settings.username || ""
                     password.clear()
-                    tls.checked = settings.tls || false
+                    // TLS by default, so the password is encrypted on the way.
+                    tls.checked = settings.host ? settings.tls === true : true
                     checksum.checked = settings.checksum || false
                 }
                 function save() {
@@ -2249,10 +2250,29 @@ Item {
                         Label { text: qsTr("SIP password") }
                         TemplateTextField { id: password; objectName: "sipPassword"; Layout.fillWidth: true; echoMode: TextInput.Password; Accessible.name: qsTr("SIP password") }
                     }
-                    CheckBox { id: tls; text: qsTr("Use TLS") }
+                    CheckBox { id: tls; objectName: "sipTls"; text: qsTr("Use TLS") }
+                    Caption {
+                        Layout.fillWidth: true
+                        Layout.topMargin: -6
+                        leftPadding: 30
+                        visible: !tls.checked
+                        color: win.colors.edit
+                        text: qsTr("Without TLS, the username and password cross the network unencrypted.")
+                    }
                     CheckBox { id: checksum; text: qsTr("Use SIP checksums") }
-                    Caption { Layout.fillWidth: true; text: qsTr("Use TLS when the SIP endpoint supports it. Leave the password blank to keep the saved password for this account.") }
-                    Caption { Layout.fillWidth: true; text: qsTr("The SIP password is saved in your system credential store.") }
+                    Caption {
+                        Layout.fillWidth: true
+                        text: (Qt.platform.os === "windows"
+                               ? qsTr("The password is kept in Windows Credential Manager, encrypted for your Windows account, and never in STACKS's files.")
+                               : qsTr("The password is kept in your keyring, and never in STACKS's files."))
+                              + " " + qsTr("Leave it blank to keep the saved one; it's only sent to the server and username it was saved for.")
+                    }
+                    Button {
+                        objectName: "forgetSipPassword"
+                        visible: (labels.sipSettings.host || "") !== ""
+                        text: qsTr("Forget password")
+                        onClicked: { password.clear(); labels.forgetSipPassword() }
+                    }
                 }
                 Caption { Layout.fillWidth: true; text: labels.status; visible: text.length > 0 }
                 RowLayout {

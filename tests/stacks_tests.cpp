@@ -21,6 +21,7 @@
 
 #include "appearance.h"
 #include "backend.h"
+#include "credentials.h"
 #include "feigprotocol.h"
 #include "feigreader.h"
 #include "inventory.h"
@@ -144,6 +145,34 @@ quint16 freePort() {
     QTcpServer probe;
     probe.listen(QHostAddress::LocalHost, 0);
     return probe.serverPort();
+}
+
+// The credential store every test uses, in memory, so none touches the real
+// one. available = false stands for a store that can't be reached.
+class MemoryCredentials final : public CredentialStore {
+public:
+    std::optional<QString> read(const QString &service, const QString &account) override {
+        if (!available || !secrets.contains(service + u'/' + account))
+            return std::nullopt;
+        return secrets.value(service + u'/' + account);
+    }
+    bool write(const QString &service, const QString &account, const QString &secret) override {
+        if (available)
+            secrets.insert(service + u'/' + account, secret);
+        return available;
+    }
+    bool remove(const QString &service, const QString &account) override {
+        if (available)
+            secrets.remove(service + u'/' + account);
+        return available;
+    }
+    QMap<QString, QString> secrets;
+    bool available = true;
+};
+
+MemoryCredentials &testCredentials() {
+    static MemoryCredentials store;
+    return store;
 }
 
 } // namespace
@@ -353,7 +382,131 @@ class StacksTests : public QObject {
     Q_OBJECT
 
 private slots:
-    void initTestCase() { QQuickStyle::setStyle("StacksStyle"); }
+    void initTestCase() {
+        QQuickStyle::setStyle("StacksStyle");
+        setSystemCredentialsForTests(&testCredentials());
+    }
+
+    // The Koha client secret lives only in the credential store, and is only
+    // sent to the https:// Koha and client ID it was saved with.
+    void kohaSecretInCredentialStore() {
+        MemoryCredentials &store = testCredentials();
+        store.secrets.clear();
+        store.available = true;
+        QTemporaryDir dir;
+        const QString settingsPath = dir.filePath("settings.json");
+        auto fileText = [&settingsPath] {
+            QFile file(settingsPath);
+            return file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+        };
+        auto writeFile = [&settingsPath](const QByteArray &json) {
+            QFile file(settingsPath);
+            return file.open(QIODevice::WriteOnly) && file.write(json) == json.size();
+        };
+        const QVariantMap koha{{"kohaUrl", "https://koha.example.org"}, {"kohaClientId", "stacks"}};
+        {
+            Backend backend(dir.path());
+            QVariantMap http = koha;
+            http.insert("kohaUrl", "http://koha.example.org");
+            http.insert("kohaClientSecret", "s3cret-one");
+            QVERIFY(!backend.saveSettings(http));
+            QVERIFY(backend.status().contains("https"));
+            QVERIFY(store.secrets.isEmpty());
+
+            QVariantMap first = koha;
+            first.insert("kohaClientSecret", " s3cret-one ");
+            QVERIFY(backend.saveSettings(first));
+            QCOMPARE(store.secrets.size(), 1);
+            QVERIFY(store.secrets.firstKey().startsWith("Koha/"));
+            QCOMPARE(store.secrets.first(), QString("s3cret-one"));
+            QVERIFY(!fileText().contains("s3cret"));
+            QVERIFY(fileText().contains("kohaSecretSaved"));
+            QVERIFY(backend.settings().value("kohaSecretSaved").toBool());
+            QVERIFY(!backend.settings().contains("kohaClientSecret"));
+            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("s3cret-one"));
+            QVERIFY(backend.saveSettings({{"sounds", false}}));
+            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("s3cret-one"));
+        }
+        {
+            Backend backend(dir.path());
+            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("s3cret-one"));
+            QVERIFY(backend.labels()->kohaConfigured());
+            // Another address or client ID needs the secret again.
+            QVERIFY(!backend.saveSettings({{"kohaUrl", "https://other.example.org"}, {"kohaClientId", "stacks"}}));
+            QVERIFY(backend.status().contains("only sent"));
+            QVERIFY(!backend.saveSettings({{"kohaUrl", "https://koha.example.org"}, {"kohaClientId", "other"}}));
+            QCOMPARE(backend.settings().value("kohaUrl").toString(), QString("https://koha.example.org"));
+            QVERIFY(backend.saveSettings({{"kohaUrl", "https://other.example.org"}, {"kohaClientId", "stacks"},
+                                          {"kohaClientSecret", "s3cret-two"}}));
+            QCOMPARE(store.secrets.size(), 1); // the old one is gone
+            QCOMPARE(store.secrets.first(), QString("s3cret-two"));
+            // With no store, nothing is saved anywhere.
+            store.available = false;
+            QVERIFY(!backend.saveSettings({{"kohaClientSecret", "s3cret-three"}}));
+            QVERIFY(backend.status().contains("nothing was saved"));
+            QVERIFY(!fileText().contains("s3cret"));
+            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("s3cret-two"));
+            store.available = true;
+            QVERIFY(backend.saveSettings({{"forgetKohaSecret", true}}));
+            QVERIFY(store.secrets.isEmpty());
+            QVERIFY(!backend.settings().value("kohaSecretSaved").toBool());
+            QVERIFY(backend.inventory()->client()->config().clientSecret.isEmpty());
+        }
+        // STACKS 1.0.0 kept the secret in settings.json: it moves to the store.
+        const QByteArray old = R"({"kohaUrl": "https://koha.example.org", "kohaClientId": "stacks", "kohaClientSecret": "old-secret"})";
+        QVERIFY(writeFile(old));
+        {
+            Backend backend(dir.path());
+            QCOMPARE(store.secrets.size(), 1);
+            QCOMPARE(store.secrets.first(), QString("old-secret"));
+            QVERIFY(!fileText().contains("kohaClientSecret"));
+            QVERIFY(!fileText().contains("old-secret"));
+            QVERIFY(backend.settings().value("kohaSecretSaved").toBool());
+            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("old-secret"));
+        }
+        // ... and a plain one leaves the file even when the store can't take it.
+        store.secrets.clear();
+        store.available = false;
+        QVERIFY(writeFile(old));
+        {
+            Backend backend(dir.path());
+            QVERIFY(!fileText().contains("old-secret"));
+            QVERIFY(backend.status().contains("plain text"));
+            QVERIFY(!backend.settings().value("kohaSecretSaved").toBool());
+            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("old-secret")); // until it closes
+        }
+        store.available = true;
+        // A Koha reached over plain http never gets the secret.
+        QVERIFY(KohaClient::plainHttp("http://koha.example.org"));
+        QVERIFY(KohaClient::plainHttp("HTTP://koha.example.org:8080/cgi-bin/koha/mainpage.pl"));
+        QVERIFY(!KohaClient::plainHttp("https://koha.example.org"));
+        QVERIFY(!KohaClient::plainHttp("http://127.0.0.1:8080"));
+        QVERIFY(!KohaClient::plainHttp("http://localhost"));
+        QVERIFY(KohaClient::normalizeBaseUrl("http://koha.example.org").isEmpty());
+        QCOMPARE(KohaClient::normalizeBaseUrl("koha.example.org/cgi-bin"), QString("https://koha.example.org"));
+        QCOMPARE(KohaClient::normalizeBaseUrl("http://127.0.0.1:8080"), QString("http://127.0.0.1:8080"));
+    }
+
+    // The real store: Windows Credential Manager, or the desktop keyring on
+    // Linux when STACKS_TEST_KEYRING is set (it would use the user's own).
+    void platformCredentialStore() {
+#ifndef Q_OS_WIN
+        if (!qEnvironmentVariableIsSet("STACKS_TEST_KEYRING"))
+            QSKIP("Set STACKS_TEST_KEYRING to try the desktop keyring.");
+#endif
+        CredentialStore &store = platformCredentials();
+        const QString service = QStringLiteral("Tests");
+        const QString account = QStringLiteral("stacks-test-%1").arg(QCoreApplication::applicationPid());
+        const QString secret = QStringLiteral("p\u00e4ssw\u00f6rd +/= %&");
+        if (!store.write(service, account, secret))
+            QSKIP("No credential store here.");
+        QCOMPARE(store.read(service, account).value_or(QString()), secret);
+        QVERIFY(store.write(service, account, "second"));
+        QCOMPARE(store.read(service, account).value_or(QString()), QString("second"));
+        QVERIFY(store.remove(service, account));
+        QVERIFY(!store.read(service, account));
+        QVERIFY(store.remove(service, account)); // nothing left is fine
+    }
 
     void crc() {
         QCOMPARE(feig::crc16("123456789"), quint16(0x6F91));

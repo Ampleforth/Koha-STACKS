@@ -5138,9 +5138,10 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: Qt.platform.os === "windows"
-                                ? qsTr("The secret is stored encrypted for your Windows user account.")
-                                : qsTr("On this system the secret is stored as plain text in settings.json.")
+                            text: (Qt.platform.os === "windows"
+                                   ? qsTr("The secret is kept in Windows Credential Manager, encrypted for your Windows account, and never in STACKS's files.")
+                                   : qsTr("The secret is kept in your keyring, and never in STACKS's files."))
+                                  + " " + qsTr("It's only sent to the address and client ID it was saved with, and only over https.")
                         }
                         Label {
                             objectName: "kohaTestResult"
@@ -5158,6 +5159,15 @@ ApplicationWindow {
                                 onClicked: {
                                     if (kohaEditor.save())
                                         win.inv.testConnection()
+                                }
+                            }
+                            Button {
+                                objectName: "forgetKohaSecret"
+                                visible: backend.settings.kohaSecretSaved === true
+                                text: qsTr("Forget secret")
+                                onClicked: {
+                                    kohaSecret.text = ""
+                                    backend.saveSettings({forgetKohaSecret: true})
                                 }
                             }
                             Item { Layout.fillWidth: true }
@@ -6135,7 +6145,8 @@ ApplicationWindow {
              summary: qsTr("The API key every module shares, and the RFID plugin for Staff Circ."),
              about: [qsTr("Inventory, Shelf Order and Spine Labels need Koha; Tag Writer and Staff Circ can use it. They all share one connection, Koha settings: the staff interface's address and an API key. STACKS only reads from Koha, unless you turn on Last seen updates in Inventory rules.")],
              settings: [{name: qsTr("Koha staff address"), text: qsTr("the address of Koha's staff interface, such as https://koha-staff.example.org.")},
-                        {name: qsTr("Client ID and Client secret"), text: qsTr("the API key. On Windows the secret is encrypted for the current Windows user.")}],
+                        {name: qsTr("Client ID and Client secret"), text: qsTr("the API key. The secret is kept in Windows Credential Manager, encrypted for your Windows account (on Linux, in your keyring), never in STACKS's files. It's only sent to the address and client ID it was saved with, and only over https.")},
+                        {name: qsTr("Forget secret"), text: qsTr("removes the saved secret.")}],
              setup: [qsTr("In Koha, turn on the system preference RESTOAuth2ClientCredentials."),
                      qsTr("Choose a staff user for STACKS with the catalogue permission. For Last seen updates in Inventory, it also needs edit_items."),
                      qsTr("On that user's page, choose More → Manage API keys and create a key."),
@@ -6192,7 +6203,7 @@ ApplicationWindow {
              about: [qsTr("Spine Labels (which was Chiroprinter) prints spine labels. Scan a batch of barcodes (Ctrl+L goes to the box): each is looked up in Koha and offered its branch's matching templates. Review labels shows each label at its real proportions for last edits, and Print (Ctrl+P) sends the batch to the printer, one label per page. It doesn't use the reader."),
                      qsTr("Templates belong to branches. A template lays out the label line by line from fixed text and Koha fields, each with its own font, size and capitalisation, and its rules decide which items it's offered for. Import and Export templates share them with other computers, and with Chiroprinter.")],
              settings: [{name: qsTr("Print settings"), text: qsTr("the measurement units, the label size new templates start from, the preferred printer, whether the Windows print dialog opens, and whether the printer's margins are used.")},
-                        {name: qsTr("Item lookup"), text: qsTr("Koha's REST API with the Koha settings, or SIP2: server, port, institution code, username, password, TLS and checksums.")},
+                        {name: qsTr("Item lookup"), text: qsTr("Koha's REST API with the Koha settings, or SIP2: server, port, institution code, username, password, TLS (on by default; without it the password crosses the network unencrypted) and checksums. The SIP password is kept in Windows Credential Manager, only sent to the server and user it was saved for, and Forget password removes it.")},
                         {name: qsTr("Title words"), text: qsTr("the words First word of title skips, such as a, an and the.")},
                         {name: qsTr("Auto-Query"), text: qsTr("on the Scan page: looks each barcode up as it's added.")},
                         {name: qsTr("Branches and Templates"), text: qsTr("on the page: each branch's code, and its templates' size, lines and matching rules.")}],

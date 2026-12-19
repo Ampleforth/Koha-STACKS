@@ -493,17 +493,44 @@ bool SpineLabels::saveSipSettings(const QVariantMap &settings) {
     }
     const QVariantMap sip = {{"host", host}, {"port", port}, {"institution", institution}, {"username", username},
                              {"tls", settings.value("tls").toBool()}, {"checksum", settings.value("checksum").toBool()}};
+    // The password is only in the credential store, under a name made from the
+    // server and user, so a saved one is only sent where it was saved for. An
+    // empty field keeps it.
     const auto key = accountKey(sip);
-    const auto previous = password.isEmpty() ? m_credentials.read(key) : std::nullopt;
-    if (!previous && !m_credentials.write(key, password)) {
-        report(tr("Could not save the SIP password. Unlock your system credential store and try again."));
+    const auto oldKey = m_sipSettings.value("host").toString().isEmpty() ? QString() : accountKey(m_sipSettings);
+    std::optional<QString> previous;
+    if (password.isEmpty()) {
+        previous = m_credentials.read(QStringLiteral("SIP"), key);
+        if (!previous) {
+            report(key == oldKey ? tr("Couldn't read the saved SIP password from %1. Unlock it, or enter the password again.")
+                                       .arg(credentialStoreName())
+                                 : tr("Enter the SIP password. A saved one is only sent to the server and user it was saved for."));
+            return false;
+        }
+    } else if (!m_credentials.write(QStringLiteral("SIP"), key, password)) {
+        report(tr("Couldn't save the SIP password in %1, so nothing was saved. STACKS never keeps it anywhere else.")
+                   .arg(credentialStoreName()));
         return false;
     }
     if (!commit(m_branches, sip, m_printSettings, m_source))
         return false;
+    if (!oldKey.isEmpty() && oldKey != key)
+        m_credentials.remove(QStringLiteral("SIP"), oldKey);
     m_password = previous.value_or(password);
     m_passwordSet = true;
     report(tr("SIP settings saved."));
+    return true;
+}
+
+bool SpineLabels::forgetSipPassword() {
+    if (!m_sipSettings.value("host").toString().isEmpty()
+        && !m_credentials.remove(QStringLiteral("SIP"), accountKey(m_sipSettings))) {
+        report(tr("Couldn't remove the SIP password from %1.").arg(credentialStoreName()));
+        return false;
+    }
+    m_password.clear();
+    m_passwordSet = false;
+    report(tr("The SIP password is forgotten. Enter it again to look items up over SIP2."));
     return true;
 }
 
@@ -975,7 +1002,7 @@ void SpineLabels::lookup(const QString &input) {
         return;
     }
     if (!m_passwordSet) {
-        const auto saved = m_credentials.read(accountKey(m_sipSettings));
+        const auto saved = m_credentials.read(QStringLiteral("SIP"), accountKey(m_sipSettings));
         if (!saved) {
             report(tr("Could not read the saved SIP password. Unlock your credential store or save it again in the SIP2 settings."));
             emit lookupFinished({}, m_status);

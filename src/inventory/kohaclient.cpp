@@ -1,5 +1,6 @@
 #include "kohaclient.h"
 
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QNetworkReply>
@@ -59,13 +60,22 @@ QString KohaClient::normalizeBaseUrl(const QString &text) {
     if (!input.contains(QStringLiteral("://")))
         input.prepend(QStringLiteral("https://"));
     const QUrl url(input);
-    if (!url.isValid() || url.host().isEmpty() || (url.scheme() != u"https" && url.scheme() != u"http"))
+    if (!url.isValid() || url.host().isEmpty() || (url.scheme() != u"https" && url.scheme() != u"http")
+        || plainHttp(input))
         return {};
     QUrl base;
     base.setScheme(url.scheme());
     base.setHost(url.host());
     base.setPort(url.port());
     return base.toString();
+}
+
+bool KohaClient::plainHttp(const QString &text) {
+    const QUrl url(text.trimmed());
+    if (url.scheme().compare(u"http", Qt::CaseInsensitive) != 0 || url.host().isEmpty())
+        return false;
+    const QString host = url.host();
+    return host.compare(u"localhost", Qt::CaseInsensitive) != 0 && !QHostAddress(host).isLoopback();
 }
 
 void KohaClient::setConfig(const Config &config) {

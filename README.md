@@ -21,7 +21,7 @@ It is a portable Windows x64 app built with Qt Quick, made to look and work like
 - [Finding your way around](#finding-your-way-around)
 - [Setup](#setup): [Install on Windows](#install-on-windows), [USB readers and feusb.dll](#usb-readers-and-feusbdll), [PRH200 wands](#prh200-wands), [Setting up Koha](#setting-up-koha)
 - Modules: [Staff Circ](#staff-circ), [Tag Writer](#tag-writer), [Retagger](#retagger), [Spine Labels](#spine-labels), [Inspector](#inspector), [Inventory](#inventory), [Shelf Order](#shelf-order)
-- [About and updates](#about-and-updates), [Themes](#themes), [Build](#build), [License](#license)
+- [Security](#security), [About and updates](#about-and-updates), [Themes](#themes), [Build](#build), [License](#license)
 
 ## Finding your way around
 
@@ -81,7 +81,7 @@ Inventory, Shelf Order and Spine Labels need Koha; Tag Writer and Staff Circ can
 1. In Koha, turn on the `RESTOAuth2ClientCredentials` system preference.
 2. Choose a staff user for STACKS with the `catalogue` permission. For [Last seen updates](#last-seen-in-koha), it also needs `edit_items`.
 3. On that user's page, choose **More → Manage API keys** and create a key.
-4. In **Koha settings**, enter the staff interface's address (for example `https://koha-staff.example.org`), the client ID and the secret, and press **Save and test**. On Windows the secret is encrypted for the current Windows user.
+4. In **Koha settings**, enter the staff interface's address (for example `https://koha-staff.example.org`), the client ID and the secret, and press **Save and test**. The address must be https://. The secret is kept in Windows Credential Manager, not in STACKS's files: see [Security](#security).
 5. For Staff Circ, also install ByWater Solutions' [Koha RFID plugin](https://github.com/bywatersolutions/koha-plugin-rfid) in Koha under **Administration → Plugins** (tested with version 0.10.1, for Koha 25.11 and later), and enable it.
 
 Apart from the optional Last seen updates, STACKS only reads from Koha. It sends one request at a time, at least a second apart, pages through items by item number rather than by page offsets, and waits and retries when Koha or a firewall in front of it (such as Cloudflare) asks it to slow down. Code and status names come from a few short lists fetched before the pull rather than from Koha's `+strings` embed, which halves the time each page takes. A pull runs at roughly 500 items every 5 to 6 seconds, so a 25,000-item collection takes about 5 minutes.
@@ -186,7 +186,7 @@ Each branch has as many templates as it needs. A template lays out the label lin
 ### Settings
 
 - **Print settings**: the units, the label size new templates start from (1.25 × 1 inch by default), the preferred printer, whether the Windows print dialog opens, and whether the printer's margins or STACKS's own are used.
-- **Item lookup**: Koha's REST API with the Koha settings, or SIP2 for older systems (server, port, institution code, username, password, TLS and checksums).
+- **Item lookup**: Koha's REST API with the Koha settings, or SIP2 for older systems (server, port, institution code, username, password, TLS and checksums). TLS is on by default; without it, the SIP password crosses the network unencrypted. **Forget password** removes the saved one.
 - **Title words**: the words **First word of title** skips, such as *a*, *an* and *the*.
 - **Auto-Query** (on the Scan page): looks each barcode up as it's added.
 - **Branches** and **Templates** (on the page): each branch's code, and its templates' size, lines and matching rules.
@@ -296,6 +296,29 @@ Koha's item update sets `extended_subfields` (the item's extra 952 subfields) to
 ### How it works
 
 Out of place means out of the longest run of scans that's already in call number order (Koha's call number sort key), so one book in the wrong spot is flagged rather than everything after it. Tags the wand reads in the same moment are taken in either order, and items with the same call number are in order whichever way round they stand. A book far ahead of its neighbours is flagged once the next item along shows it. Start a **New sweep** for each run of shelves you scan in one go.
+
+## Security
+
+### Passwords and secrets
+
+STACKS keeps the Koha client secret and the SIP2 password only in the system's credential store, never in its own files: Windows Credential Manager, encrypted for the Windows user, or on Linux the desktop keyring (through `secret-tool`). If the store can't take a secret, nothing is saved.
+
+- Each secret is saved under the server and user it's for, and only sent there: change the Koha address or client ID, or the SIP server or username, and STACKS asks for it again.
+- **Forget secret** in **Koha settings** and **Forget password** in **Item lookup** remove them from the store.
+- STACKS 1.0.0 kept the Koha secret in `settings.json`, encrypted for the Windows user. STACKS now moves it to Credential Manager the first time it opens, and takes it out of the file.
+- Only the modules that use Koha get the secret. It isn't written to logs, reports or exports, and **Export templates** leaves all credentials behind.
+
+### On the network
+
+- Koha is only reached over https, with its certificate checked. An http:// address is refused, so the secret never crosses the network unencrypted; only a Koha on the same computer may use http.
+- SIP2 uses TLS by default, with the server's certificate checked. Without it, the SIP username and password cross the network unencrypted, and **Item lookup** says so.
+- Staff Circ's service listens only on `127.0.0.1` port 4039, so only programs on the same computer reach it, and it answers only pages from Koha sites you allowed.
+- The update check asks GitHub for the latest release when STACKS opens, and sends nothing else.
+
+### In Koha
+
+- STACKS only reads from Koha, except the optional [Last seen updates](#last-seen-in-koha). Give its API key's staff user only the `catalogue` permission, and `edit_items` only if you use Last seen updates.
+- Staff Circ keeps nothing about what was checked in or out. The logs and reports in the data folder hold barcodes, call numbers and tag data, never patron details.
 
 ## About and updates
 
