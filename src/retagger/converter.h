@@ -11,8 +11,8 @@
 
 // Rewrites one legacy tag as ISO 28560-2: reads and identifies it, writes the
 // changed blocks (block 0 last), then the AFI and DSFID 06, and reads it back.
-// A conversion that stops part way is remembered (UID -> item ID) so it can be
-// finished when the tag comes back in the same session.
+// A conversion that stops part way is remembered (UID -> item ID and AFI) so it
+// can be finished when the tag comes back in the same session.
 class Converter {
     Q_DECLARE_TR_FUNCTIONS(Converter)
 
@@ -51,7 +51,9 @@ private:
     };
     enum class Purpose { Convert, Write };
 
-    static quint8 targetAfi(const StationSettings &settings, std::optional<quint8> current);
+    // The AFI to write: by the setting, or with "keep" the security the tag's
+    // current AFI means in its old format.
+    static quint8 targetAfi(const StationSettings &settings, std::optional<quint8> current, tags::Format format);
     // Writes `itemId` as ISO 28560-2 (only the AFI and DSFID when `dataDone`),
     // block 0 last, then the AFI and DSFID 06, and reads it back. `result`
     // already describes the tag; the outcome is "converted" or "written" by
@@ -60,5 +62,11 @@ private:
                          bool dataDone, quint8 afiTarget, Purpose purpose, QVariantMap result,
                          const StationSettings &settings, const PhaseCallback &phase);
 
-    QHash<QByteArray, QString> m_interrupted;
+    // A write that stopped part way: the item ID it was writing, and the AFI,
+    // decided while the old data could still be read.
+    struct Interrupted {
+        QString itemId;
+        quint8 afi = 0;
+    };
+    QHash<QByteArray, Interrupted> m_interrupted;
 };

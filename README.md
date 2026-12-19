@@ -2,7 +2,7 @@
 
 > **Unofficial and experimental.** STACKS is an independent project. It is not part of the Koha project, and it is not affiliated with, endorsed by or supported by the Koha community, ByWater Solutions, FEIG or MK Solutions. Their names appear here only to say what STACKS works with. STACKS comes with no warranty (see the [license](LICENSE)): try it with test items and a test Koha before relying on it.
 
-STACKS puts library RFID tools behind one FEIG reader or wand, and prints spine labels:
+STACKS puts library RFID tools behind one FEIG reader or wand, prints spine labels, and runs a self-checkout kiosk:
 
 - **Staff Circ** makes the reader the RFID pad of Koha's staff interface, through ByWater Solutions' [Koha RFID plugin](https://github.com/bywatersolutions/koha-plugin-rfid). You check items in and out in Koha as usual; STACKS tells Koha which items are on the reader and turns their security on or off.
 - **Tag Writer** puts barcodes on new tags: scan an item's barcode, place its tag on the reader, and the barcode is written as ISO 28560-2 and checked. It can show each item's title from Koha first.
@@ -11,8 +11,9 @@ STACKS puts library RFID tools behind one FEIG reader or wand, and prints spine 
 - **Inspector** shows everything on a tag without changing it: the chip, its security and format bytes, every field of its library data and every byte of its memory.
 - **Inventory** pulls a shelf list from Koha once, then checks every scan against it: what's missing, which items on the shelf need attention, and which scanned items aren't in the report. It saves CSV reports, and can update each scanned item's Last seen date in Koha.
 - **Shelf Order** pulls the call numbers for a run of shelves, then follows the wand along them and flags each item that's out of call number order, saying where it belongs.
+- **Self Check** turns the computer and its reader into a self-checkout kiosk: patrons sign in with their card and PIN, check items out on the reader or with a barcode scanner, see and renew their loans, and take a printed or emailed receipt, all through Koha's SIP2 server. Between patrons it shows the library's upcoming events, and a slideshow screensaver; **Kiosk Stats** reports what the kiosk did.
 
-It is a portable Windows x64 app built with Qt Quick, made to look and work like other Windows programs. A Linux build with a simulated reader and a made-up Koha report shows the whole interface without hardware or Koha.
+It is a portable Windows x64 app built with Qt Quick. A Linux build with a simulated reader and a made-up Koha report shows the whole interface without hardware or Koha.
 
 ![The start screen, with the Circulation menu open](docs/screenshots/home.png)
 
@@ -20,12 +21,12 @@ It is a portable Windows x64 app built with Qt Quick, made to look and work like
 
 - [Finding your way around](#finding-your-way-around)
 - [Setup](#setup): [Install on Windows](#install-on-windows), [USB readers and feusb.dll](#usb-readers-and-feusbdll), [PRH200 wands](#prh200-wands), [Setting up Koha](#setting-up-koha)
-- Modules: [Staff Circ](#staff-circ), [Tag Writer](#tag-writer), [Retagger](#retagger), [Spine Labels](#spine-labels), [Inspector](#inspector), [Inventory](#inventory), [Shelf Order](#shelf-order)
+- Modules: [Staff Circ](#staff-circ), [Tag Writer](#tag-writer), [Retagger](#retagger), [Spine Labels](#spine-labels), [Inspector](#inspector), [Inventory](#inventory), [Shelf Order](#shelf-order), [Self Check](#self-check)
 - [Security](#security), [About and updates](#about-and-updates), [Themes](#themes), [Build](#build), [License](#license)
 
 ## Finding your way around
 
-The start screen sorts the modules into four menus, by the job at hand. Some modules are in more than one:
+The start screen sorts the modules into five menus, by the job at hand. Some modules are in more than one:
 
 | Menu | Modules |
 | --- | --- |
@@ -33,10 +34,11 @@ The start screen sorts the modules into four menus, by the job at hand. Some mod
 | Cataloging | Spine Labels, Tag Writer, Inspector |
 | Wand | Retagger, Inventory, Shelf Order |
 | Other | Inspector, Retagger, Tag Writer |
+| Self Check | Self Check Settings, Start Kiosk Mode, Kiosk Stats |
 
 Inside a module, the menus become tabs along the top, with a ribbon underneath, as in Word or Excel. The ribbon has the other modules on the same menu, the module's own commands, the reader (**Connect** or **Disconnect**, **Test**, and its settings) and a button for each setting the module uses, such as **Koha settings**, **Print settings** or **ISO output**. Each opens in its own window; **All settings** opens them together. **Menu**, or Alt+Left, goes back to the start screen, Alt+1 to Alt+7 open the modules directly, and every window closes with the X at its top right.
 
-**Help** (F1) has a page for each module and each part of the setup, with links between them.
+**Help** (F1) has a page for each module and each part of the setup, with links between them. F11 switches between full screen and a window.
 
 ## Setup
 
@@ -111,7 +113,7 @@ Staff Circ lets Koha's staff interface use the reader as its RFID pad, through B
 ### How it works
 
 - STACKS answers only programs on the same computer, and only pages from sites you allowed.
-- Checking in sets the AFI for items in the library and checking out the AFI for items on loan. Tags that still use 3M's values (D7 and DA) keep them, and an item with several tags, such as a case and its disc, changes on all of them.
+- Checking in sets the AFI for items in the library and checking out the AFI for items on loan. Tags that still use 3M's values (D7 and DA) keep them, and tags still in ITG 16's or Tech Logic's format get their own, 01 for security on and 00 for off. An item with several tags, such as a case and its disc, changes on all of them.
 - A couple of seconds after each change, STACKS asks Koha's REST API whether the item really was checked out or in. The plugin turns security off before Koha checks an item out, and checks items out even when their security didn't change, so **Not checked out** (with a sound) points at an item with no security that isn't on loan.
 - **Manual security toggle** opens a window for turning security on or off by hand, without checking anything in or out. Koha can't see the reader while the window is open, and items placed on it meanwhile stay hidden from Koha until they're lifted off.
 - Nothing about what was checked in or out is kept: the list shows only what's on the reader now.
@@ -164,12 +166,14 @@ Place an item on the reader and Retagger reads the tag, decodes the item ID from
 | --- | --- | --- |
 | Danish data model / ISO 28560-3 | Text in bytes 3–18 | Used in the Nordic countries, Germany and elsewhere. Byte 0 holds the version and type of usage, then parts in the item and this part's number; a CRC in bytes 19–20 and the owner library (country and code) after it. Both nibble orders of byte 0 and blocks stored back to front are accepted; the CRC decides. Patron cards are left alone. Based on the Danish Standards [RFID data model for libraries](https://bibliotekutvikling.no/content/uploads/2024/11/dansk_rfid_datamodel.pdf) |
 | 3M alphanumeric | Text in bytes 4–19 | Byte 0 is 04, byte 1 the item's place in its set, byte 3 the item type; a branch and library number follow. AFI D7 is secured and DA checked out. As documented by [Biblio::RFID::RFID501](https://metacpan.org/pod/Biblio::RFID::RFID501) |
-| ITG 16 | ASCII in bytes 4–19 | Byte 0 is a header; 00, 10 and 16 are accepted by default |
-| Tech Logic Item | A binary number in bytes 12–19; bytes 0–11 are empty | "6.5 byte" or word-swapped "7 byte" layout, optionally with the last character in the low 6 bits |
+| ITG 16 | ASCII in bytes 4–19 | Byte 0 is a header; 00, 10 and 16 are accepted by default. AFI 01 is security on and 00 security off |
+| Tech Logic Item | A binary number in bytes 12–19; bytes 0–11 are empty | "6.5 byte" or word-swapped "7 byte" layout, optionally with the last character in the low 6 bits. AFI 01 is security on and 00 security off |
 | Plain text | Letters and digits from byte 0, ended by a zero byte | Some systems write the barcode as text. Only IDs that match the barcode rules count |
 | ISO 28560-2 (written) | Primary item identifier, ISO/IEC 15962 compaction | DSFID 06, optional owner institution (ISIL), configurable AFI, nothing locked |
 
 Each format can be turned off in **Tag formats**, for instance to leave ISO 28560-3 tags as they are. Formats from vendors that haven't published them (Checkpoint and others) aren't supported; a few tags saved with **Inspector** are enough to add one. When a Tech Logic tag could be read more than one way, Automatic layout picks the reading that matches the barcode rules and refuses to guess when several do.
+
+With **Keep the tag's current state** in **ISO output**, the old AFI is read as its format means it: the on-loan AFI in **ISO output**, C2, 3M's DA, the legacy 9D and 91, and 00 on ITG 16 and Tech Logic tags become the AFI on loan, and anything else the AFI in the library. A conversion that stops part way keeps that decision when it finishes.
 
 Writes are ordered so a tag lifted part way through never passes as finished: data blocks from the highest down to block 0, then the AFI, then DSFID 06. Put the item back and Retagger finishes the conversion.
 
@@ -235,7 +239,7 @@ Each tag is read when it's placed on the reader; **Read again** (F5) reads the t
 
 - **Inventory rules**: which Koha statuses count as problems (withdrawn, lost, checked out, damaged, not for loan, restricted, at another library, outside the call number range, away from its permanent location), the security check, a tick for each item found, and [Last seen updates](#last-seen-in-koha).
 - **Koha settings**: the connection the report is pulled with.
-- **ISO output**: the on-loan AFI the security check looks for, with the common C2, DA, 9D and 91.
+- **ISO output**: the on-loan AFI the security check looks for, with the common C2, DA, 9D and 91, and 00 on ITG 16 and Tech Logic tags.
 - **Tag formats**: the formats and barcode rules tags are read with.
 - **Reader settings** and **Sounds**.
 
@@ -297,21 +301,59 @@ Koha's item update sets `extended_subfields` (the item's extra 952 subfields) to
 
 Out of place means out of the longest run of scans that's already in call number order (Koha's call number sort key), so one book in the wrong spot is flagged rather than everything after it. Tags the wand reads in the same moment are taken in either order, and items with the same call number are in order whichever way round they stand. A book far ahead of its neighbours is flagged once the next item along shows it. Start a **New sweep** for each run of shelves you scan in one go.
 
+## Self Check
+
+**Start Kiosk Mode** fills the screen with Self Check, for patrons. They sign in by scanning their library card (or typing it on the screen) and entering their PIN, then check items out by placing them on the reader, which turns each one's security off, or by scanning their barcodes. Items Koha refuses say why, and are retried if they're lifted and put back. **My account** shows their loans, which they can renew, their holds ready to pick up and what they owe. **I'm done** offers a printed or emailed receipt, or none; a session nobody touches asks if they're still there, then signs them out without one.
+
+While nobody is signed in, the welcome screen lists the library's upcoming events from its RSS feed, with their pictures, by day; a tap opens an event in full. After a few idle minutes a screensaver shows the events as a full-screen slideshow, with a different transition each time, or the pictures in a folder of your choosing. Your library's name and logo head the screen; the logo is shown at a set height, so square and wide logos both fit.
+
+![The kiosk's welcome screen, with the library's upcoming events](docs/screenshots/self-check.png)
+
+Kiosk Mode leaves nothing else within reach. The kiosk covers the whole screen and stays on top, and no window, menu, key or shortcut of STACKS works. On Windows, STACKS also blocks the Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and Alt+F4, and can take Lock, Sign out, Change password and Task Manager off the Ctrl+Alt+Delete screen. Staff leave with the exit keys (Ctrl+Alt+F2 unless you change them), which only ask for the staff PIN.
+
+![A patron's session: one item checked out, one refused](docs/screenshots/self-check-session.png)
+
+### Settings
+
+**Self Check Settings** has six pages:
+
+- **Kiosk**: your library's name and logo, the heading and welcome, the kiosk's name for its reports, whether patrons enter a PIN, how many seconds an idle session lasts, the exit keys (one key with at least two of Ctrl, Alt and Shift) and the staff PIN, kept only as a salted hash. On Windows, whether to take the options off the Ctrl+Alt+Delete screen.
+- **SIP2**: Koha's SIP2 server, port, institution, username, password, location, TLS (on by default) and checksums. **Save and test** logs in and asks the server for its status.
+- **Email**: the mail server receipts and reports go through: address, STARTTLS, TLS or none, port, login and the From address. **Save and send test** sends a test message.
+- **Receipts**: printed receipts and the printer, emailed receipts and their subject, and text for the top and bottom of each receipt.
+- **Events and screensaver**: the events feed's address (LibraryCalendar feeds and ordinary RSS both work), which branches to show and how many days ahead, how often to refresh, and the screensaver: after how many minutes, the events or a folder of pictures, and how long each slide shows.
+- **Reports**: report emails: to whom, daily, weekly or monthly, and at what hour.
+
+### Setting up
+
+1. In Koha, make a patron for the kiosk with the `circulate` permission, and add it to Koha's SIP2 configuration as an account with its branch as institution.
+2. In **Self Check Settings**, set the SIP2 server on **SIP2** and **Save and test**, then set the staff PIN on **Kiosk**. Kiosk Mode won't start without both.
+3. Optionally, set up **Email** for emailed receipts and reports, and the events feed.
+4. Connect the reader ([USB readers and feusb.dll](#usb-readers-and-feusbdll)) and a barcode scanner that sends Enter after each barcode, then **Start Kiosk Mode**.
+
+### Kiosk Stats
+
+Every kiosk logs what it does, item by item but never by patron: sign-ins, checkouts, renewals, refusals, security left on, receipts and timeouts, with a random code per visit so a visit's lines go together. No card number, name, PIN or email address goes into the log. **Kiosk Stats** totals it over today, yesterday, this or last week, month or year, or any days you choose, by hour, day, week or month: figures for each, a chart of checkouts, a table of everything, and why checkouts were refused. **Export** saves the report as CSV for Excel, and **Email report** sends it to the report recipients. With **Reports** set up, STACKS also emails yesterday's, last week's or last month's report on its own, at the hour you choose, while it's open; one missed while it was closed goes when it opens again. Each kiosk reports on its own log.
+
+![Kiosk Stats for a month, by day](docs/screenshots/kiosk-stats.png)
+
 ## Security
 
 ### Passwords and secrets
 
-STACKS keeps the Koha client secret and the SIP2 password only in the system's credential store, never in its own files: Windows Credential Manager, encrypted for the Windows user, or on Linux the desktop keyring (through `secret-tool`). If the store can't take a secret, nothing is saved.
+STACKS keeps the Koha client secret, the SIP2 passwords and Self Check's mail server password only in the system's credential store, never in its own files: Windows Credential Manager, encrypted for the Windows user, or on Linux the desktop keyring (through `secret-tool`). If the store can't take a secret, nothing is saved.
 
 - Each secret is saved under the server and user it's for, and only sent there: change the Koha address or client ID, or the SIP server or username, and STACKS asks for it again.
 - **Forget secret** in **Koha settings** and **Forget password** in **Item lookup** remove them from the store.
 - STACKS 1.0.0 kept the Koha secret in `settings.json`, encrypted for the Windows user. STACKS now moves it to Credential Manager the first time it opens, and takes it out of the file.
 - Only the modules that use Koha get the secret. It isn't written to logs, reports or exports, and **Export templates** leaves all credentials behind.
+- Self Check's staff PIN is kept only as a salted PBKDF2 hash, and patrons' PINs are only sent to Koha, never kept.
 
 ### On the network
 
 - Koha is only reached over https, with its certificate checked. An http:// address is refused, so the secret never crosses the network unencrypted; only a Koha on the same computer may use http.
-- SIP2 uses TLS by default, with the server's certificate checked. Without it, the SIP username and password cross the network unencrypted, and **Item lookup** says so.
+- SIP2 uses TLS by default, with the server's certificate checked. Without it, the SIP username and password cross the network unencrypted, and **Item lookup** and Self Check's **SIP2** page say so.
+- Self Check's mail goes over STARTTLS or TLS with the server's certificate checked, unless you choose none for a server on your own network. Its events feed is fetched from the address you give, and pictures from the addresses the feed names.
 - Staff Circ's service listens only on `127.0.0.1` port 4039, so only programs on the same computer reach it, and it answers only pages from Koha sites you allowed.
 - The update check asks GitHub for the latest release when STACKS opens, and sends nothing else.
 
@@ -319,6 +361,7 @@ STACKS keeps the Koha client secret and the SIP2 password only in the system's c
 
 - STACKS only reads from Koha, except the optional [Last seen updates](#last-seen-in-koha). Give its API key's staff user only the `catalogue` permission, and `edit_items` only if you use Last seen updates.
 - Staff Circ keeps nothing about what was checked in or out. The logs and reports in the data folder hold barcodes, call numbers and tag data, never patron details.
+- Self Check's log holds items, never patrons. Receipts show only the last four characters of the card, and the kiosk shows patrons' email addresses only in part. Give its SIP2 account only what self-checkout needs.
 
 ## About and updates
 
@@ -341,7 +384,7 @@ bin/test     # build and run the tests
 bin/demo     # open STACKS with the simulated reader and a made-up Koha report
 ```
 
-The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger and Inspector, **Ctrl+1** to **Ctrl+9** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+5** scan an item on the list, a problem item, an item not in the report, a blank tag and an item whose tag says on loan; in Shelf Order, **Ctrl+1** to **Ctrl+4** scan the next item along, one out of place, one not in the report and a blank tag; in Staff Circ, **Ctrl+1** to **Ctrl+3** place an ISO, ITG 16 or 3M tag, and **Ctrl+4** and **Ctrl+5** check everything on the reader out or in as Koha would. **Ctrl+0** takes them away. The demo keeps its inventory and shelf report in `inventory-demo` and `shelf-order-demo`, apart from real ones, and pretends to update Last seen. The tests run the Koha client against a small fake Koha server on a local port.
+The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger and Inspector, **Ctrl+1** to **Ctrl+9** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+5** scan an item on the list, a problem item, an item not in the report, a blank tag and an item whose tag says on loan; in Shelf Order, **Ctrl+1** to **Ctrl+4** scan the next item along, one out of place, one not in the report and a blank tag; in Staff Circ, **Ctrl+1** to **Ctrl+3** place an ISO, ITG 16 or 3M tag, and **Ctrl+4** and **Ctrl+5** check everything on the reader out or in as Koha would. **Ctrl+0** takes them away. The demo keeps its inventory and shelf report in `inventory-demo` and `shelf-order-demo`, apart from real ones, and pretends to update Last seen. The tests run the Koha client against a small fake Koha server on a local port, and Self Check against a fake SIP2 server and mail server; `STACKS_TEST_SHOTS=folder build/selfcheck_tests kioskScreenshots` saves pictures of the kiosk, Kiosk Stats and Self Check's settings.
 
 Windows, with Qt 6.8 for MSVC 2022, the Visual Studio C++ Build Tools and CMake, from a developer prompt with Qt's `bin` on `PATH`:
 

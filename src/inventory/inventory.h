@@ -170,7 +170,9 @@ private:
     QString apply(const Scan &scan, bool log);
     void rebuild();
     void updateCounts();
-    bool isProblem(int item, int afi) const;
+    // `scan` is the item's scan, for the security check; null skips it.
+    bool isProblem(int item, const Scan *scan) const;
+    QString securityProblem(int item, const Scan *scan) const;
     int itemOf(const Scan &scan) const;
     // "found", "problems" or "unknown"
     QString listOf(int scan) const;

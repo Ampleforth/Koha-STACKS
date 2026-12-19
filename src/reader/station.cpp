@@ -625,13 +625,13 @@ QVariantMap Station::circulate(const FeigReader::InventoryTag &tag) {
     result.insert("older", older);
     result.insert("outcome", reading.itemId.isEmpty() ? QStringLiteral("unreadable") : QStringLiteral("read"));
     result.insert("message", reading.itemId.isEmpty() ? reading.problem : QString());
-    const auto setAfi = [&](std::optional<quint8> value) {
+    const auto setAfi = [&](std::optional<quint8> value, tags::Format format) {
         if (value)
             result.insert("afi", hexText(*value));
         // An AFI the tag didn't report counts as secured, as most are.
-        result.insert("secured", !value || !tags::afiOnLoan(*value, m_settings.afiLoan));
+        result.insert("secured", !value || !tags::afiOnLoan(*value, m_settings.afiLoan, format));
     };
-    setAfi(afi);
+    setAfi(afi, reading.format);
 
     if (m_settings.circRetag && ((older && !reading.itemId.isEmpty()) || m_converter.interrupted(tag.uid))) {
         // Security stays as it was: Koha changes it when it checks the item in or out.
@@ -662,7 +662,7 @@ QVariantMap Station::circulate(const FeigReader::InventoryTag &tag) {
             result.insert("message", converted.value("message"));
             bool ok = false;
             if (const uint value = converted.value("afi").toString().toUInt(&ok, 16); ok && value <= 0xff)
-                setAfi(quint8(value));
+                setAfi(quint8(value), tags::Format::Iso28560);
         } else if (!reading.itemId.isEmpty()) {
             result.insert("outcome", QStringLiteral("unconverted"));
             result.insert("message", tr("Not rewritten as ISO 28560-2: %1").arg(converted.value("message").toString()));
@@ -703,8 +703,12 @@ void Station::setSecurity(int id, const QString &itemId, bool secure) {
         bool known = false;
         const uint value = tag.value("afi").toString().toUInt(&known, 16);
         const std::optional<quint8> current = known && value <= 0xff ? std::optional<quint8>(quint8(value)) : std::nullopt;
-        const quint8 target = threeMAfi(current) ? (secure ? ThreeMSecured : ThreeMLoan)
-                                                 : (secure ? m_settings.afiSecured : m_settings.afiLoan);
+        // Tags still in ITG 16's or Tech Logic's format get their own pair,
+        // whatever they hold now, for gates set up for them.
+        const bool onOff = tags::afiOnOff(tags::formatFromKey(tag.value("format").toString()));
+        const quint8 target = onOff                ? (secure ? tags::AfiSecurityOn : tags::AfiSecurityOff)
+                              : threeMAfi(current) ? (secure ? ThreeMSecured : ThreeMLoan)
+                                                   : (secure ? m_settings.afiSecured : m_settings.afiLoan);
         afis.append(hexText(target));
         if (current == target)
             continue;

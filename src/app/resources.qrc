@@ -2,6 +2,10 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="SpineLabels.qml">SpineLabels.qml</file>
+        <file alias="Kiosk.qml">Kiosk.qml</file>
+        <file alias="KioskStats.qml">KioskStats.qml</file>
+        <file alias="SelfCheckSettings.qml">SelfCheckSettings.qml</file>
+        <file alias="LogoImage.qml">LogoImage.qml</file>
         <file alias="ActionIcon.qml">ActionIcon.qml</file>
         <file alias="Caption.qml">Caption.qml</file>
         <file alias="Chip.qml">Chip.qml</file>
@@ -17,6 +21,7 @@
         <file alias="icons/back.svg">icons/back.svg</file>
         <file alias="icons/cataloging.svg">icons/cataloging.svg</file>
         <file alias="icons/circulation.svg">icons/circulation.svg</file>
+        <file alias="icons/selfcheck.svg">icons/selfcheck.svg</file>
         <file alias="icons/copy.svg">icons/copy.svg</file>
         <file alias="icons/gear.svg">icons/gear.svg</file>
         <file alias="icons/help.svg">icons/help.svg</file>
@@ -28,6 +33,7 @@
         <file alias="icons/trash.svg">icons/trash.svg</file>
         <file alias="icons/wand.svg">icons/wand.svg</file>
         <file alias="icons/color/about.svg">icons/color/about.svg</file>
+        <file alias="icons/color/selfcheck.svg">icons/color/selfcheck.svg</file>
         <file alias="icons/color/add-branch.svg">icons/color/add-branch.svg</file>
         <file alias="icons/color/appearance.svg">icons/color/appearance.svg</file>
         <file alias="icons/color/cataloging.svg">icons/color/cataloging.svg</file>
@@ -75,5 +81,8 @@
         <file alias="writer.svg">../../share/writer.svg</file>
         <file alias="staffcirc.svg">../../share/staffcirc.svg</file>
         <file alias="spinelabels.svg">../../share/spinelabels.svg</file>
+        <file alias="selfcheck.svg">../../share/selfcheck.svg</file>
+        <file alias="selfchecksettings.svg">../../share/selfchecksettings.svg</file>
+        <file alias="kioskstats.svg">../../share/kioskstats.svg</file>
     </qresource>
 </RCC>

@@ -503,9 +503,9 @@ QString Inventory::apply(const Scan &scan, bool live) {
         if (const auto first = m_scanOf.constFind(item); first != m_scanOf.cend()) {
             repeat = true;
             shown = *first;
-            list = isProblem(item, m_scans.at(shown).afi) ? QStringLiteral("problems") : QStringLiteral("found");
+            list = isProblem(item, &m_scans.at(shown)) ? QStringLiteral("problems") : QStringLiteral("found");
         } else {
-            list = isProblem(item, scan.afi) ? QStringLiteral("problems") : QStringLiteral("found");
+            list = isProblem(item, &scan) ? QStringLiteral("problems") : QStringLiteral("found");
             m_scans.append(scan);
             m_scanOf.insert(item, index);
             if (live) {
@@ -559,9 +559,14 @@ QString Inventory::apply(const Scan &scan, bool live) {
     return list;
 }
 
-bool Inventory::isProblem(int item, int afi) const {
-    return !inventory::problems(m_items.at(item), m_scope, m_rules).isEmpty()
-        || !inventory::securityProblem(m_items.at(item), afi, m_rules).isEmpty();
+bool Inventory::isProblem(int item, const Scan *scan) const {
+    return !inventory::problems(m_items.at(item), m_scope, m_rules).isEmpty() || !securityProblem(item, scan).isEmpty();
+}
+
+QString Inventory::securityProblem(int item, const Scan *scan) const {
+    if (!scan)
+        return {};
+    return inventory::securityProblem(m_items.at(item), scan->afi, tags::formatFromName(scan->format), m_rules);
 }
 
 int Inventory::itemOf(const Scan &scan) const {
@@ -575,7 +580,7 @@ QString Inventory::listOf(int scan) const {
     const int item = itemOf(entry);
     if (item < 0)
         return QStringLiteral("unknown");
-    return isProblem(item, entry.afi) ? QStringLiteral("problems") : QStringLiteral("found");
+    return isProblem(item, &entry) ? QStringLiteral("problems") : QStringLiteral("found");
 }
 
 void Inventory::rebuild() {
@@ -638,7 +643,9 @@ QString Inventory::statusText(const QString &list, const Item *item, const Scan 
     if (list == u"problems") {
         if (item) {
             QStringList problems = inventory::problems(*item, m_scope, m_rules);
-            if (const QString security = inventory::securityProblem(*item, scan ? scan->afi : -1, m_rules); !security.isEmpty())
+            const QString security =
+                scan ? inventory::securityProblem(*item, scan->afi, tags::formatFromName(scan->format), m_rules) : QString();
+            if (!security.isEmpty())
                 problems << security;
             return problems.join(QStringLiteral("; "));
         }
@@ -1114,7 +1121,7 @@ QString Inventory::sampleBarcode(const QString &kind) const {
     for (int i = 0; i < m_items.size(); ++i) {
         if (m_scanOf.contains(i) || m_items[i].barcode.isEmpty())
             continue;
-        const bool problem = isProblem(i, -1);
+        const bool problem = isProblem(i, nullptr);
         if ((kind == u"shelf" && !problem && inventory::expectedOnShelf(m_items[i], m_scope)) || (kind == u"problem" && problem))
             candidates << i;
     }

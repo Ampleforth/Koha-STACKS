@@ -15,10 +15,11 @@ find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets PrintSupport Network Qml Q
 # data; src/retagger: converting tags; src/inventory: Koha reports and shelf
 # checks; src/inspector: describing everything read from a tag; src/writer:
 # writing barcodes to new tags; src/staffcirc: checking items in and out
-# for Koha; src/labels: Spine Labels, printing labels. Everything but main.cpp goes into one library
+# for Koha; src/labels: Spine Labels, printing labels; src/selfcheck: the
+# Self Check kiosk (SIP2, receipts, events). Everything but main.cpp goes into one library
 # shared by the app and the tests, so each source compiles once and a new file
 # needs no line here.
-set(source_dirs app reader retagger inventory inspector writer staffcirc labels)
+set(source_dirs app reader retagger inventory inspector writer staffcirc labels selfcheck)
 set(core_sources)
 foreach(dir IN LISTS source_dirs)
   file(GLOB dir_sources CONFIGURE_DEPENDS src/${dir}/*.cpp src/${dir}/*.h)
@@ -57,6 +58,15 @@ add_executable(stacks_tests tests/stacks_tests.cpp src/app/resources.qrc src/app
 target_link_libraries(stacks_tests PRIVATE stacks_core Qt6::Test)
 add_test(NAME stacks_tests COMMAND stacks_tests)
 set_tests_properties(stacks_tests PROPERTIES
+  TIMEOUT 120
+  ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_QUICK_BACKEND=software;STACKS_MUTE=1;STACKS_TEST=1")
+
+# Self Check's tests, with a fake Koha SIP2 server and mail server; the last
+# loads the real window, so it carries the resources too.
+add_executable(selfcheck_tests tests/selfcheck_tests.cpp src/app/resources.qrc src/app/style.qrc)
+target_link_libraries(selfcheck_tests PRIVATE stacks_core Qt6::Test)
+add_test(NAME selfcheck_tests COMMAND selfcheck_tests)
+set_tests_properties(selfcheck_tests PROPERTIES
   TIMEOUT 120
   ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1;QT_QUICK_BACKEND=software;STACKS_MUTE=1;STACKS_TEST=1")
 

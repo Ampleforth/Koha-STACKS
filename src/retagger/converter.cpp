@@ -27,13 +27,14 @@ QString blockList(const QList<int> &blocks) {
 
 } // namespace
 
-quint8 Converter::targetAfi(const StationSettings &settings, std::optional<quint8> current) {
+quint8 Converter::targetAfi(const StationSettings &settings, std::optional<quint8> current, tags::Format format) {
     if (settings.afiMode == u"loan")
         return settings.afiLoan;
     if (settings.afiMode == u"keep" && current) {
         // Checked-out values of the legacy and ISO data models. 3M uses DA for
-        // checked out and D7 for secured (Biblio::RFID::RFID501).
-        if (tags::afiOnLoan(*current, settings.afiLoan))
+        // checked out and D7 for secured (Biblio::RFID::RFID501); ITG 16 and
+        // Tech Logic 00 for security off and 01 for on.
+        if (tags::afiOnLoan(*current, settings.afiLoan, format))
             return settings.afiLoan;
     }
     return settings.afiSecured;
@@ -97,7 +98,7 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
     QString itemId = reading.itemId;
     bool dataDone = false;
     const bool remembered = m_interrupted.contains(tag.uid);
-    const QString rememberedId = m_interrupted.value(tag.uid);
+    const QString rememberedId = m_interrupted.value(tag.uid).itemId;
     if (reading.format == tags::Format::Iso28560 && (!remembered || reading.itemId == rememberedId)) {
         // DSFID 06 is written last, so it marks a finished conversion.
         if (dsfid == tags::IsoDsfid) {
@@ -125,7 +126,10 @@ QVariantMap Converter::convert(FeigReader &reader, const FeigReader::InventoryTa
         return finish(QStringLiteral("skipped"), reading.problem);
     }
 
-    const quint8 afiTarget = targetAfi(settings, afi);
+    // Resuming, the old data is half overwritten and no longer says what the
+    // AFI meant: keep what was decided when the write began.
+    const quint8 afiTarget = remembered && settings.afiMode == u"keep" ? m_interrupted.value(tag.uid).afi
+                                                                       : targetAfi(settings, afi, reading.format);
     result.insert("afi", hexText(afiTarget));
     if (!settings.writeTags)
         return finish(QStringLiteral("readonly"),
@@ -221,7 +225,7 @@ QVariantMap Converter::writeIso(FeigReader &reader, const FeigReader::InventoryT
         }
         // Highest block first and block 0 last: until block 0 is written the
         // tag can't pass as ISO, and once it is, all the data is there.
-        m_interrupted.insert(tag.uid, itemId);
+        m_interrupted.insert(tag.uid, {itemId, afiTarget});
         std::reverse(changed.begin(), changed.end());
         for (const int block : std::as_const(changed)) {
             if (reader.writeBlocks(tag.uid, block, blockSize, target.mid(block * blockSize, blockSize), &error))
@@ -354,7 +358,7 @@ QVariantMap Converter::write(FeigReader &reader, const FeigReader::InventoryTag 
     bool dataDone = false;
     // A write this session stopped part way: the tag holds a mix of old and
     // new data, and is finished without asking again.
-    const bool resuming = m_interrupted.value(tag.uid) == itemId;
+    const bool resuming = m_interrupted.value(tag.uid).itemId == itemId;
     if (reading.format == tags::Format::Iso28560 && reading.itemId == itemId) {
         // DSFID 06 is written last, so it marks a finished write.
         if (dsfid == tags::IsoDsfid) {
@@ -373,7 +377,7 @@ QVariantMap Converter::write(FeigReader &reader, const FeigReader::InventoryTag 
     }
 
     // A new item is in the library: secured, unless items are written as on loan.
-    const quint8 afiTarget = targetAfi(settings, std::nullopt);
+    const quint8 afiTarget = targetAfi(settings, std::nullopt, tags::Format::Blank);
     result.insert("afi", hexText(afiTarget));
     Start start{*blocks, afi, dsfid};
     return writeIso(reader, tag, start, itemId, dataDone, afiTarget, Purpose::Write, result, settings, phase);

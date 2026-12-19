@@ -1,6 +1,7 @@
 #pragma once
 
 #include "inventory.h"
+#include "selfcheck.h"
 #include "spinelabels.h"
 #include "staffcirc.h"
 #include "tagwriter.h"
@@ -21,15 +22,18 @@ class Station;
 class Backend : public QObject {
     Q_OBJECT
     // "home", "retagger", "inventory", "shelforder", "inspector", "writer",
-    // "staffcirc" or "labels" (Spine Labels)
+    // "staffcirc", "labels" (Spine Labels), "selfcheck" (the Self Check
+    // kiosk, which only opens once it's set up) or "kioskstats"
     Q_PROPERTY(QString page READ page NOTIFY pageChanged)
-    // Whether the open page works with the reader (every tool but Spine Labels).
+    // Whether the open page works with the reader (every tool but Spine Labels
+    // and Kiosk Stats).
     Q_PROPERTY(bool usesReader READ usesReader NOTIFY pageChanged)
     Q_PROPERTY(Inventory *inventory READ inventory CONSTANT)
     Q_PROPERTY(Inventory *shelf READ shelf CONSTANT)
     Q_PROPERTY(TagWriter *writer READ writer CONSTANT)
     Q_PROPERTY(StaffCirc *staffCirc READ staffCirc CONSTANT)
     Q_PROPERTY(SpineLabels *labels READ labels CONSTANT)
+    Q_PROPERTY(SelfCheck *selfCheck READ selfCheck CONSTANT)
     // The saved theme: "system" (Match Windows) or one of themes' ids.
     Q_PROPERTY(QString themeId READ themeId NOTIFY settingsChanged)
     // Every theme, Match Windows first, for Settings → Appearance.
@@ -84,12 +88,13 @@ public:
     QString readerText() const { return m_readerText; }
     bool running() const { return m_readerState != u"stopped"; }
     QString page() const { return m_page; }
-    bool usesReader() const { return m_page != u"home" && m_page != u"labels"; }
+    bool usesReader() const { return m_page != u"home" && m_page != u"labels" && m_page != u"kioskstats"; }
     Inventory *inventory() const { return m_inventory; }
     Inventory *shelf() const { return m_shelf; }
     TagWriter *writer() const { return m_writer; }
     StaffCirc *staffCirc() const { return m_staffCirc; }
     SpineLabels *labels() const { return m_labels; }
+    SelfCheck *selfCheck() const { return m_selfCheck; }
     QString phase() const { return m_phase; }
     int fieldCount() const { return m_fieldCount; }
     QVariantList results() const { return m_results; }
@@ -197,6 +202,7 @@ private:
     TagWriter *m_writer = nullptr;
     StaffCirc *m_staffCirc = nullptr;
     SpineLabels *m_labels = nullptr;
+    SelfCheck *m_selfCheck = nullptr;
     bool m_simulatedItemsPlaced = false;
     QString m_page = QStringLiteral("home");
     QString m_readerState = QStringLiteral("stopped");

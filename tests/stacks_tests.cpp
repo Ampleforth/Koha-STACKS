@@ -12,6 +12,7 @@
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QSignalSpy>
+#include <QStyleHints>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -384,6 +385,7 @@ class StacksTests : public QObject {
 private slots:
     void initTestCase() {
         QQuickStyle::setStyle("StacksStyle");
+        QGuiApplication::styleHints()->setUseHoverEffects(true); // as main.cpp does
         setSystemCredentialsForTests(&testCredentials());
     }
 
@@ -588,6 +590,20 @@ private slots:
         const QString zero = QStringLiteral("0123400012345") + checkDigitFor("0123400012345");
         const Reading padded = identify(encodeTechLogic(zero, false, false), settings);
         QCOMPARE(padded.itemId, zero);
+
+        // Its security is in the AFI, as ITG 16's is: 00 off, 01 on. On other
+        // tags 00 is no AFI.
+        QVERIFY(afiOnLoan(AfiSecurityOff, 0xC2, Format::TechLogic));
+        QVERIFY(!afiOnLoan(AfiSecurityOn, 0xC2, Format::TechLogic));
+        QVERIFY(afiOnLoan(AfiSecurityOff, 0xC2, Format::Itg16));
+        QVERIFY(!afiOnLoan(AfiSecurityOn, 0xC2, Format::Itg16));
+        QVERIFY(!afiOnLoan(0x00, 0xC2, Format::ThreeM));
+        // Saved keys and names lead back to the format.
+        QCOMPARE(formatFromKey(formatKey(Format::Itg16)), Format::Itg16);
+        QCOMPARE(formatFromName(formatName(Format::TechLogic)), Format::TechLogic);
+        QCOMPARE(formatFromKey("nonsense"), Format::Unknown);
+        QVERIFY(afiOnLoan(0xC2, 0xC2, Format::TechLogic)); // given ISO's values earlier
+        QVERIFY(!afiOnLoan(0x00, 0xC2, Format::Iso28560));
     }
 
     void techLogicChosenLayout() {
@@ -1025,6 +1041,18 @@ private slots:
         QCOMPARE(three.value("tag:Chip").value("value").toString(), QString("Tag-it HF-I Standard"));
         QCOMPARE(three.value("tag:AFI").value("note").toString(), QString("3M: checked out"));
 
+        // Tech Logic keeps its security in the AFI: 01 on, 00 off.
+        const QByteArray techLogic = encodeTechLogic(Barcode, false, true);
+        const QByteArray uid = QByteArray::fromHex("E004010000000001");
+        QCOMPARE(fields(describe(techLogic, uid, 0, 0x01)).value("tag:AFI").value("note").toString(),
+                 QString("Tech Logic: security on"));
+        QCOMPARE(fields(describe(techLogic, uid, 0, 0x00)).value("tag:AFI").value("note").toString(),
+                 QString("Tech Logic: security off"));
+        QCOMPARE(fields(describe(encodeItg16(Barcode, 0x10), uid, 0, 0x00)).value("tag:AFI").value("note").toString(),
+                 QString("ITG 16: security off"));
+        QCOMPARE(fields(describe(encodeIso28560(Barcode, {}), uid, IsoDsfid, 0x00)).value("tag:AFI").value("note").toString(),
+                 QString("no AFI set"));
+
         // Unknown layouts show the text they hold, with where it is.
         QByteArray unknown = QByteArray::fromHex("A55A0F1E") + "ITEM-0042" + QByteArray::fromHex("FF");
         const QVariantMap other = describe(unknown);
@@ -1078,15 +1106,22 @@ private slots:
             QCOMPARE(tag.memory.mid(32, 4), QByteArray(4, '\0'));
         }
 
-        // 3M security carries over with "keep": D7 secured, DA checked out.
-        for (const auto &[afi, expected] : {QPair<quint8, quint8>{0xD7, 0x07}, QPair<quint8, quint8>{0xDA, 0xC2}}) {
+        // Security carries over with "keep": 3M's D7 secured and DA checked
+        // out, ITG 16's and Tech Logic's 01 on and 00 off.
+        struct Kept {
+            const char *kind;
+            quint8 afi, expected;
+        };
+        for (const Kept &kept : {Kept{"3m", 0xD7, 0x07}, Kept{"3m", 0xDA, 0xC2}, Kept{"techlogic", AfiSecurityOn, 0x07},
+                                 Kept{"techlogic", AfiSecurityOff, 0xC2}, Kept{"techlogic", 0xC2, 0xC2},
+                                 Kept{"itg16", AfiSecurityOn, 0x07}, Kept{"itg16", AfiSecurityOff, 0xC2}}) {
             Station station;
             station.configure(simulatorSettings({{"afiMode", "keep"}}));
-            auto tag = SimulatedTransport::makeTag("3m", 12);
-            tag.afi = afi;
+            auto tag = SimulatedTransport::makeTag(kept.kind, 12);
+            tag.afi = kept.afi;
             station.simulator()->addTag(tag);
             QCOMPARE(pollForResult(station).value("outcome").toString(), QString("converted"));
-            QCOMPARE(station.simulator()->tags().first().afi, expected);
+            QCOMPARE(station.simulator()->tags().first().afi, kept.expected);
         }
 
         // Inventory reads them too, and a patron card is not an item.
@@ -1397,6 +1432,24 @@ private slots:
         QCOMPARE(resumed.value("from").toString(), QString("interrupted"));
         QCOMPARE(decodeIso28560(sim2->tags().first().memory)->itemId, expected);
         QCOMPARE(sim2->tags().first().dsfid, IsoDsfid);
+
+        // With "keep", the security the old data meant is remembered too: a
+        // half-written Tech Logic tag no longer says its 00 is security off.
+        Station third;
+        third.configure(simulatorSettings({{"afiMode", "keep"}}));
+        auto *sim3 = third.simulator();
+        auto onLoan = SimulatedTransport::makeTag("techlogic", 9);
+        onLoan.afi = AfiSecurityOff;
+        sim3->addTag(onLoan);
+        sim3->failWritesAfter(2);
+        QSignalSpy finished3(&third, &Station::tagFinished);
+        third.pollOnce();
+        QCOMPARE(finished3.size(), 0);
+        QVERIFY(identify(sim3->tags().first().memory, DecodeSettings()).format != Format::TechLogic);
+        third.pollOnce();
+        QCOMPARE(finished3.size(), 1);
+        QCOMPARE(finished3.first().first().toMap().value("outcome").toString(), QString("converted"));
+        QCOMPARE(sim3->tags().first().afi, quint8(0xC2));
     }
 
     void stationReportsLostReader() {
@@ -1897,6 +1950,73 @@ private slots:
         station.setSecurity(8, Barcode, true);
         QCOMPARE(answer().value("outcome").toString(), QString("failed"));
         QCOMPARE(sim->tags()[0].afi, quint8(0x07));
+    }
+
+    void staffCircKeepsOnOffSecurity() {
+        // Tags left as ITG 16 or Tech Logic use their own pair: 01 on, 00 off.
+        Station station;
+        station.configure(simulatorSettings({{"task", "circulate"}}));
+        auto *sim = station.simulator();
+        sim->addTag(SimulatedTransport::makeTag("techlogic", 71));
+        auto onLoan = SimulatedTransport::makeTag("techlogic", 72);
+        onLoan.afi = AfiSecurityOff;
+        sim->addTag(onLoan);
+        auto earlier = SimulatedTransport::makeTag("techlogic", 73); // given ISO's values before
+        earlier.afi = 0xC2;
+        sim->addTag(earlier);
+        auto itg16 = SimulatedTransport::makeTag("itg16", 74);
+        itg16.afi = AfiSecurityOff;
+        sim->addTag(itg16);
+        QSignalSpy pad(&station, &Station::padChanged);
+        QSignalSpy set(&station, &Station::securitySet);
+        station.start();
+        station.pollOnce();
+        const auto padItem = [&](int index) {
+            const QString uid = hex(sim->tags()[index].uid, {});
+            for (const QVariant &entry : pad.last().first().toList())
+                if (entry.toMap().value("uid").toString() == uid)
+                    return entry.toMap();
+            return QVariantMap();
+        };
+        QCOMPARE(padItem(0).value("format").toString(), QString("techlogic"));
+        QCOMPARE(padItem(0).value("afi").toString(), QString("01"));
+        QCOMPARE(padItem(0).value("secured").toBool(), true);
+        QCOMPARE(padItem(1).value("afi").toString(), QString("00"));
+        QCOMPARE(padItem(1).value("secured").toBool(), false);
+        QCOMPARE(padItem(2).value("secured").toBool(), false);
+
+        auto answer = [&] { return set.last().first().toMap(); };
+        const QString first = padItem(0).value("itemId").toString();
+        station.setSecurity(1, first, false); // checked out
+        QCOMPARE(answer().value("outcome").toString(), QString("unsecured"));
+        QCOMPARE(answer().value("message").toString(), QString("AFI 00."));
+        QCOMPARE(sim->tags()[0].afi, AfiSecurityOff);
+        QCOMPARE(padItem(0).value("secured").toBool(), false);
+        station.setSecurity(2, first, true); // checked in
+        QCOMPARE(answer().value("outcome").toString(), QString("secured"));
+        QCOMPARE(sim->tags()[0].afi, AfiSecurityOn);
+        station.setSecurity(3, padItem(1).value("itemId").toString(), false);
+        QCOMPARE(answer().value("message").toString(), QString("It was already off (AFI 00)."));
+        station.setSecurity(4, padItem(2).value("itemId").toString(), true);
+        QCOMPARE(sim->tags()[2].afi, AfiSecurityOn); // back to Tech Logic's own
+        QCOMPARE(padItem(3).value("format").toString(), QString("itg16"));
+        QCOMPARE(padItem(3).value("secured").toBool(), false);
+        station.setSecurity(5, padItem(3).value("itemId").toString(), true);
+        QCOMPARE(sim->tags()[3].afi, AfiSecurityOn);
+        station.setSecurity(6, padItem(3).value("itemId").toString(), false);
+        QCOMPARE(sim->tags()[3].afi, AfiSecurityOff);
+
+        // Rewritten as ISO 28560-2, each keeps its security in ISO's values.
+        station.configure(simulatorSettings({{"task", "circulate"}, {"circRetag", true}}));
+        for (int i = 0; i < 4; ++i)
+            station.pollOnce();
+        QCOMPARE(padItem(1).value("format").toString(), QString("iso"));
+        QCOMPARE(padItem(1).value("afi").toString(), QString("C2"));
+        QCOMPARE(padItem(1).value("secured").toBool(), false);
+        QCOMPARE(padItem(0).value("afi").toString(), QString("07"));
+        QCOMPARE(padItem(3).value("afi").toString(), QString("C2"));
+        station.setSecurity(7, first, false);
+        QCOMPARE(sim->tags()[0].afi, quint8(0xC2));
     }
 
     void staffCircRewritesOlderTags() {
@@ -2573,18 +2693,23 @@ private slots:
         inventory::Item item;
         item.barcode = "39999000000017";
         inventory::Rules rules;
-        QVERIFY(inventory::securityProblem(item, 0x07, rules).isEmpty());
-        QVERIFY(inventory::securityProblem(item, -1, rules).isEmpty());
-        QVERIFY(inventory::securityProblem(item, 0xC2, rules).contains("AFI C2"));
-        QVERIFY(!inventory::securityProblem(item, 0xDA, rules).isEmpty()); // 3M: checked out
-        QVERIFY(inventory::securityProblem(item, 0x9E, rules).isEmpty());
+        QVERIFY(inventory::securityProblem(item, 0x07, Format::Iso28560, rules).isEmpty());
+        QVERIFY(inventory::securityProblem(item, -1, Format::Iso28560, rules).isEmpty());
+        QVERIFY(inventory::securityProblem(item, 0xC2, Format::Iso28560, rules).contains("AFI C2"));
+        QVERIFY(!inventory::securityProblem(item, 0xDA, Format::Iso28560, rules).isEmpty()); // 3M: checked out
+        QVERIFY(inventory::securityProblem(item, 0x9E, Format::Iso28560, rules).isEmpty());
         const inventory::Rules ownLoan = inventory::Rules::fromMap({{"afiLoan", "9e"}});
         QCOMPARE(ownLoan.afiLoan, quint8(0x9E));
-        QVERIFY(!inventory::securityProblem(item, 0x9E, ownLoan).isEmpty());
+        QVERIFY(!inventory::securityProblem(item, 0x9E, Format::Iso28560, ownLoan).isEmpty());
         const inventory::Rules off = inventory::Rules::fromMap({{"problemSecurity", false}});
-        QVERIFY(inventory::securityProblem(item, 0xC2, off).isEmpty());
+        QVERIFY(inventory::securityProblem(item, 0xC2, Format::Iso28560, off).isEmpty());
+        // ITG 16 and Tech Logic: 00 is security off and 01 on; on other tags 00 is no AFI.
+        QVERIFY(inventory::securityProblem(item, 0x00, Format::TechLogic, rules).contains("AFI 00"));
+        QVERIFY(inventory::securityProblem(item, 0x01, Format::TechLogic, rules).isEmpty());
+        QVERIFY(inventory::securityProblem(item, 0x00, Format::Iso28560, rules).isEmpty());
+        QVERIFY(!inventory::securityProblem(item, 0x00, Format::Itg16, rules).isEmpty());
         item.dueDate = "2026-12-30";
-        QVERIFY(inventory::securityProblem(item, 0xC2, rules).isEmpty()); // checked out: on loan is right
+        QVERIFY(inventory::securityProblem(item, 0xC2, Format::Iso28560, rules).isEmpty()); // checked out: on loan is right
 
         QTemporaryDir dir;
         QString shelfItem, secured;
@@ -2628,13 +2753,22 @@ private slots:
                 QCOMPARE(files.filter(QLatin1String(name)).size(), 1);
         }
         // The AFI is kept in the scan log, so the problem survives a restart.
-        Inventory again(dir.path(), true);
-        QCOMPARE(again.problems()->total(), 1);
-        QCOMPARE(again.found()->total(), 1);
-        // Turning the check off moves the item back.
-        again.configure({{"problemSecurity", false}});
-        QCOMPARE(again.problems()->total(), 0);
-        QCOMPARE(again.found()->total(), 2);
+        {
+            Inventory again(dir.path(), true);
+            QCOMPARE(again.problems()->total(), 1);
+            QCOMPARE(again.found()->total(), 1);
+            // A Tech Logic tag's 00 is security off; the format is kept too.
+            again.handleTag({{"outcome", "scanned"}, {"itemId", again.sampleBarcode("shelf")}, {"uid", "E0040100000000D3"},
+                             {"afi", "00"}, {"fromName", "Tech Logic"}, {"time", "2026-12-18T09:02:00"}});
+            QCOMPARE(again.problems()->total(), 2);
+            QVERIFY(again.lastScan().value("status").toString().contains("AFI 00"));
+        }
+        Inventory restarted(dir.path(), true);
+        QCOMPARE(restarted.problems()->total(), 2);
+        // Turning the check off moves the items back.
+        restarted.configure({{"problemSecurity", false}});
+        QCOMPARE(restarted.problems()->total(), 0);
+        QCOMPARE(restarted.found()->total(), 3);
     }
 
     void inventoryUpdatesLastSeen() {
@@ -2759,6 +2893,15 @@ private slots:
         QVERIFY(window);
         QVERIFY(findItem(window->contentItem(), "open-staffcirc"));
         QVERIFY(findItem(window->contentItem(), "category-cataloging"));
+        // A module card lifts up and to the left while the mouse is over it.
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QQuickItem *card = findItem(window->contentItem(), "open-staffcirc");
+        const QPointF resting = card->mapToScene(QPointF(0, 0));
+        QTest::mouseMove(window, card->mapToScene(QPointF(card->width() / 2, card->height() / 2)).toPoint());
+        QTRY_COMPARE(card->property("lift").toReal(), 1.0);
+        QCOMPARE(card->mapToScene(QPointF(0, 0)), resting - QPointF(1.5, 1.5));
+        QTest::mouseMove(window, QPoint(window->width() - 2, window->height() - 2));
+        QTRY_COMPARE(card->property("lift").toReal(), 0.0);
         // Alt+1 to Alt+7 open each module on its home menu, which lists it,
         // whichever menu the start screen shows: Retagger on Wand.
         const QVariantMap modules = window->property("modules").toMap();
@@ -2784,6 +2927,18 @@ private slots:
             QVERIFY2(menus.value(home).toStringList().contains(id), id);
         }
         backend.openPage("home");
+        // F11 goes full screen and back to the window as it was.
+        QObject *fullScreen = nullptr;
+        for (QObject *object : window->findChildren<QObject *>())
+            if (qstrcmp(object->metaObject()->className(), "QQuickShortcut") == 0
+                && object->property("sequence").toString() == QLatin1String("F11"))
+                fullScreen = object;
+        QVERIFY(fullScreen);
+        const QWindow::Visibility before = window->visibility();
+        QMetaObject::invokeMethod(fullScreen, "activated");
+        QCOMPARE(window->visibility(), QWindow::FullScreen);
+        QMetaObject::invokeMethod(fullScreen, "activated");
+        QCOMPARE(window->visibility(), before);
         backend.openPage("retagger");
         QSignalSpy finished(&backend, &Backend::tagFinished);
         backend.simulate("techlogic");

@@ -9,6 +9,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QStyleHints>
 #include <QTimer>
 #include <QUrl>
 
@@ -24,6 +25,9 @@ int main(int argc, char *argv[]) {
     // The app's own controls, drawn like Windows 11's (src/app/style), in the
     // colours of the chosen theme.
     QQuickStyle::setStyle("StacksStyle");
+    // Hovered controls light up and module cards lift, as on Windows, even
+    // where the desktop's Qt theme turns hover effects off (Omarchy's does).
+    QGuiApplication::styleHints()->setUseHoverEffects(true);
 
     // --demo: use the simulated reader this session, whatever is saved.
     Backend backend({}, app.arguments().contains("--demo"));

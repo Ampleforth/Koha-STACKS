@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="blue" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2b88d8"/><stop offset="1" stop-color="#0b4f8a"/></linearGradient>
+    <linearGradient id="teal" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0aa5aa"/><stop offset="1" stop-color="#025f62"/></linearGradient>
+    <linearGradient id="orange" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8692a"/><stop offset="1" stop-color="#9c3f0b"/></linearGradient>
+    <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7a46b8"/><stop offset="1" stop-color="#3f2066"/></linearGradient>
+    <linearGradient id="slate" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6b7b8c"/><stop offset="1" stop-color="#36424f"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf3f"/><stop offset="1" stop-color="#f0a400"/></linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect x="58" y="22" width="140" height="112" rx="10" fill="url(#slate)"/>
+  <rect x="68" y="32" width="120" height="86" rx="5" fill="url(#blue)"/>
+  <rect x="68" y="32" width="120" height="40" rx="5" fill="url(#shine)"/>
+  <rect x="80" y="46" width="22" height="58" rx="3" fill="url(#purple)"/>
+  <rect x="106" y="54" width="62" height="8" rx="4" fill="#fffdf8"/>
+  <rect x="106" y="70" width="44" height="8" rx="4" fill="#fffdf8" fill-opacity="0.75"/>
+  <rect x="106" y="86" width="52" height="8" rx="4" fill="#fffdf8" fill-opacity="0.75"/>
+  <rect x="116" y="134" width="24" height="40" fill="url(#slate)"/>
+  <rect x="46" y="172" width="164" height="30" rx="8" fill="url(#teal)"/>
+  <rect x="46" y="172" width="164" height="14" rx="7" fill="url(#shine)"/>
+  <rect x="84" y="202" width="88" height="30" rx="6" fill="url(#slate)"/>
+
+  <g transform="translate(150 132) scale(0.42)">
+    <path d="M138.2 24.5L158.2 28.5L165.7 57.4L178.8 66.2L208.4 62.0L219.7 79.0L204.6 104.8L207.6 120.2L231.5 138.2L227.5 158.2L198.6 165.7L189.8 178.8L194.0 208.4L177.0 219.7L151.2 204.6L135.8 207.6L117.8 231.5L97.8 227.5L90.3 198.6L77.2 189.8L47.6 194.0L36.3 177.0L51.4 151.2L48.4 135.8L24.5 117.8L28.5 97.8L57.4 90.3L66.2 77.2L62.0 47.6L79.0 36.3L104.8 51.4L120.2 48.4Z" fill="url(#amber)" stroke="#fff" stroke-width="16" stroke-linejoin="round"/>
+    <circle cx="128" cy="128" r="40" fill="#fffdf8"/>
+    <circle cx="128" cy="128" r="22" fill="url(#orange)"/>
+  </g>
+</svg>

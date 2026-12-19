@@ -232,6 +232,25 @@ QString formatName(Format format) {
     return tr("Unknown");
 }
 
+namespace {
+constexpr Format KnownFormats[] = {Format::Iso28560, Format::Danish, Format::ThreeM, Format::PlainText,
+                                   Format::Itg16,    Format::TechLogic, Format::Blank};
+}
+
+Format formatFromName(const QString &name) {
+    for (const Format format : KnownFormats)
+        if (formatName(format) == name)
+            return format;
+    return Format::Unknown;
+}
+
+Format formatFromKey(const QString &key) {
+    for (const Format format : KnownFormats)
+        if (formatKey(format) == key)
+            return format;
+    return Format::Unknown;
+}
+
 QString formatKey(Format format) {
     switch (format) {
     case Format::Iso28560: return QStringLiteral("iso");
@@ -781,7 +800,12 @@ QByteArray encodeIso28560(const QString &itemId, const QString &ownerInstitution
     return out;
 }
 
-bool afiOnLoan(quint8 afi, quint8 settingOnLoan) {
+bool afiOnOff(Format format) { return format == Format::Itg16 || format == Format::TechLogic; }
+
+bool afiOnLoan(quint8 afi, quint8 settingOnLoan, Format format) {
+    // On other tags 00 means no AFI was set, and 01 is no library's value.
+    if (afiOnOff(format) && (afi == AfiSecurityOn || afi == AfiSecurityOff))
+        return afi == AfiSecurityOff;
     static const QList<quint8> known{0x9D, 0xC2, 0x91, 0xDA};
     return afi == settingOnLoan || known.contains(afi);
 }

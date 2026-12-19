@@ -53,15 +53,19 @@ QString ranges(const QList<int> &numbers) {
     return parts.join(QStringLiteral(", "));
 }
 
-QString afiNote(quint8 afi, const StationSettings &settings) {
+QString afiNote(quint8 afi, tags::Format format, const StationSettings &settings) {
     QStringList notes;
-    switch (afi) {
-    case 0x00: notes << tr("no AFI set"); break;
-    case 0x07: notes << tr("ISO 28560: in the library, secured"); break;
-    case 0xC2: notes << tr("ISO 28560: on loan"); break;
-    case 0xD7: notes << tr("3M: secured"); break;
-    case 0xDA: notes << tr("3M: checked out"); break;
-    default: break;
+    if (tags::afiOnOff(format) && (afi == tags::AfiSecurityOn || afi == tags::AfiSecurityOff)) {
+        notes << (afi == tags::AfiSecurityOn ? tr("%1: security on") : tr("%1: security off")).arg(tags::formatName(format));
+    } else {
+        switch (afi) {
+        case 0x00: notes << tr("no AFI set"); break;
+        case 0x07: notes << tr("ISO 28560: in the library, secured"); break;
+        case 0xC2: notes << tr("ISO 28560: on loan"); break;
+        case 0xD7: notes << tr("3M: secured"); break;
+        case 0xDA: notes << tr("3M: checked out"); break;
+        default: break;
+        }
     }
     if (afi == settings.afiSecured && afi != 0x07)
         notes << tr("your setting for items in the library");
@@ -345,7 +349,7 @@ QVariantMap describe(const Dump &dump, const StationSettings &settings) {
     }
     tagRows << row(tr("DSFID"), hexByte(dsfid), dsfidNote(dsfid));
     if (dump.info)
-        tagRows << row(tr("AFI"), hexByte(dump.info->afi), afiNote(dump.info->afi, settings));
+        tagRows << row(tr("AFI"), hexByte(dump.info->afi), afiNote(dump.info->afi, reading.format, settings));
     else
         tagRows << row(tr("AFI"), tr("unknown"), dump.infoProblem);
     const int blocks = int(dump.locked.size());

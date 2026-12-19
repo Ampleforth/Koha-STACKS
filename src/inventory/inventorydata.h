@@ -1,5 +1,7 @@
 #pragma once
 
+#include "tagformats.h"
+
 #include <QCoreApplication>
 #include <QJsonObject>
 #include <QList>
@@ -112,8 +114,9 @@ struct Rules {
 // Why an item found on the shelf needs attention; empty when it doesn't.
 QStringList problems(const Item &item, const Scope &scope, const Rules &rules);
 // The tag's security disagreeing with Koha; empty when it agrees, when the
-// rule is off, or when the AFI wasn't read (afi < 0).
-QString securityProblem(const Item &item, int afi, const Rules &rules);
+// rule is off, or when the AFI wasn't read (afi < 0). The tag's format says
+// what its AFI means (on ITG 16 and Tech Logic tags 00 is security off).
+QString securityProblem(const Item &item, int afi, tags::Format format, const Rules &rules);
 // Whether Koha says the item should be on these shelves: in the call number
 // range, at this library, not checked out, lost, withdrawn or on order.
 bool expectedOnShelf(const Item &item, const Scope &scope);

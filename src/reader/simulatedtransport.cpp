@@ -42,14 +42,17 @@ SimulatedTransport::Tag SimulatedTransport::makeTag(const QString &kind, int ser
     tag.afi = 0x9E;
     if (kind == u"itg16" || kind == u"locked") {
         memory = tags::encodeItg16(barcode, serial % 2 ? 0x10 : 0x00);
+        tag.afi = tags::AfiSecurityOn;
     } else if (kind == u"techlogic") {
         memory = tags::encodeTechLogic(barcode, false, true);
+        tag.afi = tags::AfiSecurityOn;
     } else if (kind == u"sli" || kind == u"sli-locked") {
         memory = tags::encodeTechLogic(barcode, false, false);
-        tag.afi = 0x01;
+        tag.afi = tags::AfiSecurityOn;
         tag.icodeSli = true;
     } else if (kind == u"techlogic7") {
         memory = tags::encodeTechLogic(barcode, true, false);
+        tag.afi = tags::AfiSecurityOn;
     } else if (kind == u"iso") {
         memory = tags::encodeIso28560(barcode, {});
         tag.dsfid = tags::IsoDsfid;

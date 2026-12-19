@@ -296,10 +296,10 @@ QVariantMap Rules::defaults() {
             {"problemTemporaryLocation", rules.temporaryLocation}, {"problemSecurity", rules.security}};
 }
 
-QString securityProblem(const Item &item, int afi, const Rules &rules) {
+QString securityProblem(const Item &item, int afi, tags::Format format, const Rules &rules) {
     if (!rules.security || afi < 0 || afi > 0xff || !item.dueDate.isEmpty())
         return {};
-    if (!tags::afiOnLoan(quint8(afi), rules.afiLoan))
+    if (!tags::afiOnLoan(quint8(afi), rules.afiLoan, format))
         return {};
     const QString hex = QStringLiteral("%1").arg(afi, 2, 16, QChar(u'0')).toUpper();
     return tr("Security is off: the tag says on loan (AFI %1) but Koha says it isn't checked out, so the gates won't alarm")

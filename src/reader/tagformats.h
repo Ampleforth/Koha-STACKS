@@ -14,6 +14,9 @@ namespace tags {
 enum class Format { Unknown, Blank, Iso28560, Itg16, TechLogic, Danish, ThreeM, PlainText };
 QString formatName(Format format);
 QString formatKey(Format format);
+// The format a formatName() or formatKey() stands for; Unknown for other text.
+Format formatFromName(const QString &name);
+Format formatFromKey(const QString &key);
 
 // What a library barcode looks like, used to accept a decoded item ID and to
 // pick between Tech Logic layouts that decode the same bytes differently.
@@ -146,10 +149,16 @@ bool validIsil(const QString &isil);
 
 constexpr quint8 IsoDsfid = 0x06;
 
+// ITG 16 and Tech Logic tags keep their security in the AFI as 01 (on) and
+// 00 (off), the formats with that pair.
+constexpr quint8 AfiSecurityOn = 0x01;
+constexpr quint8 AfiSecurityOff = 0x00;
+bool afiOnOff(Format format);
+
 // AFI values that mean "on loan" (security off): the library's own setting,
-// ISO 28560's C2, 3M's DA and the legacy 9D and 91. Anything else counts as
-// secured.
-bool afiOnLoan(quint8 afi, quint8 settingOnLoan);
+// ISO 28560's C2, 3M's DA and the legacy 9D and 91, and on ITG 16 and Tech
+// Logic tags 00. Anything else counts as secured.
+bool afiOnLoan(quint8 afi, quint8 settingOnLoan, Format format);
 
 // ISO/IEC 15962 compaction schemes, exposed for the tests.
 namespace compaction {

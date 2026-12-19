@@ -223,8 +223,15 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
     connect(m_station, &Station::padChanged, this, [this](const QVariantList &items) {
         if (m_page == u"staffcirc")
             m_staffCirc->setPad(items);
+        else if (m_page == u"selfcheck")
+            m_selfCheck->setPad(items);
     });
-    connect(m_station, &Station::securitySet, this, [this](const QVariantMap &result) { m_staffCirc->securitySet(result); });
+    connect(m_station, &Station::securitySet, this, [this](const QVariantMap &result) {
+        if (m_page == u"selfcheck")
+            m_selfCheck->securitySet(result);
+        else
+            m_staffCirc->securitySet(result);
+    });
     connect(m_station, &Station::connectionTested, this,
             [this](bool, const QString &summary, const QString &report) {
         m_testResult = summary;
@@ -257,6 +264,16 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
         // so does one Koha didn't check out.
         if (m_settings.value("sounds").toBool())
             playSound(error ? QStringLiteral("error") : QStringLiteral("notice"));
+    });
+    // Self Check: its own settings, SIP2 account and mail server.
+    m_selfCheck = new SelfCheck(m_dataFolder, this);
+    connect(m_selfCheck, &SelfCheck::securityRequested, this, [this](int id, const QString &itemId, bool secure) {
+        QMetaObject::invokeMethod(m_station, "setSecurity", Qt::QueuedConnection, Q_ARG(int, id), Q_ARG(QString, itemId),
+                                  Q_ARG(bool, secure));
+    });
+    connect(m_selfCheck, &SelfCheck::sound, this, [this](const QString &kind) {
+        if (m_settings.value("sounds").toBool())
+            playSound(kind);
     });
     // Spine Labels looks items up with the same Koha settings, and tints its
     // previews with the theme's colours.
@@ -347,10 +364,14 @@ QVariantMap Backend::effectiveSettings() const {
                             : m_page == u"inspector" ? "inspect"
                             : m_page == u"writer"    ? "write"
                             : m_page == u"staffcirc" ? "circulate"
+                            : m_page == u"selfcheck" ? "circulate"
                             : m_page == u"retagger"  ? "retag"
                                                      : "inspect");
     if (m_page == u"writer")
         settings.insert(m_writer->stationSettings());
+    // Self Check never rewrites tags: patrons' items go as they came.
+    if (m_page == u"selfcheck")
+        settings.insert("circRetag", false);
     // The security check needs each tag's AFI; Shelf Order sweeps faster without.
     settings.insert("readAfi", m_page == u"inventory" && m_settings.value("problemSecurity").toBool());
     settings.remove("kohaClientSecret");
@@ -437,10 +458,17 @@ void Backend::configureInventory() {
 
 void Backend::openPage(const QString &page) {
     if (page != u"home" && page != u"retagger" && page != u"inventory" && page != u"shelforder" && page != u"inspector"
-        && page != u"writer" && page != u"staffcirc" && page != u"labels")
+        && page != u"writer" && page != u"staffcirc" && page != u"labels" && page != u"selfcheck"
+        && page != u"kioskstats")
         return;
     if (page == m_page)
         return;
+    // The kiosk opens only once SIP2 and the staff PIN are set up (it says
+    // why in its status otherwise).
+    if (page == u"selfcheck" && !m_selfCheck->start())
+        return;
+    if (m_page == u"selfcheck")
+        m_selfCheck->stop();
     m_page = page;
     emit pageChanged();
     // Koha finds the reader only while Staff Circ is open.
@@ -467,6 +495,11 @@ void Backend::openPage(const QString &page) {
 }
 
 void Backend::startForPage() {
+    // The kiosk always reads: nobody is there to connect the reader.
+    if (m_page == u"selfcheck") {
+        start();
+        return;
+    }
     if (!m_settings.value("autoStart").toBool())
         return;
     if (m_page == u"retagger" || m_page == u"inspector" || m_page == u"writer" || m_page == u"staffcirc"

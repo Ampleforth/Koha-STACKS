@@ -12,7 +12,9 @@ ApplicationWindow {
     minimumWidth: 960
     minimumHeight: 640
     visible: true
-    title: backend.page === "home" ? qsTr("STACKS") : qsTr("%1 · STACKS").arg(win.moduleName(backend.page))
+    title: backend.page === "home" ? qsTr("STACKS")
+         : backend.page === "selfcheck" ? (backend.selfCheck.settings.libraryName || backend.selfCheck.settings.title)
+         : qsTr("%1 · STACKS").arg(win.moduleName(backend.page))
     font.pixelSize: 14
 
     // The theme's colours (Settings → Appearance; Match Windows by default),
@@ -56,7 +58,7 @@ ApplicationWindow {
     palette.toolTipText: colors.text
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, win.lightTheme ? 0.3 : 0.5) }
 
-    // The start screen's four menus, in order, and the modules in each. A
+    // The start screen's five menus, in order, and the modules in each. A
     // module can be in more than one. The ribbon shows the menu it was opened
     // from; Alt+1 to Alt+7 open each module on its own menu, its home.
     readonly property var categories: [
@@ -71,7 +73,10 @@ ApplicationWindow {
          modules: ["retagger", "inventory", "shelforder"]},
         {id: "other", name: qsTr("Other"), icon: "qrc:/icons/other.svg",
          description: qsTr("See everything on a tag, rewrite older tags, and write new ones."),
-         modules: ["inspector", "retagger", "writer"]}
+         modules: ["inspector", "retagger", "writer"]},
+        {id: "selfcheck", name: qsTr("Self Check"), icon: "qrc:/icons/selfcheck.svg",
+         description: qsTr("Turn this computer and its reader into a self-checkout kiosk for patrons, and see what the kiosk has done."),
+         modules: ["selfchecksettings", "selfcheck", "kioskstats"]}
     ]
     readonly property var modules: ({
         retagger: {name: qsTr("Retagger"), icon: "qrc:/retagger.svg", shortcut: "Alt+1", home: "wand",
@@ -87,7 +92,13 @@ ApplicationWindow {
         staffcirc: {name: qsTr("Staff Circ"), icon: "qrc:/staffcirc.svg", shortcut: "Alt+6", home: "circulation",
                     description: qsTr("Check items in and out in Koha with this reader as its RFID pad, through Koha's RFID plugin.")},
         labels: {name: qsTr("Spine Labels"), icon: "qrc:/spinelabels.svg", shortcut: "Alt+7", home: "cataloging",
-                 description: qsTr("Scan barcodes, look the items up in Koha, and print their spine labels from your branches' templates.")}
+                 description: qsTr("Scan barcodes, look the items up in Koha, and print their spine labels from your branches' templates.")},
+        selfchecksettings: {name: qsTr("Self Check Settings"), icon: "qrc:/selfchecksettings.svg", shortcut: "", home: "selfcheck",
+                            description: qsTr("Your library's name and logo, Koha's SIP2 server, receipts, the events feed, the screensaver, report emails and the staff PIN.")},
+        selfcheck: {name: qsTr("Start Kiosk Mode"), icon: "qrc:/selfcheck.svg", shortcut: "", home: "selfcheck",
+                    description: qsTr("Fill the screen with Self Check for patrons. Only the exit keys and the staff PIN leave it.")},
+        kioskstats: {name: qsTr("Kiosk Stats"), icon: "qrc:/kioskstats.svg", shortcut: "", home: "selfcheck",
+                     description: qsTr("Checkouts, renewals, refusals and receipts over any days, by hour, day, week or month; export or email them.")}
     })
     property string category: categories[0].id
     // The module open before the start screen, which the rail offers to go
@@ -116,16 +127,72 @@ ApplicationWindow {
         return modules[id] ? modules[id].name : qsTr("STACKS")
     }
 
+    // Kiosk Mode starts once SIP2 and the staff PIN are set up; until then,
+    // it says what's missing.
+    function startKiosk() {
+        const missing = backend.selfCheck.notReady()
+        if (missing.length > 0) {
+            kioskNotReady.text = missing
+            kioskNotReady.open()
+            return
+        }
+        settingsEditor.close()
+        selfCheckEditor.close()
+        helpDialog.close()
+        backend.openPage("selfcheck")
+    }
+    function openSelfCheckSettings(page) {
+        selfCheckEditor.edit(page || 0)
+    }
+    function closeSelfCheckSettings() {
+        selfCheckEditor.close()
+    }
+
     // Opens a module, from a menu when one is given; otherwise the ribbon
     // stays on its menu if the module is there, or goes to the module's home.
     function openModule(id, fromCategory) {
         if (backend.phase === "writing" || !modules[id])
             return
+        if (id === "selfchecksettings")
+            return openSelfCheckSettings(0)
+        if (id === "selfcheck")
+            return startKiosk()
         if (fromCategory)
             category = fromCategory
         else if (currentCategory.modules.indexOf(id) < 0)
             category = modules[id].home
         backend.openPage(id)
+    }
+
+    // Kiosk Mode: full screen and on top while it runs, then back as it was.
+    property int kioskReturnVisibility: Window.Windowed
+    property bool inKiosk: false
+    function kioskWindow(on) {
+        if (on === inKiosk)
+            return
+        inKiosk = on
+        if (on) {
+            kioskReturnVisibility = win.visibility === Window.FullScreen ? win.windowedVisibility
+                                  : win.visibility === Window.Maximized ? Window.Maximized : Window.Windowed
+            win.flags = win.flags | Qt.WindowStaysOnTopHint
+            win.visibility = Window.FullScreen
+            win.raise()
+            win.requestActivate()
+        } else {
+            win.flags = win.flags & ~Qt.WindowStaysOnTopHint
+            win.visibility = kioskReturnVisibility
+        }
+    }
+
+    // F11: full screen, then back to the window as it was, maximized or not.
+    property int windowedVisibility: Window.Windowed
+    function toggleFullScreen() {
+        if (win.visibility === Window.FullScreen) {
+            win.visibility = win.windowedVisibility
+        } else {
+            win.windowedVisibility = win.visibility === Window.Maximized ? Window.Maximized : Window.Windowed
+            win.visibility = Window.FullScreen
+        }
     }
 
     // What a module is busy with, for its card on the start screen.
@@ -143,6 +210,8 @@ ApplicationWindow {
             return circ.kohaState === "connected" ? qsTr("Koha is using the reader") : ""
         case "labels":
             return labelsPage.queueCount > 0 ? qsTr("%Ln barcode(s) waiting to print", "", labelsPage.queueCount) : ""
+        case "selfcheck":
+            return backend.selfCheck.notReady().length > 0 ? qsTr("Not set up yet") : ""
         }
         return ""
     }
@@ -150,8 +219,9 @@ ApplicationWindow {
     Connections {
         target: backend
         function onPageChanged() {
-            if (backend.page !== "home")
+            if (backend.page !== "home" && backend.page !== "selfcheck")
                 win.lastModule = backend.page
+            win.kioskWindow(backend.page === "selfcheck")
         }
     }
 
@@ -167,6 +237,7 @@ ApplicationWindow {
     readonly property bool onTool: backend.page !== "home"
     property string dismissedUpdate: ""
     readonly property bool dialogOpen: settingsEditor.opened || helpDialog.opened || pullDialog.opened || manualDialog.opened
+                                       || selfCheckEditor.opened
                                        || readerTestDialog.opened || themeEditor.opened
                                        || clearDialog.opened || quitDialog.opened || endDialog.opened || sweepDialog.opened
 
@@ -388,6 +459,11 @@ ApplicationWindow {
 
     property bool quitting: false
     onClosing: function(event) {
+        // The kiosk is left only with the exit keys and the staff PIN.
+        if (backend.page === "selfcheck") {
+            event.accepted = false
+            return
+        }
         if (backend.phase === "writing") {
             event.accepted = false
             quitDialog.open()
@@ -398,6 +474,7 @@ ApplicationWindow {
     }
 
     Shortcut { sequence: "F1"; onActivated: helpDialog.open() }
+    Shortcut { sequence: "F11"; onActivated: win.toggleFullScreen() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: win.close() }
     Shortcut { sequence: "Alt+Left"; enabled: win.onTool && !win.dialogOpen; onActivated: win.goHome() }
     Shortcut { sequence: "Alt+1"; enabled: !win.dialogOpen && backend.phase !== "writing"; onActivated: win.openModule("retagger", win.modules.retagger.home) }
@@ -704,11 +781,36 @@ ApplicationWindow {
         Accessible.role: Accessible.Button
         Accessible.name: text
         Accessible.description: module.description
-        background: Rectangle {
-            radius: 8
-            color: card.down ? win.tableHeaderColor : card.hovered ? Qt.tint(win.surfaceColor, Qt.alpha(win.foregroundColor, 0.02)) : win.surfaceColor
-            border.width: card.visualFocus ? 2 : 1
-            border.color: card.visualFocus ? win.foregroundColor : card.hovered ? win.colors.outline : win.gridColor
+        // Hovered, the card lifts up and to the left and casts a shadow down
+        // and to the right; pressed, it settles most of the way back.
+        property real lift: hovered ? (down ? 0.35 : 1) : 0
+        Behavior on lift { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
+        transform: Translate { x: -1.5 * card.lift; y: -1.5 * card.lift }
+        z: lift > 0 ? 1 : 0
+        background: Item {
+            // A soft shadow from rounded rectangles stacked a pixel apart, so
+            // it needs no shader and draws with any graphics backend.
+            Repeater {
+                model: 6
+                delegate: Rectangle {
+                    required property int index
+                    readonly property real spread: index + 1
+                    x: 2.5 * card.lift - spread
+                    y: 3 * card.lift - spread
+                    width: parent.width + 2 * spread
+                    height: parent.height + 2 * spread
+                    radius: 8 + spread
+                    color: Qt.rgba(0, 0, 0, (win.lightTheme ? 0.035 : 0.09) * card.lift)
+                    visible: card.lift > 0
+                }
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: 8
+                color: card.down ? win.tableHeaderColor : card.hovered ? Qt.tint(win.surfaceColor, Qt.alpha(win.foregroundColor, 0.02)) : win.surfaceColor
+                border.width: card.visualFocus ? 2 : 1
+                border.color: card.visualFocus ? win.foregroundColor : card.hovered ? win.colors.outline : win.gridColor
+            }
         }
         contentItem: ColumnLayout {
             id: cardContent
@@ -930,6 +1032,9 @@ ApplicationWindow {
     RowLayout {
         anchors.fill: parent
         spacing: 0
+        // Under the kiosk, nothing: no click, tap or Tab reaches the window.
+        visible: backend.page !== "selfcheck"
+        enabled: visible
 
         // ---- Start screen rail ----------------------------------------------
         Rectangle {
@@ -1138,7 +1243,8 @@ ApplicationWindow {
                                         objectName: "ribbon-" + modelData
                                         icon.source: win.modules[modelData].icon
                                         text: win.modules[modelData].name
-                                        hint: win.modules[modelData].description + " (" + win.modules[modelData].shortcut + ")"
+                                        hint: win.modules[modelData].description
+                                              + (win.modules[modelData].shortcut ? " (" + win.modules[modelData].shortcut + ")" : "")
                                         checked: backend.page === modelData
                                         enabled: backend.phase !== "writing" || backend.page === modelData
                                         onClicked: win.openModule(modelData)
@@ -1334,6 +1440,31 @@ ApplicationWindow {
                                         onClicked: labelsPage.exportTemplates()
                                     }
                                 }
+                                // Kiosk Stats
+                                RibbonButton {
+                                    objectName: "ribbonExportStats"
+                                    visible: backend.page === "kioskstats"
+                                    icon.source: "qrc:/icons/color/export.svg"
+                                    text: qsTr("Export")
+                                    hint: qsTr("Save the report shown as CSV, for Excel.")
+                                    onClicked: statsPage.exportReport()
+                                }
+                                RibbonButton {
+                                    objectName: "ribbonEmailStats"
+                                    visible: backend.page === "kioskstats"
+                                    enabled: !backend.selfCheck.testing
+                                    icon.source: "qrc:/icons/color/review.svg"
+                                    text: qsTr("Email report")
+                                    hint: qsTr("Email the report shown to the report recipients in Self Check settings.")
+                                    onClicked: statsPage.emailReport()
+                                }
+                                RibbonButton {
+                                    visible: backend.page === "kioskstats"
+                                    icon.source: "qrc:/icons/color/read-again.svg"
+                                    text: qsTr("Refresh")
+                                    hint: qsTr("Read the kiosk's log again.")
+                                    onClicked: statsPage.refresh()
+                                }
                                 // Every module keeps its log files in the data folder.
                                 RibbonButton {
                                     visible: backend.page !== "labels"
@@ -1393,6 +1524,20 @@ ApplicationWindow {
                                 objectName: "ribbonSettings"
                                 title: qsTr("Settings")
                                 RibbonStack {
+                                    RibbonSmallButton {
+                                        objectName: "ribbonSelfCheckSettings"
+                                        visible: backend.page === "kioskstats"
+                                        icon.source: "qrc:/icons/color/settings.svg"
+                                        text: qsTr("Self Check settings")
+                                        onClicked: win.openSelfCheckSettings(0)
+                                    }
+                                    RibbonSmallButton {
+                                        objectName: "ribbonReportSettings"
+                                        visible: backend.page === "kioskstats"
+                                        icon.source: "qrc:/icons/color/review.svg"
+                                        text: qsTr("Report emails")
+                                        onClicked: win.openSelfCheckSettings(5)
+                                    }
                                     RibbonSmallButton {
                                         objectName: "ribbonKohaSettings"
                                         visible: ["inventory", "shelforder", "writer", "staffcirc", "labels"].includes(backend.page)
@@ -1533,7 +1678,8 @@ ApplicationWindow {
                 Layout.margins: win.onTool ? 8 : 0
                 currentIndex: backend.page === "retagger" ? 1 : backend.page === "inventory" ? 2 : backend.page === "inspector" ? 3
                             : backend.page === "shelforder" ? 4 : backend.page === "writer" ? 5
-                            : backend.page === "staffcirc" ? 6 : backend.page === "labels" ? 7 : 0
+                            : backend.page === "staffcirc" ? 6 : backend.page === "labels" ? 7
+                            : backend.page === "kioskstats" ? 8 : 0
 
                 // ---- Start screen: the chosen menu's modules ------------------------
                 Item {
@@ -1575,9 +1721,10 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            // A grid, so the cards in a row are the same height.
+                            // A grid, so the cards in a row are the same height, as
+                            // wide as its cards, from the left.
                             GridLayout {
-                                Layout.fillWidth: true
+                                Layout.fillWidth: false
                                 Layout.leftMargin: 40
                                 Layout.rightMargin: 40
                                 Layout.topMargin: 28
@@ -1594,7 +1741,6 @@ ApplicationWindow {
                                         onClicked: win.openModule(modelData, win.category)
                                     }
                                 }
-                                Item { Layout.fillWidth: true }
                             }
                             Caption {
                                 Layout.fillWidth: true
@@ -4268,6 +4414,12 @@ ApplicationWindow {
                     objectName: "labelsPage"
                     app: win
                 }
+
+                // ---- Kiosk Stats --------------------------------------------------
+                KioskStats {
+                    id: statsPage
+                    app: win
+                }
             }
 
             // ---- Status bar, as at the foot of Word or Excel ----------------------
@@ -4883,6 +5035,83 @@ ApplicationWindow {
         onAccepted: backend.exportTheme(selectedFile)
     }
 
+    // ---- Self Check -------------------------------------------------------------
+    // The kiosk covers the whole window while it runs.
+    Loader {
+        id: kioskLoader
+        objectName: "kioskLoader"
+        anchors.fill: parent
+        z: 1000
+        active: backend.page === "selfcheck"
+        sourceComponent: Kiosk { app: win }
+    }
+
+    // Self Check's settings, from SelfCheckSettings.qml, in a window of their own.
+    SelfCheckSettings {
+        id: selfCheckPages
+        app: win
+    }
+    EditorDialog {
+        id: selfCheckEditor
+        objectName: "selfCheckEditor"
+        title: qsTr("Self Check settings")
+        width: Math.min(win.width - 36, 860)
+        height: Math.min(win.height - 36, 700)
+        function edit(page) {
+            selfCheckTabs.currentIndex = page
+            open()
+        }
+        contentItem: RowLayout {
+            spacing: 14
+            ListView {
+                id: selfCheckTabs
+                objectName: "selfCheckTabs"
+                Layout.preferredWidth: 200
+                Layout.preferredHeight: contentHeight
+                Layout.alignment: Qt.AlignTop
+                model: [qsTr("Kiosk"), qsTr("SIP2"), qsTr("Email"), qsTr("Receipts"), qsTr("Events and screensaver"),
+                        qsTr("Reports")]
+                delegate: NavigationButton {
+                    required property int index
+                    required property string modelData
+                    width: ListView.view.width
+                    text: modelData
+                    checked: selfCheckTabs.currentIndex === index
+                    onClicked: selfCheckTabs.currentIndex = index
+                }
+            }
+            GridDivider {}
+            // Each page is made fresh when it opens, with the saved settings.
+            Loader {
+                objectName: "selfCheckPage"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                active: selfCheckEditor.opened
+                sourceComponent: [selfCheckPages.kioskPage, selfCheckPages.sipPage, selfCheckPages.emailPage,
+                                  selfCheckPages.receiptsPage, selfCheckPages.eventsPage,
+                                  selfCheckPages.reportsPage][selfCheckTabs.currentIndex]
+            }
+        }
+    }
+    Dialog {
+        id: kioskNotReady
+        objectName: "kioskNotReady"
+        property string text
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        title: qsTr("Kiosk Mode isn't ready")
+        width: Math.min(win.width - 36, 480)
+        contentItem: Label { text: kioskNotReady.text; wrapMode: Text.Wrap }
+        footer: DialogButtonBox {
+            Button { text: qsTr("Close"); DialogButtonBox.buttonRole: DialogButtonBox.RejectRole }
+            PrimaryButton {
+                text: qsTr("Self Check settings…")
+                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
+            }
+        }
+        onAccepted: win.openSelfCheckSettings(backend.selfCheck.staffPinSet ? 1 : 0)
+    }
+
     // ---- Settings -----------------------------------------------------------
     EditorDialog {
         id: settingsEditor
@@ -5231,7 +5460,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing. The security check reads each tag's AFI, which takes the reader a moment longer per tag; on-loan values are the one in Settings → ISO output and the common C2, DA, 9D and 91.")
+                            text: qsTr("Items that are checked out, lost, withdrawn, on order or at another library aren't expected on the shelf, so they are never listed as missing. The security check reads each tag's AFI, which takes the reader a moment longer per tag; on-loan values are the one in Settings → ISO output, the common C2, DA, 9D and 91, and 00 on ITG 16 and Tech Logic tags.")
                         }
                         OutlinedCheckBox {
                             id: inventoryTick
@@ -5315,7 +5544,7 @@ ApplicationWindow {
                                 Label { text: qsTr("Header byte values") }
                                 OutlinedTextField { id: itgHeaders; Layout.preferredWidth: 140; Accessible.name: qsTr("ITG 16 header byte values") }
                             }
-                            Caption { Layout.fillWidth: true; text: qsTr("Hexadecimal values allowed in byte 0, separated by commas. The item ID is ASCII in bytes 4 to 19.") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Hexadecimal values allowed in byte 0, separated by commas. The item ID is ASCII in bytes 4 to 19. Its AFI is 01 for security on and 00 for off: Staff Circ keeps that pair on ITG 16 tags it doesn't rewrite, and with \"Keep the tag's current state\" (ISO output) it carries over.") }
                         }
                         SettingsGroup {
                             title: qsTr("Tech Logic Item")
@@ -5344,7 +5573,7 @@ ApplicationWindow {
                                             {text: qsTr("No, plain number"), value: "off"}]
                                 }
                             }
-                            Caption { Layout.fillWidth: true; text: qsTr("Tech Logic stores the barcode as a number in bytes 12 to 19, so leading zeros are restored to the barcode length below.") }
+                            Caption { Layout.fillWidth: true; text: qsTr("Tech Logic stores the barcode as a number in bytes 12 to 19, so leading zeros are restored to the barcode length below. Its AFI is 01 for security on and 00 for off: Staff Circ keeps that pair on Tech Logic tags it doesn't rewrite, and with \"Keep the tag's current state\" (ISO output) it carries over.") }
                         }
                         SettingsGroup {
                             title: qsTr("Barcode rules")
@@ -5427,7 +5656,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("07 and C2 are the ISO 28560 values. Match what your security gates and returns machine expect. \"Keep\" treats the legacy on-loan values 9D, C2, 91 and D7 as on loan.")
+                            text: qsTr("07 and C2 are the ISO 28560 values. Match what your security gates and returns machine expect. \"Keep\" reads the old AFI as its format means it: C2, 3M's DA, the legacy 9D and 91, and 00 on ITG 16 and Tech Logic tags are on loan, and anything else is in the library.")
                         }
                         Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
                         RowLayout {
@@ -6101,14 +6330,14 @@ ApplicationWindow {
         readonly property var groups: [
             {title: qsTr("Getting started"), ids: ["start"]},
             {title: qsTr("Setup"), ids: ["feusb", "wand", "koha"]},
-            {title: qsTr("Modules"), ids: ["staffcirc", "writer", "retagger", "labels", "inspector", "inventory", "shelforder"]},
+            {title: qsTr("Modules"), ids: ["staffcirc", "writer", "retagger", "labels", "inspector", "inventory", "shelforder", "selfcheck"]},
             {title: qsTr("More"), ids: ["shortcuts", "themes"]}
         ]
 
         readonly property var sections: [
             {id: "start", title: qsTr("Getting around"), icon: "qrc:/stacks.svg",
              summary: qsTr("The menus, the ribbon, and where the settings are."),
-             about: [qsTr("The start screen sorts the modules into four menus: Circulation (Staff Circ, Tag Writer, Retagger), Cataloging (Spine Labels, Tag Writer, Inspector), Wand (Retagger, Inventory, Shelf Order) and Other (Inspector, Retagger, Tag Writer). Click a module to open it, or press Alt+1 to Alt+7."),
+             about: [qsTr("The start screen sorts the modules into five menus: Circulation (Staff Circ, Tag Writer, Retagger), Cataloging (Spine Labels, Tag Writer, Inspector), Wand (Retagger, Inventory, Shelf Order), Other (Inspector, Retagger, Tag Writer) and <a href=\"#selfcheck\">Self Check</a> (its settings, Kiosk Mode and Kiosk Stats). Click a module to open it, or press Alt+1 to Alt+7."),
                      qsTr("Inside a module, the menus become tabs along the top with the ribbon underneath, as in Word or Excel. The ribbon has the other modules on the same menu, the module's own commands, the Reader group (Connect or Disconnect, Ctrl+R, and Test) and a button for each setting the module uses, which opens it in its own window. All settings (Ctrl+,) opens them together. Menu (Alt+Left) goes back to the start screen, and every window closes with the X at its top right."),
                      qsTr("Every module except Spine Labels uses the same FEIG reader or wand. The reader connects when a module opens, and is free for other programs while the start screen is showing. Before the first use, see the Setup pages: <a href=\"#feusb\">USB readers and feusb.dll</a>, <a href=\"#wand\">PRH200 wands</a> and <a href=\"#koha\">Setting up Koha</a>.")],
              settings: [{name: qsTr("Reader settings"), text: qsTr("which reader STACKS uses and how it talks to it. See <a href=\"#feusb\">USB readers and feusb.dll</a>.")},
@@ -6160,7 +6389,7 @@ ApplicationWindow {
                      qsTr("On the reader lists the items on the reader with their security and, with an API key, whether Koha really checked each one out or in. Keep Staff Circ open while you work in Koha: Koha only finds the reader while it is.")],
              settings: [{name: qsTr("Rewrite older tags"), text: qsTr("on the page, off by default: rewrites ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as they're read, before Koha sees their barcodes. Rewrites are saved in retag-log.csv.")},
                         {name: qsTr("Koha settings"), text: qsTr("the staff address may use the reader without asking, and the API key lets Staff Circ check Koha's answer.")},
-                        {name: qsTr("ISO output"), text: qsTr("the AFI for items in the library, set at check in, and on loan, set at check out; the owner institution goes on rewritten tags.")},
+                        {name: qsTr("ISO output"), text: qsTr("the AFI for items in the library, set at check in, and on loan, set at check out (3M, ITG 16 and Tech Logic tags keep their own); the owner institution goes on rewritten tags.")},
                         {name: qsTr("Tag formats"), text: qsTr("which older formats Rewrite older tags reads, and the barcode rules.")},
                         {name: qsTr("Forget"), text: qsTr("on the Koha card: ask again before other sites you allowed use the reader.")},
                         {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
@@ -6168,7 +6397,7 @@ ApplicationWindow {
                      qsTr("Set up Koha's API key and install the RFID plugin: see <a href=\"#koha\">Setting up Koha</a>."),
                      qsTr("Close any other RFID staff program. STACKS answers on this computer only, on 127.0.0.1 port 4039, where the plugin looks for MK Solutions' StaffStation."),
                      qsTr("Open Staff Circ, then open Check out or Check in in Koha, or reload it. If Staff Circ asks whether the site may use the reader, Allow it and reload the page. If the browser asks whether the site may use apps or devices on this computer, allow that too.")],
-             more: [{heading: qsTr("Security"), body: qsTr("Checking in sets the AFI for items in the library and checking out the AFI for items on loan; tags that still use 3M's values (D7 and DA) keep them. An item with several tags, such as a case and its disc, changes on all of them. A change that fails shows in red with a sound: that item's security is as it was, so fix it before the item leaves.")},
+             more: [{heading: qsTr("Security"), body: qsTr("Checking in sets the AFI for items in the library and checking out the AFI for items on loan. Tags that still use 3M's values (D7 and DA) keep them, and tags still in ITG 16's or Tech Logic's format get their own: 01 for security on and 00 for off. An item with several tags, such as a case and its disc, changes on all of them. A change that fails shows in red with a sound: that item's security is as it was, so fix it before the item leaves.")},
                     {heading: qsTr("Koha's answer"), body: qsTr("Koha's plugin turns security off before Koha checks an item out, and checks the item out even when its security didn't change. So, a couple of seconds after each change, STACKS asks Koha whether the item really was checked out or in. Checked out and Checked in mean all is well. Not checked out, with a sound, means the item has no security but isn't on loan, for example because Koha refused the checkout: turn its security back on with Manual security toggle. Still checked out means Koha didn't check it in.")},
                     {heading: qsTr("Manual security toggle"), body: qsTr("Opens a window for turning security on or off by hand, without checking anything in or out. While it's open, Koha can't see the reader. Items that were on the reader meanwhile stay hidden from Koha until you lift them off, so closing the window doesn't check them in or out.")}]},
 
@@ -6213,6 +6442,24 @@ ApplicationWindow {
                      qsTr("On Templates, choose a branch and New template: set the size, add the lines, and add the rules for the items it's for. Or Import templates from another computer or Chiroprinter.")],
              more: []},
 
+            {id: "selfcheck", title: qsTr("Self Check"), icon: "qrc:/selfcheck.svg",
+             summary: qsTr("A self-checkout kiosk for patrons, with Koha's SIP2 server, receipts, events and a screensaver."),
+             about: [qsTr("Start Kiosk Mode fills the screen with Self Check for patrons. They sign in with their library card (scanned, or typed on the screen) and their PIN, then check items out on the reader, which turns each one's security off, or with a barcode scanner. My account shows their loans, which they can renew, holds ready to pick up, and fines. When they're done they choose a printed or emailed receipt, or none; a session nobody touches asks if they're still there, then signs them out without a receipt."),
+                     qsTr("While nobody is signed in, the screen lists the library's upcoming events from its RSS feed, with pictures; a tap opens an event in full. After a few idle minutes a screensaver shows the events as a slideshow, or the pictures in a folder."),
+                     qsTr("Kiosk Mode leaves nothing else within reach: no window, menu, key or shortcut works, and on Windows the Start menu, Alt+Tab and Task Manager are blocked, and Ctrl+Alt+Delete offers no Lock, Sign out, Change password or Task Manager. Staff leave with the exit keys (Ctrl+Alt+F2 unless you change them), which only ask for the staff PIN; five wrong PINs lock it for a minute."),
+                     qsTr("Every kiosk logs what it does, item by item but never by patron: no card, name or PIN goes into the log. Kiosk Stats totals it over any days, by hour, day, week or month, as figures, a chart and a table; Export saves the report as CSV for Excel, and Email report sends it to staff.")],
+             settings: [{name: qsTr("Kiosk"), text: qsTr("your library's name and logo for the top of the screen (the logo is shown at a set height, so square and wide logos both fit), the heading and welcome, the kiosk's name for its reports, whether patrons enter a PIN, how long before an idle session ends, the exit keys and the staff PIN.")},
+                        {name: qsTr("SIP2"), text: qsTr("Koha's SIP2 server, port, institution, username, password, location (the branch Koha checks items out at), TLS and checksums. The password is kept in Windows Credential Manager.")},
+                        {name: qsTr("Email"), text: qsTr("the mail server receipts and reports go through: address, security, port, login and the From address. Its password is kept in Windows Credential Manager too.")},
+                        {name: qsTr("Receipts"), text: qsTr("printed receipts and the printer, emailed receipts and their subject, and text for the top and bottom. Receipts show the last four characters of the card, never the patron's name.")},
+                        {name: qsTr("Events and screensaver"), text: qsTr("the events feed's address, which branches to show and how many days ahead, and the screensaver: after how long, the events or a folder of pictures, and how long each slide shows.")},
+                        {name: qsTr("Reports"), text: qsTr("report emails: to whom, daily, weekly or monthly, and at what hour. They're sent while STACKS is open; one missed while it was closed goes when it opens again.")}],
+             setup: [qsTr("In Koha, make a patron for the kiosk with the circulate permission, and add it to Koha's SIP2 configuration as an account with its branch as institution."),
+                     qsTr("In Self Check Settings, set the SIP2 server and test it, then set the staff PIN on the Kiosk page. Kiosk Mode won't start without both."),
+                     qsTr("Optionally, set up the mail server for emailed receipts and reports, and the events feed."),
+                     qsTr("Connect the reader (see <a href=\"#feusb\">USB readers and feusb.dll</a>) and the barcode scanner, then Start Kiosk Mode.")],
+             more: []},
+
             {id: "inspector", title: qsTr("Inspector"), icon: "qrc:/inspector.svg",
              summary: qsTr("See everything on a tag without changing it."),
              about: [qsTr("Inspector reads a tag in full and changes nothing: the chip and its maker, the DSFID and AFI (security) bytes, every block with its lock state, and the fields of its data format with the bytes each one comes from. Each tag is read when it's placed on the reader; Read again (F5) reads them once more."),
@@ -6228,7 +6475,7 @@ ApplicationWindow {
                      qsTr("Missing lists the items not yet scanned, in shelf order; Problems, scanned items whose Koha status needs attention or whose tag says on loan though Koha says they aren't checked out; Not in report, scanned items from somewhere else. Checked-out, lost and withdrawn items aren't expected on the shelf, so they're never missing. Save reports writes the missing items, the problems and every scan as CSV files.")],
              settings: [{name: qsTr("Inventory rules"), text: qsTr("which Koha statuses count as problems (withdrawn, lost, checked out, damaged, not for loan, restricted, at another library, outside the call number range, away from its permanent location), the security check, a tick for each item found, and Last seen updates.")},
                         {name: qsTr("Koha settings"), text: qsTr("the connection the list is pulled with.")},
-                        {name: qsTr("ISO output"), text: qsTr("the on-loan AFI the security check looks for, with C2, DA, 9D and 91.")},
+                        {name: qsTr("ISO output"), text: qsTr("the on-loan AFI the security check looks for, with C2, DA, 9D and 91, and 00 on ITG 16 and Tech Logic tags.")},
                         {name: qsTr("Tag formats"), text: qsTr("the formats and barcode rules tags are read with.")},
                         {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
              setup: [qsTr("Set up the API key: see <a href=\"#koha\">Setting up Koha</a>. Last seen updates also need the edit_items permission."),
@@ -6267,6 +6514,7 @@ ApplicationWindow {
                     [qsTr("Ctrl+1 to Ctrl+9"), qsTr("Simulated tags (simulated reader only)")],
                     [qsTr("Ctrl+0"), qsTr("Take all simulated tags away")],
                     [qsTr("F1"), qsTr("Open Help")],
+                    [qsTr("F11"), qsTr("Full screen, or back to a window")],
                     [qsTr("Ctrl+Q"), qsTr("Quit")]]},
 
             {id: "themes", title: qsTr("Themes"), icon: "qrc:/icons/color/appearance.svg",
