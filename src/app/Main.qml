@@ -56,18 +56,19 @@ ApplicationWindow {
     palette.toolTipText: colors.text
     Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, win.lightTheme ? 0.3 : 0.5) }
 
-    // The start screen's four menus and the modules in each. A module can be
-    // in more than one; the ribbon shows the menu it was opened from.
+    // The start screen's four menus, in order, and the modules in each. A
+    // module can be in more than one; the ribbon shows the menu it was opened
+    // from, or else the first menu that lists it.
     readonly property var categories: [
-        {id: "wand", name: qsTr("Wand"), icon: "qrc:/icons/wand.svg",
-         description: qsTr("Take the wand along the shelves: rewrite older tags, take inventory against Koha, and put the shelves in order."),
-         modules: ["retagger", "inventory", "shelforder"]},
         {id: "circulation", name: qsTr("Circulation"), icon: "qrc:/icons/circulation.svg",
          description: qsTr("Check items in and out of Koha with the reader, put barcodes on new tags, and rewrite older tags as items come back."),
          modules: ["staffcirc", "writer", "retagger"]},
         {id: "cataloging", name: qsTr("Cataloging"), icon: "qrc:/icons/cataloging.svg",
          description: qsTr("Print spine labels from Koha, put barcodes on new tags, and see everything on a tag."),
          modules: ["labels", "writer", "inspector"]},
+        {id: "wand", name: qsTr("Wand"), icon: "qrc:/icons/wand.svg",
+         description: qsTr("Take the wand along the shelves: rewrite older tags, take inventory against Koha, and put the shelves in order."),
+         modules: ["retagger", "inventory", "shelforder"]},
         {id: "other", name: qsTr("Other"), icon: "qrc:/icons/other.svg",
          description: qsTr("See everything on a tag, rewrite older tags, and write new ones."),
          modules: ["inspector", "retagger", "writer"]}
@@ -88,7 +89,7 @@ ApplicationWindow {
         labels: {name: qsTr("Spine Labels"), icon: "qrc:/spinelabels.svg", shortcut: "Alt+7",
                  description: qsTr("Scan barcodes, look the items up in Koha, and print their spine labels from your branches' templates.")}
     })
-    property string category: "wand"
+    property string category: categories[0].id
     // The module open before the start screen, which the rail offers to go
     // back to.
     property string lastModule: ""
@@ -1371,12 +1372,14 @@ ApplicationWindow {
                                         onClicked: settingsEditor.editOne(win.settingsPages.reader)
                                     }
                                     RibbonSmallButton {
+                                        objectName: "ribbonTagFormats"
                                         icon.source: "qrc:/icons/color/formats.svg"
                                         text: qsTr("Tag formats")
                                         hint: qsTr("Which older tag formats STACKS reads.")
                                         onClicked: settingsEditor.editOne(win.settingsPages.formats)
                                     }
                                     RibbonSmallButton {
+                                        objectName: "ribbonSounds"
                                         icon.source: "qrc:/icons/color/sound.svg"
                                         text: qsTr("Sounds")
                                         onClicked: settingsEditor.editOne(win.settingsPages.sound)
@@ -1398,12 +1401,14 @@ ApplicationWindow {
                                         onClicked: settingsEditor.editOne(win.settingsPages.koha)
                                     }
                                     RibbonSmallButton {
+                                        objectName: "ribbonInventoryRules"
                                         visible: backend.page === "inventory" || backend.page === "shelforder"
                                         icon.source: "qrc:/icons/color/inventory-settings.svg"
                                         text: qsTr("Inventory rules")
                                         onClicked: settingsEditor.editOne(win.settingsPages.inventory)
                                     }
                                     RibbonSmallButton {
+                                        objectName: "ribbonIsoOutput"
                                         visible: ["retagger", "writer", "staffcirc"].includes(backend.page)
                                         icon.source: "qrc:/icons/color/iso-output.svg"
                                         text: qsTr("ISO output")
@@ -1418,6 +1423,7 @@ ApplicationWindow {
                                         onClicked: settingsEditor.editOne(win.settingsPages.labelPrint)
                                     }
                                     RibbonSmallButton {
+                                        objectName: "ribbonLookupSettings"
                                         visible: backend.page === "labels"
                                         icon.source: "qrc:/icons/color/lookup-settings.svg"
                                         text: qsTr("Item lookup")
@@ -1425,6 +1431,7 @@ ApplicationWindow {
                                         onClicked: settingsEditor.editOne(win.settingsPages.labelLookup)
                                     }
                                     RibbonSmallButton {
+                                        objectName: "ribbonTitleWords"
                                         visible: backend.page === "labels"
                                         icon.source: "qrc:/icons/color/title-words.svg"
                                         text: qsTr("Title words")
@@ -1432,6 +1439,7 @@ ApplicationWindow {
                                         onClicked: settingsEditor.editOne(win.settingsPages.titleWords)
                                     }
                                     RibbonSmallButton {
+                                        objectName: "ribbonAppearance"
                                         icon.source: "qrc:/icons/color/appearance.svg"
                                         text: qsTr("Appearance")
                                         onClicked: settingsEditor.editOne(win.settingsPages.appearance)
@@ -1456,6 +1464,7 @@ ApplicationWindow {
                                     onClicked: helpDialog.open()
                                 }
                                 RibbonButton {
+                                    objectName: "ribbonAbout"
                                     icon.source: "qrc:/icons/color/about.svg"
                                     text: qsTr("About")
                                     onClicked: settingsEditor.editOne(win.settingsPages.about)
@@ -5464,9 +5473,16 @@ ApplicationWindow {
                         OutlinedCheckBox {
                             id: noticeSound
                             enabled: sounds.checked
-                            text: qsTr("Play a short tone for tags that are already done: already ISO or only read (Retagger), or already holding the barcode (Tag Writer)")
+                            text: qsTr("Play a short tone for tags that are already done")
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            Layout.topMargin: -6
+                            leftPadding: 30
+                            text: qsTr("Already ISO or only read (Retagger), or already holding the barcode (Tag Writer).")
                         }
                         GridLayout {
+                            Layout.fillWidth: true
                             columns: 4
                             columnSpacing: 10
                             rowSpacing: 8
@@ -5642,42 +5658,53 @@ ApplicationWindow {
                     }
                 }
 
+                // About, laid out as Windows' About boxes are: one column, all
+                // of it aligned left, with Close at the bottom right.
                 ColumnLayout {
                     id: aboutPage
                     readonly property var licenseLines: backend.licenseText.trim().split("\n")
                     Layout.fillWidth: true
+                    spacing: 10
                     RowLayout {
-                        Layout.alignment: Qt.AlignHCenter
-                        spacing: 8
+                        Layout.fillWidth: true
+                        spacing: 14
                         Image {
                             objectName: "aboutLogo"
-                            Layout.preferredWidth: 36
-                            Layout.preferredHeight: 36
-                            sourceSize: Qt.size(72, 72)
+                            Layout.alignment: Qt.AlignTop
+                            Layout.preferredWidth: 56
+                            Layout.preferredHeight: 56
+                            sourceSize: Qt.size(112, 112)
                             fillMode: Image.PreserveAspectFit
                             source: "qrc:/stacks.svg"
                         }
-                        Label {
-                            objectName: "aboutAppName"
-                            text: qsTr("STACKS")
-                            font.pixelSize: 24
-                            font.bold: true
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                objectName: "aboutAppName"
+                                text: qsTr("STACKS")
+                                font.pixelSize: 24
+                                font.bold: true
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Staff Toolkit for Automated Circulation, Koha and Shelving")
+                                wrapMode: Text.Wrap
+                            }
+                            Label {
+                                objectName: "aboutVersion"
+                                text: qsTr("Version %1").arg(updates.version)
+                                color: win.secondaryColor
+                            }
                         }
                     }
-                    Label {
-                        Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("Staff Toolkit for Automated Circulation, Koha and Shelving")
-                        color: win.secondaryColor
-                    }
-                    Label {
-                        objectName: "aboutVersion"
-                        Layout.alignment: Qt.AlignHCenter
-                        text: qsTr("Version %1").arg(updates.version)
+                    Caption {
+                        Layout.fillWidth: true
+                        text: qsTr("Library RFID tools for FEIG readers and wands, and spine labels from Koha. Staff Circ lets Koha check items in and out with the reader; Tag Writer writes barcodes to new tags; Retagger rewrites older library tags as ISO 28560-2; Inventory and Shelf Order check shelves against a report from Koha; Inspector shows everything on a tag; and Spine Labels prints spine labels from your branches' templates.")
                     }
                     Rectangle {
                         objectName: "aboutDisclaimer"
                         Layout.fillWidth: true
-                        Layout.topMargin: 4
                         implicitHeight: disclaimerText.implicitHeight + 20
                         radius: 4
                         color: Qt.alpha(win.warningColor, win.colors.light ? 0.10 : 0.12)
@@ -5691,53 +5718,70 @@ ApplicationWindow {
                             text: qsTr("Unofficial and experimental. STACKS is an independent project: it isn't part of the Koha project, and isn't affiliated with, endorsed by or supported by the Koha community, ByWater Solutions, FEIG or MK Solutions, whose names appear only to say what STACKS works with. It comes with no warranty: try it with test items and a test Koha before relying on it.")
                         }
                     }
-                    Caption {
-                        Layout.fillWidth: true
-                        Layout.bottomMargin: 8
-                        horizontalAlignment: Text.AlignHCenter
-                        text: qsTr("Library RFID tools for FEIG readers and wands: Retagger rewrites older library tags as ISO 28560-2, Tag Writer writes barcodes to new tags, Inventory and Shelf Order check shelves against a report from Koha, Inspector shows everything on a tag, and Staff Circ lets Koha check items in and out with the reader.")
-                    }
                     Label {
-                        Layout.fillWidth: true
-                        text: qsTr("STACKS is licensed under the GNU General Public License version 3 (GPLv3).")
-                        wrapMode: Text.Wrap
-                    }
-                    Label {
-                        objectName: "gplLicenseHeading"
-                        Layout.fillWidth: true
-                        text: (aboutPage.licenseLines[0] || "").trim()
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.Wrap
+                        Layout.topMargin: 4
+                        text: qsTr("License")
                         font.bold: true
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: (aboutPage.licenseLines[1] || "").trim()
-                        horizontalAlignment: Text.AlignHCenter
+                        Layout.topMargin: -6
+                        text: qsTr("STACKS is licensed under the GNU General Public License version 3 (GPLv3).")
                         wrapMode: Text.Wrap
                     }
-                    ScrollView {
-                        objectName: "gplLicenseScroll"
+                    // The license as a document: its own title and date are
+                    // centred at the top, as the GPL sets them out.
+                    Rectangle {
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        Layout.preferredHeight: 240
-                        contentWidth: availableWidth
-                        clip: true
-                        TextArea {
-                            objectName: "gplLicenseText"
-                            text: aboutPage.licenseLines.slice(2).join("\n").trim()
-                            topPadding: 10
-                            bottomPadding: 10
-                            leftPadding: 12
-                            rightPadding: 12
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.Wrap
-                            Accessible.name: qsTr("GPLv3 license text")
+                        Layout.preferredHeight: 220
+                        radius: 4
+                        color: win.colors.surface
+                        border.color: win.colors.outline
+                        ScrollView {
+                            objectName: "gplLicenseScroll"
+                            anchors.fill: parent
+                            anchors.margins: 1
+                            contentWidth: availableWidth
+                            clip: true
+                            ColumnLayout {
+                                width: parent.width
+                                spacing: 2
+                                Label {
+                                    objectName: "gplLicenseHeading"
+                                    Layout.fillWidth: true
+                                    Layout.topMargin: 10
+                                    text: (aboutPage.licenseLines[0] || "").trim()
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                    font.bold: true
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: (aboutPage.licenseLines[1] || "").trim()
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.Wrap
+                                }
+                                TextArea {
+                                    objectName: "gplLicenseText"
+                                    Layout.fillWidth: true
+                                    text: aboutPage.licenseLines.slice(2).join("\n").trim()
+                                    topPadding: 10
+                                    bottomPadding: 10
+                                    leftPadding: 12
+                                    rightPadding: 12
+                                    readOnly: true
+                                    selectByMouse: true
+                                    wrapMode: TextEdit.Wrap
+                                    background: null
+                                    Accessible.name: qsTr("GPLv3 license text")
+                                }
+                            }
                         }
                     }
                     RowLayout {
                         Layout.fillWidth: true
+                        spacing: 8
                         Button {
                             objectName: "checkForUpdates"
                             text: qsTr("Check for updates")
@@ -5748,6 +5792,7 @@ ApplicationWindow {
                             objectName: "updateStatus"
                             Layout.fillWidth: true
                             text: updates.status
+                            elide: Text.ElideRight
                         }
                         Button {
                             visible: updates.latestVersion.length > 0
@@ -5757,17 +5802,10 @@ ApplicationWindow {
                     }
                     RowLayout {
                         objectName: "aboutMoreInfo"
-                        Layout.alignment: Qt.AlignHCenter
-                        Layout.topMargin: 8
-                        spacing: 4
-                        Image {
-                            Layout.preferredWidth: 20
-                            Layout.preferredHeight: 20
-                            sourceSize: Qt.size(40, 40)
-                            fillMode: Image.PreserveAspectFit
-                            source: "qrc:/stacks.svg"
-                        }
-                        Label { text: qsTr("More Info:") }
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        spacing: 6
+                        Label { text: qsTr("Project page:") }
                         Button {
                             id: projectLink
                             objectName: "projectLink"
@@ -5775,20 +5813,21 @@ ApplicationWindow {
                             text: "www.github.com/Ampleforth/Koha-STACKS"
                             Accessible.name: qsTr("Open STACKS on GitHub")
                             flat: true
+                            leftPadding: 2
+                            rightPadding: 2
                             onClicked: Qt.openUrlExternally(repository)
                             contentItem: Label {
                                 text: projectLink.text
                                 color: win.selectionColor
                                 font.underline: true
-                                horizontalAlignment: Text.AlignHCenter
                                 verticalAlignment: Text.AlignVCenter
                             }
                         }
-                    }
-                    Button {
-                        Layout.alignment: Qt.AlignRight
-                        text: qsTr("Close")
-                        onClicked: settingsEditor.close()
+                        Item { Layout.fillWidth: true }
+                        Button {
+                            text: qsTr("Close")
+                            onClicked: settingsEditor.close()
+                        }
                     }
                 }
             }
@@ -6021,22 +6060,225 @@ ApplicationWindow {
         }
     }
 
+    // Help: a table of contents, and one page per topic with a back arrow to
+    // it. Each module's page says what it does, lists its settings, and says
+    // how to set it up, linking to the general setup pages where it needs one.
     Dialog {
         id: helpDialog
         objectName: "help"
         title: qsTr("STACKS Help")
-        width: Math.min(740, win.width - 40)
-        height: Math.min(680, win.height - 40)
+        width: Math.min(760, win.width - 40)
+        height: Math.min(700, win.height - 40)
         focus: true
         anchors.centerIn: Overlay.overlay
         modal: true
         standardButtons: Dialog.Close
 
+        // The topic showing, by id; empty for the table of contents.
+        property string topic: ""
+        readonly property var current: sections.find(entry => entry.id === topic) || null
+        onAboutToShow: show("")
+
+        function show(id) {
+            topic = sections.some(entry => entry.id === id) ? id : ""
+            helpScroll.ScrollBar.vertical.position = 0
+        }
+        // Links in the text name a topic as "#id".
+        function follow(link) {
+            show(link.replace(/^#/, ""))
+        }
+
+        readonly property var groups: [
+            {title: qsTr("Getting started"), ids: ["start"]},
+            {title: qsTr("Setup"), ids: ["feusb", "wand", "koha"]},
+            {title: qsTr("Modules"), ids: ["staffcirc", "writer", "retagger", "labels", "inspector", "inventory", "shelforder"]},
+            {title: qsTr("More"), ids: ["shortcuts", "themes"]}
+        ]
+
+        readonly property var sections: [
+            {id: "start", title: qsTr("Getting around"), icon: "qrc:/stacks.svg",
+             summary: qsTr("The menus, the ribbon, and where the settings are."),
+             about: [qsTr("The start screen sorts the modules into four menus: Circulation (Staff Circ, Tag Writer, Retagger), Cataloging (Spine Labels, Tag Writer, Inspector), Wand (Retagger, Inventory, Shelf Order) and Other (Inspector, Retagger, Tag Writer). Click a module to open it, or press Alt+1 to Alt+7."),
+                     qsTr("Inside a module, the menus become tabs along the top with the ribbon underneath, as in Word or Excel. The ribbon has the other modules on the same menu, the module's own commands, the Reader group (Connect or Disconnect, Ctrl+R, and Test) and a button for each setting the module uses, which opens it in its own window. All settings (Ctrl+,) opens them together. Menu (Alt+Left) goes back to the start screen, and every window closes with the X at its top right."),
+                     qsTr("Every module except Spine Labels uses the same FEIG reader or wand. The reader connects when a module opens, and is free for other programs while the start screen is showing. Before the first use, see the Setup pages: <a href=\"#feusb\">USB readers and feusb.dll</a>, <a href=\"#wand\">PRH200 wands</a> and <a href=\"#koha\">Setting up Koha</a>.")],
+             settings: [{name: qsTr("Reader settings"), text: qsTr("which reader STACKS uses and how it talks to it. See <a href=\"#feusb\">USB readers and feusb.dll</a>.")},
+                        {name: qsTr("Sounds"), text: qsTr("sounds on or off, the short tone for tags that are already done, and your own sounds for converted and problem tags.")},
+                        {name: qsTr("Appearance"), text: qsTr("the theme. See <a href=\"#themes\">Themes</a>.")}],
+             setup: [], more: []},
+
+            {id: "feusb", title: qsTr("USB readers and feusb.dll"), icon: "qrc:/icons/color/reader-settings.svg",
+             summary: qsTr("FEIG's USB driver and feusb.dll, for readers such as the ID MR103."),
+             about: [qsTr("USB readers such as the ID MR103 and ID ISC.MR102 talk to STACKS through FEIG's USB driver and its feusb.dll. The DLL is FEIG's file: it doesn't come with STACKS, so each computer needs a copy next to STACKS.exe.")],
+             settings: [{name: qsTr("Reader"), text: qsTr("FEIG USB reader, FEIG network reader (a PRH200 wand, over Wi-Fi or LAN) or the simulated reader, which needs no hardware.")},
+                        {name: qsTr("Bus address"), text: qsTr("FF reaches a single reader at any address.")},
+                        {name: qsTr("Poll interval"), text: qsTr("how often STACKS checks for new tags, in milliseconds.")},
+                        {name: qsTr("Block byte order"), text: qsTr("reversed, the FEIG default, unless your reader is set up otherwise.")},
+                        {name: qsTr("Start reading when a tool opens"), text: qsTr("connects as soon as a module that uses the reader opens.")},
+                        {name: qsTr("Log reader communication"), text: qsTr("saves every frame sent to and received from the reader in reader-communication.log, for working out a problem.")}],
+             setup: [qsTr("Install FEIG's USB driver for HF readers (setup_feigidusb, version 3.26 or later)."),
+                     qsTr("From the driver package, copy the 64-bit feusb.dll (version 6 or later) into the STACKS folder, next to STACKS.exe."),
+                     qsTr("Plug in the reader, and close other programs that use it, such as the returns machine software, QuickConnect or ISOStart: only one program can open a reader at a time."),
+                     qsTr("In Reader settings, choose FEIG USB reader and save. Then open a module and press Test on the ribbon: it shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to STACKS.exe.")],
+             more: []},
+
+            {id: "wand", title: qsTr("PRH200 wands"), icon: "qrc:/icons/color/connect.svg",
+             summary: qsTr("FEIG's ID ISC.PRH200 wand, over Wi-Fi or LAN."),
+             about: [qsTr("FEIG's ID ISC.PRH200 wand connects over Wi-Fi or a network cable. It needs no driver or DLL, but it has to be in ISO Host Mode so STACKS can give it commands.")],
+             settings: [{name: qsTr("Reader"), text: qsTr("FEIG network reader, in Reader settings.")},
+                        {name: qsTr("IP address and Port"), text: qsTr("the wand's address, and its port: usually 10001.")}],
+             setup: [qsTr("Put the wand in ISO Host Mode with FEIG's ISOStart. In Scan, Buffered Read or Notification mode it collects tags on its own and refuses STACKS's commands; the Reader panel says so."),
+                     qsTr("Find its IP address, for example with FEIG's Reader Discovery Tool, and make sure no other software is connected to it: a wand takes one connection at a time."),
+                     qsTr("In Reader settings, choose FEIG network reader, enter the address and port, save, and press Test on the ribbon.")],
+             more: [{heading: qsTr("Using the wand"), body: qsTr("For Retagger, hold the wand on the tag until the chime: writing takes a moment longer than reading. If it slips off part way, put it back on the same tag and Retagger finishes the conversion. For Inventory and Shelf Order, sweep it along the shelf: each tag is read once, and repeats are ignored.")}]},
+
+            {id: "koha", title: qsTr("Setting up Koha"), icon: "qrc:/icons/color/koha-settings.svg",
+             summary: qsTr("The API key every module shares, and the RFID plugin for Staff Circ."),
+             about: [qsTr("Inventory, Shelf Order and Spine Labels need Koha; Tag Writer and Staff Circ can use it. They all share one connection, Koha settings: the staff interface's address and an API key. STACKS only reads from Koha, unless you turn on Last seen updates in Inventory rules.")],
+             settings: [{name: qsTr("Koha staff address"), text: qsTr("the address of Koha's staff interface, such as https://koha-staff.example.org.")},
+                        {name: qsTr("Client ID and Client secret"), text: qsTr("the API key. On Windows the secret is encrypted for the current Windows user.")}],
+             setup: [qsTr("In Koha, turn on the system preference RESTOAuth2ClientCredentials."),
+                     qsTr("Choose a staff user for STACKS with the catalogue permission. For Last seen updates in Inventory, it also needs edit_items."),
+                     qsTr("On that user's page, choose More → Manage API keys and create a key."),
+                     qsTr("In STACKS, open Koha settings, enter the staff address, the client ID and the secret, and press Save and test."),
+                     qsTr("For Staff Circ, also install ByWater Solutions' RFID plugin (koha-plugin-rfid) in Koha under Administration → Plugins, and enable it.")],
+             more: []},
+
+            {id: "staffcirc", title: qsTr("Staff Circ"), icon: "qrc:/staffcirc.svg",
+             summary: qsTr("The reader as Koha's RFID pad for checking items in and out."),
+             about: [qsTr("Staff Circ makes the reader the RFID pad of Koha's staff interface, through ByWater Solutions' Koha RFID plugin. You check items in and out in Koha as usual: Koha reads the barcodes of the items on the reader, and STACKS turns each item's security (AFI) off when Koha checks it out and on when Koha checks it in."),
+                     qsTr("On the reader lists the items on the reader with their security and, with an API key, whether Koha really checked each one out or in. Keep Staff Circ open while you work in Koha: Koha only finds the reader while it is.")],
+             settings: [{name: qsTr("Rewrite older tags"), text: qsTr("on the page, off by default: rewrites ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as they're read, before Koha sees their barcodes. Rewrites are saved in retag-log.csv.")},
+                        {name: qsTr("Koha settings"), text: qsTr("the staff address may use the reader without asking, and the API key lets Staff Circ check Koha's answer.")},
+                        {name: qsTr("ISO output"), text: qsTr("the AFI for items in the library, set at check in, and on loan, set at check out; the owner institution goes on rewritten tags.")},
+                        {name: qsTr("Tag formats"), text: qsTr("which older formats Rewrite older tags reads, and the barcode rules.")},
+                        {name: qsTr("Forget"), text: qsTr("on the Koha card: ask again before other sites you allowed use the reader.")},
+                        {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
+             setup: [qsTr("Connect the reader: see <a href=\"#feusb\">USB readers and feusb.dll</a>."),
+                     qsTr("Set up Koha's API key and install the RFID plugin: see <a href=\"#koha\">Setting up Koha</a>."),
+                     qsTr("Close any other RFID staff program. STACKS answers on this computer only, on 127.0.0.1 port 4039, where the plugin looks for MK Solutions' StaffStation."),
+                     qsTr("Open Staff Circ, then open Check out or Check in in Koha, or reload it. If Staff Circ asks whether the site may use the reader, Allow it and reload the page. If the browser asks whether the site may use apps or devices on this computer, allow that too.")],
+             more: [{heading: qsTr("Security"), body: qsTr("Checking in sets the AFI for items in the library and checking out the AFI for items on loan; tags that still use 3M's values (D7 and DA) keep them. An item with several tags, such as a case and its disc, changes on all of them. A change that fails shows in red with a sound: that item's security is as it was, so fix it before the item leaves.")},
+                    {heading: qsTr("Koha's answer"), body: qsTr("Koha's plugin turns security off before Koha checks an item out, and checks the item out even when its security didn't change. So, a couple of seconds after each change, STACKS asks Koha whether the item really was checked out or in. Checked out and Checked in mean all is well. Not checked out, with a sound, means the item has no security but isn't on loan, for example because Koha refused the checkout: turn its security back on with Manual security toggle. Still checked out means Koha didn't check it in.")},
+                    {heading: qsTr("Manual security toggle"), body: qsTr("Opens a window for turning security on or off by hand, without checking anything in or out. While it's open, Koha can't see the reader. Items that were on the reader meanwhile stay hidden from Koha until you lift them off, so closing the window doesn't check them in or out.")}]},
+
+            {id: "writer", title: qsTr("Tag Writer"), icon: "qrc:/writer.svg",
+             summary: qsTr("Put barcodes on new tags."),
+             about: [qsTr("Tag Writer puts barcodes on new tags. Scan or type an item's barcode (Ctrl+B goes to the box; a USB barcode scanner works), then place the item's tag on the reader. The barcode is written in ISO 28560-2 format, read back to check it, and listed with a chime. Every tag written is saved in tag-writer-log.csv."),
+                     qsTr("A blank tag is written straight away. A tag that already holds data is left alone and shown, with Overwrite to replace it. Tag Writer only writes while a single tag is on the reader, so a barcode can't land on the wrong item in a stack.")],
+             settings: [{name: qsTr("Look up in Koha"), text: qsTr("on the ribbon, or Look up items in Koha on the page, off by default: shows each barcode's title and call number before its tag is written, and warns when Koha doesn't know it or has it as withdrawn, lost or checked out. The tag is written either way.")},
+                        {name: qsTr("Tag formats"), text: qsTr("the barcode rules (length, prefix and check digit) a barcode must pass.")},
+                        {name: qsTr("ISO output"), text: qsTr("the owner institution written with each barcode, and its security (AFI).")},
+                        {name: qsTr("Koha settings"), text: qsTr("the connection the lookup uses.")},
+                        {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module; the short tone plays for a tag that already holds the barcode.")}],
+             setup: [qsTr("Connect the reader: see <a href=\"#feusb\">USB readers and feusb.dll</a>."),
+                     qsTr("For the Koha lookup, set up the API key: see <a href=\"#koha\">Setting up Koha</a>.")],
+             more: []},
+
+            {id: "retagger", title: qsTr("Retagger"), icon: "qrc:/retagger.svg",
+             summary: qsTr("Rewrite older library tags as ISO 28560-2."),
+             about: [qsTr("Retagger rewrites older library tags (ITG 16, Tech Logic, 3M alphanumeric, the Danish data model and plain text) as ISO 28560-2. Place one item on the reader, or hold the wand on its tag, and wait for the chime: Retagger reads the tag, writes the same item ID in ISO format, reads it back to check it, and lists the result. Already ISO plays a short tone; problems buzz and say what went wrong. Every result is saved in retag-log.csv."),
+                     qsTr("Each tag is listed once: reading it again does nothing until you clear the list, except after a failure, which is tried again. If an item is lifted while it's being written, put it back and Retagger finishes the conversion.")],
+             settings: [{name: qsTr("Write tags"), text: qsTr("on the ribbon, or Write ISO data to tags on the page: when it's off, Retagger only reads, and shows the ID it would write.")},
+                        {name: qsTr("Tag formats"), text: qsTr("each older format on or off, ITG 16's header bytes, the Tech Logic layout, and the barcode rules (length, prefix and check digit) an ID must pass to be written.")},
+                        {name: qsTr("ISO output"), text: qsTr("the owner institution (ISIL), the security after conversion (in the library, on loan, or as the tag was) and the AFI values for each.")},
+                        {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
+             setup: [qsTr("Connect the reader: see <a href=\"#feusb\">USB readers and feusb.dll</a> or <a href=\"#wand\">PRH200 wands</a>."),
+                     qsTr("Check that the barcode rules in Tag formats fit your barcodes, and that the AFI values in ISO output are what your security gates and returns machine expect."),
+                     qsTr("Try a few known items with Write tags off, and check that the IDs match their barcodes. Then turn it on.")],
+             more: []},
+
+            {id: "labels", title: qsTr("Spine Labels"), icon: "qrc:/spinelabels.svg",
+             summary: qsTr("Print spine labels from Koha with your branches' templates."),
+             about: [qsTr("Spine Labels (which was Chiroprinter) prints spine labels. Scan a batch of barcodes (Ctrl+L goes to the box): each is looked up in Koha and offered its branch's matching templates. Review labels shows each label at its real proportions for last edits, and Print (Ctrl+P) sends the batch to the printer, one label per page. It doesn't use the reader."),
+                     qsTr("Templates belong to branches. A template lays out the label line by line from fixed text and Koha fields, each with its own font, size and capitalisation, and its rules decide which items it's offered for. Import and Export templates share them with other computers, and with Chiroprinter.")],
+             settings: [{name: qsTr("Print settings"), text: qsTr("the measurement units, the label size new templates start from, the preferred printer, whether the Windows print dialog opens, and whether the printer's margins are used.")},
+                        {name: qsTr("Item lookup"), text: qsTr("Koha's REST API with the Koha settings, or SIP2: server, port, institution code, username, password, TLS and checksums.")},
+                        {name: qsTr("Title words"), text: qsTr("the words First word of title skips, such as a, an and the.")},
+                        {name: qsTr("Auto-Query"), text: qsTr("on the Scan page: looks each barcode up as it's added.")},
+                        {name: qsTr("Branches and Templates"), text: qsTr("on the page: each branch's code, and its templates' size, lines and matching rules.")}],
+             setup: [qsTr("Set up the API key, with the catalogue permission: see <a href=\"#koha\">Setting up Koha</a>. Or choose SIP2 in Item lookup."),
+                     qsTr("In Print settings, choose the printer and the label size."),
+                     qsTr("On Branches, add each branch by the exact library code Koha gives as an item's home library."),
+                     qsTr("On Templates, choose a branch and New template: set the size, add the lines, and add the rules for the items it's for. Or Import templates from another computer or Chiroprinter.")],
+             more: []},
+
+            {id: "inspector", title: qsTr("Inspector"), icon: "qrc:/inspector.svg",
+             summary: qsTr("See everything on a tag without changing it."),
+             about: [qsTr("Inspector reads a tag in full and changes nothing: the chip and its maker, the DSFID and AFI (security) bytes, every block with its lock state, and the fields of its data format with the bytes each one comes from. Each tag is read when it's placed on the reader; Read again (F5) reads them once more."),
+                     qsTr("Copy puts a tag's details on the clipboard as text, and Save all (Ctrl+E) writes every tag read this session to a text file: the easiest way to share a tag from a system STACKS doesn't know yet.")],
+             settings: [{name: qsTr("Tag formats"), text: qsTr("the formats and barcode rules it decodes with, the same as Retagger's.")},
+                        {name: qsTr("Reader settings"), text: qsTr("as for every module.")}],
+             setup: [qsTr("Connect the reader: see <a href=\"#feusb\">USB readers and feusb.dll</a> or <a href=\"#wand\">PRH200 wands</a>.")],
+             more: []},
+
+            {id: "inventory", title: qsTr("Inventory"), icon: "qrc:/inventory.svg",
+             summary: qsTr("Check the shelves against a list from Koha."),
+             about: [qsTr("New inventory (Ctrl+N) pulls a list of items from Koha once: a library, one or more shelving locations, and optionally a collection, an item type and a call number range. Then every scan is checked against it without asking Koha again. Items on the list tick, problem items buzz, and items that aren't in the report play a single tone. Scans are saved as they happen, so you can close STACKS and carry on later."),
+                     qsTr("Missing lists the items not yet scanned, in shelf order; Problems, scanned items whose Koha status needs attention or whose tag says on loan though Koha says they aren't checked out; Not in report, scanned items from somewhere else. Checked-out, lost and withdrawn items aren't expected on the shelf, so they're never missing. Save reports writes the missing items, the problems and every scan as CSV files.")],
+             settings: [{name: qsTr("Inventory rules"), text: qsTr("which Koha statuses count as problems (withdrawn, lost, checked out, damaged, not for loan, restricted, at another library, outside the call number range, away from its permanent location), the security check, a tick for each item found, and Last seen updates.")},
+                        {name: qsTr("Koha settings"), text: qsTr("the connection the list is pulled with.")},
+                        {name: qsTr("ISO output"), text: qsTr("the on-loan AFI the security check looks for, with C2, DA, 9D and 91.")},
+                        {name: qsTr("Tag formats"), text: qsTr("the formats and barcode rules tags are read with.")},
+                        {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
+             setup: [qsTr("Set up the API key: see <a href=\"#koha\">Setting up Koha</a>. Last seen updates also need the edit_items permission."),
+                     qsTr("Connect the reader or wand: see <a href=\"#wand\">PRH200 wands</a> or <a href=\"#feusb\">USB readers and feusb.dll</a>."),
+                     qsTr("Check Inventory rules, then use New inventory and Pull report. Large reports take a few minutes.")],
+             more: [{heading: qsTr("Last seen in Koha"), body: qsTr("Inventory rules can update each scanned item's Last seen date in Koha, the one change STACKS ever makes there. Items are updated one at a time while you carry on scanning. Koha's API erases an item's extra 952 subfields when it changes the item, so items with any are skipped, and the scanned report says why. If updates stop, Try again carries on.")}]},
+
+            {id: "shelforder", title: qsTr("Shelf Order"), icon: "qrc:/shelforder.svg",
+             summary: qsTr("Find items out of call number order."),
+             about: [qsTr("Shelf Order checks that items stand in call number order. New report pulls the call numbers of the shelves you're checking, with the same choices as an inventory, and keeps its own report. Then sweep the wand along the shelves: items in order tick, and an item out of place buzzes and says where it belongs. Nothing is written to the tags or to Koha."),
+                     qsTr("Tags read in the same moment are taken in either order, and items with the same call number are in order whichever way round they stand. Start a New sweep for each run of shelves you scan in one go.")],
+             settings: [{name: qsTr("Sweeping left to right or right to left"), text: qsTr("on the page: right to left when call numbers go down the way you sweep.")},
+                        {name: qsTr("Koha settings"), text: qsTr("the connection the report is pulled with.")},
+                        {name: qsTr("Tag formats"), text: qsTr("the formats and barcode rules tags are read with.")},
+                        {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
+             setup: [qsTr("Set up the API key: see <a href=\"#koha\">Setting up Koha</a>."),
+                     qsTr("Connect the wand: see <a href=\"#wand\">PRH200 wands</a>."),
+                     qsTr("Use New report and Pull report for the shelves you're checking.")],
+             more: []},
+
+            {id: "shortcuts", title: qsTr("Keyboard shortcuts"), icon: "qrc:/icons/color/help.svg",
+             summary: qsTr("Keys for the modules and their commands."),
+             about: [], settings: [], setup: [], more: [],
+             keys: [[qsTr("Alt+1 to Alt+7"), qsTr("Open Retagger, Inventory, Shelf Order, Inspector, Tag Writer, Staff Circ or Spine Labels")],
+                    [qsTr("Alt+Left"), qsTr("Back to the start screen; in Help, back to the contents")],
+                    [qsTr("Ctrl+R"), qsTr("Connect to the reader or disconnect")],
+                    [qsTr("Ctrl+N"), qsTr("New inventory or shelf report")],
+                    [qsTr("Ctrl+B"), qsTr("Type a barcode (Inventory, Shelf Order, Tag Writer)")],
+                    [qsTr("Ctrl+F"), qsTr("Filter the lists (Inventory, Shelf Order)")],
+                    [qsTr("Ctrl+E"), qsTr("Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)")],
+                    [qsTr("F5"), qsTr("Read the tags on the reader again (Inspector)")],
+                    [qsTr("Ctrl+L"), qsTr("Go to the barcode box (Spine Labels)")],
+                    [qsTr("Ctrl+P"), qsTr("Print the reviewed labels (Spine Labels)")],
+                    [qsTr("Ctrl+,"), qsTr("Open all the settings")],
+                    [qsTr("Ctrl+PgUp, Ctrl+PgDn"), qsTr("Previous or next settings page")],
+                    [qsTr("Ctrl+1 to Ctrl+9"), qsTr("Simulated tags (simulated reader only)")],
+                    [qsTr("Ctrl+0"), qsTr("Take all simulated tags away")],
+                    [qsTr("F1"), qsTr("Open Help")],
+                    [qsTr("Ctrl+Q"), qsTr("Quit")]]},
+
+            {id: "themes", title: qsTr("Themes"), icon: "qrc:/icons/color/appearance.svg",
+             summary: qsTr("Choose the colours, or make your own theme."),
+             about: [qsTr("Appearance chooses the colours. Match Windows, the default, follows Windows' light or dark mode, and there are a dozen other themes. STACKS darkens or lightens text and accents a little where they'd be hard to read.")],
+             settings: [{name: qsTr("Theme"), text: qsTr("click one to use it.")},
+                        {name: qsTr("Create custom theme"), text: qsTr("pick every colour yourself, starting from any theme; the window shows it as you go.")},
+                        {name: qsTr("Import theme and Export theme"), text: qsTr("copy a custom theme between computers.")}],
+             setup: [],
+             more: [{heading: qsTr("theme.xml"), body: qsTr("A custom theme is saved as theme.xml in the STACKS data folder. To use it on another computer, export it and import it there, or copy theme.xml into that computer's data folder.")}]}
+        ]
+
+        Shortcut {
+            sequences: ["Alt+Left", "Backspace"]
+            enabled: helpDialog.opened && helpDialog.topic !== ""
+            onActivated: helpDialog.show("")
+        }
+
         contentItem: ScrollView {
             id: helpScroll
             leftPadding: 14
             rightPadding: 18
-            topPadding: 8
+            topPadding: 4
             bottomPadding: 8
             ScrollBar.vertical.policy: ScrollBar.AlwaysOn
             contentWidth: availableWidth
@@ -6044,61 +6286,194 @@ ApplicationWindow {
 
             ColumnLayout {
                 width: helpScroll.availableWidth
-                spacing: 12
+                spacing: 0
 
-                Repeater {
-                    model: [
-                        {heading: qsTr("STACKS"), title: true, body: qsTr("The start screen sorts the modules into four menus. Wand: Retagger rewrites old library tags as ISO 28560-2, Inventory checks shelves against a list from Koha, and Shelf Order finds items out of call number order. Circulation: Staff Circ lets Koha check items in and out with the reader, beside Tag Writer and Retagger. Cataloging: Spine Labels prints spine labels from Koha, beside Tag Writer and Inspector. Other: Inspector shows everything on a tag without changing it, beside Retagger and Tag Writer.")},
-                        {heading: qsTr("The ribbon"), body: qsTr("A module's commands are on the ribbon across the top, as in Word or Excel. The tabs switch between the four menus, and Menu (Alt+Left) goes back to the start screen. The Reader group connects to the reader and disconnects from it (Ctrl+R), and Test checks the connection. The Settings group opens each setting in its own window; All settings (Ctrl+,) opens them all. Every module but Spine Labels uses the same FEIG reader or wand. The reader connects when a module opens, and is free for other programs while the start screen is showing.")},
-                        {heading: qsTr("Themes"), body: qsTr("Settings → Appearance chooses the colours. Match Windows follows Windows' light or dark mode. Create custom theme picks every colour yourself, starting from any theme, and shows it on the window as you go. It's saved as theme.xml in the STACKS data folder: export it and import it on another computer, or copy theme.xml into that computer's data folder.")},
-                        {heading: qsTr("Connect the reader"), body: qsTr("USB readers (ID MR103, ID ISC.MR102 or similar): install FEIG's USB driver for HF readers and copy the 64-bit feusb.dll from the driver package into the STACKS folder, next to STACKS.exe. Close other programs that use the reader, such as the returns machine software or ISOStart, because only one program can open it. Settings → Reader → Test connection shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to STACKS.exe.")},
-                        {heading: qsTr("Using a PRH200 wand"), body: qsTr("FEIG ID ISC.PRH200 wands connect over Wi-Fi. Put the wand in ISO Host Mode with FEIG's ISOStart, note its IP address (FEIG's Reader Discovery Tool finds it), and make sure no other software is connected to it. In Settings → Reader choose FEIG network reader, enter the address and port (usually 10001), save, and use Test connection.")},
-                        {heading: qsTr("Retagger"), title: true, body: qsTr("Retagger reads ITG 16, Tech Logic, 3M alphanumeric, Danish data model (ISO 28560-3) and plain text tags; Settings → Tag formats turns each one on or off and sets the barcode rules: length, an optional prefix and the check digit. Retagger only writes item IDs that pass them. Settings → ISO output sets the owner institution (ISIL) and the AFI security values. Try it read-only first: turn off Write ISO data to tags and check that the decoded IDs match the barcodes.")},
-                        {heading: qsTr("Convert tags"), body: qsTr("Place one item on the reader (or hold the wand still on its tag) and wait for the chime. Retagger reads the tag, writes the item ID in ISO 28560-2 format with DSFID 06 and the chosen AFI, reads it back to check it, and lists the result. Tags that are already ISO play a short tone; problems play a low buzz and say what went wrong. Each tag is listed once: reading it again does nothing until you clear the list, except after a failure, which is tried again. If an item is lifted while it is being written, put it back: Retagger finishes the conversion while it is still open. Every result is saved in retag-log.csv in the data folder.")},
-                        {heading: qsTr("Inventory"), title: true, body: qsTr("Inventory and Shelf Order need a Koha API key once: Settings → Koha takes the staff interface's address and the key's client ID and secret. Create the key in Koha for a staff user with the catalogue permission. STACKS only reads from Koha, unless you turn on Last seen updates.")},
-                        {heading: qsTr("Start an inventory"), body: qsTr("New inventory asks what you're checking: the library, one or more shelving locations, and optionally a collection, an item type and a call number range. STACKS pulls those items from Koha once, with their status, and from then on checks every scan against that list without asking Koha again. Large reports take a few minutes to pull.")},
-                        {heading: qsTr("Scan the shelves"), body: qsTr("Hold the wand over each item. Items on the list tick; problem items buzz so you can pull them; items that aren't in the report play a single tone. A barcode can also be typed or scanned into the barcode box (Ctrl+B). STACKS saves every scan as it happens, so you can close it and carry on later.")},
-                        {heading: qsTr("The lists"), body: qsTr("Missing: items Koha says should be on these shelves that haven't been scanned, in shelf order. Problems: scanned items whose Koha status needs attention, such as withdrawn, lost, checked out or damaged (Settings → Inventory chooses which), items whose tag says on loan (security off) though Koha says they aren't checked out, and tags with no readable item ID. Not in report: scanned items that aren't in this report, such as items from another location or library. Found: everything else you scanned. Checked-out, lost and withdrawn items aren't expected on the shelf, so they are never listed as missing.")},
-                        {heading: qsTr("Reports"), body: qsTr("Save reports (also offered when you end an inventory) saves three CSV files into a folder: the missing items, the problem items, and every scan with its result, oldest first. Their names start with the date, library and location. Export saves just the list you're looking at. Filters don't affect either.")},
-                        {heading: qsTr("Last seen in Koha"), body: qsTr("Settings → Inventory can update each scanned item's Last seen date in Koha, the one change STACKS ever makes there. Items are updated one at a time while you carry on scanning, and the inventory shows how many are done. The API key's staff user needs the edit_items permission. Koha's API erases an item's extra 952 subfields when it changes the item, so items with any are skipped, and the scanned report says why. If updates stop (no permission, no network), Try again carries on; scans made meanwhile wait their turn.")},
-                        {heading: qsTr("Shelf Order"), title: true, body: qsTr("Shelf Order checks that items stand in call number order. It has its own report: New shelf report pulls the call numbers of the shelves you're checking, with the same choices as an inventory. Then sweep the wand along the shelves, one tag after the next. Items in order tick; an item out of place buzzes and says where it belongs, between the call numbers around it. Nothing is written to the tags or to Koha.")},
-                        {heading: qsTr("Sweeping"), body: qsTr("Tags the wand reads together, in the same moment, are taken to be in either order, so a quick sweep is fine. An item far ahead of its neighbours only shows as out of place once the next item along is read, so the card may point back at it. Items with the same call number are in order whichever way round they stand. Choose Sweeping right to left if call numbers go down the way you sweep. Start a New sweep for each run of shelves you scan in one go: going back to an earlier shelf without one makes everything after it look out of place.")},
-                        {heading: qsTr("Inspector"), title: true, body: qsTr("Inspector reads a tag in full and changes nothing: the chip and its maker, the DSFID and AFI (security) bytes, every block with its lock state, and the fields of its data format with the bytes each one comes from. Each tag is read when it's placed on the reader; Read again (F5) reads the tags on the reader once more.")},
-                        {heading: qsTr("Share what's on a tag"), body: qsTr("Copy puts the selected tag's details on the clipboard as text; Save all (Ctrl+E) writes every tag read this session to a text file. Clear starts a new list. A tag in a format STACKS doesn't know shows any readable text it holds and its raw bytes, which is enough to work out the layout.")},
-                        {heading: qsTr("Tag Writer"), title: true, body: qsTr("Tag Writer puts barcodes on new tags. Scan or type an item's barcode (Ctrl+B goes to the box; a USB barcode scanner works), then place the item's tag on the reader. The barcode is written in ISO 28560-2 format with DSFID 06 and the AFI for items in the library, read back to check it, and listed with a chime. Each barcode goes on one tag: the next tag waits for the next barcode. Barcodes must pass the barcode rules in Settings → Tag formats. Every result is saved in tag-writer-log.csv in the data folder.")},
-                        {heading: qsTr("Tags that already hold data"), body: qsTr("A blank tag is written straight away. A tag that already holds data (another barcode, or an older format) is left alone: the card shows what it holds, and Overwrite writes the new barcode over it. Tag Writer only writes when a single tag is on the reader, so a barcode can't land on the wrong item in a stack.")},
-                        {heading: qsTr("Koha lookup"), body: qsTr("Turn on Look up items in Koha to see each barcode's title and call number before its tag is written, and a warning when Koha doesn't know the barcode. It's off by default, because many libraries tag items before they're catalogued; the tag is written either way. It uses the Koha connection in Settings → Koha.")},
-                        {heading: qsTr("Staff Circ"), title: true, body: qsTr("Staff Circ makes the reader the RFID pad of Koha's staff interface, through ByWater Solutions' Koha RFID plugin. You check items in and out in Koha as usual: Koha reads the barcodes of the items on the reader, and STACKS turns each item's security (AFI) off when Koha checks it out and on when Koha checks it in. On the reader lists the items on the reader with their security and, when Settings → Koha has an API key, whether Koha checked each one out or in. Keep Staff Circ open while you work in Koha; Koha only finds the reader while it is, and only reads it while Koha's page is showing.")},
-                        {heading: qsTr("Setting it up"), body: qsTr("Koha needs ByWater's RFID plugin (koha-plugin-rfid), installed in Administration → Plugins. Open Staff Circ, then open Check out or Check in in Koha, or reload it. The first time, Staff Circ asks whether the Koha site may use the reader: Allow it, then reload the page in Koha. The Koha staff address in Settings → Koha is allowed without asking. The browser may also ask whether the site may use apps or devices on this computer: allow that too. STACKS answers on this computer only (127.0.0.1, port 4039, where the plugin looks for MK Solutions' StaffStation), so close any other RFID staff program first.")},
-                        {heading: qsTr("Security"), body: qsTr("Checking in sets the AFI for items in the library and checking out the AFI for items on loan (Settings → ISO output); tags that still use 3M's values (D7 and DA) keep them. An item with several tags, such as a case and its disc, changes on all of them. A change that fails shows in red with a sound: that item's security is as it was, so fix it before the item leaves.")},
-                        {heading: qsTr("Koha's answer"), body: qsTr("Koha's plugin turns security off before Koha checks an item out, and checks the item out even when its security didn't change. So, a couple of seconds after each change, STACKS asks Koha's API (the key in Settings → Koha) whether the item really was checked out or in. Checked out and Checked in mean all is well. Not checked out, with a sound, means the item has no security but isn't on loan, for example because Koha refused the checkout: turn its security back on with Manual security toggle. Still checked out means Koha didn't check it in. Koha is asked again for half a minute while the item is on the reader, in case a checkout waits for you to confirm it. Without an API key, the list shows only what Koha asked for.")},
-                        {heading: qsTr("Manual security toggle"), body: qsTr("Manual security toggle opens a window for turning security on or off by hand, without checking anything in or out. While it's open, Koha can't see the reader: put the items on the reader, then use Turn on, Turn off, All on or All off. Items that were on the reader while the window was open stay hidden from Koha until you lift them off, so closing the window doesn't check them in or out.")},
-                        {heading: qsTr("Rewriting older tags"), body: qsTr("With Rewrite older tags on (it's off until you turn it on), Staff Circ rewrites ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as it reads them, before Koha sees their barcodes, the way Retagger does. Their security stays as it was until Koha changes it. A tag that can't be rewritten still circulates with its old data and is listed in orange. Rewrites are saved in retag-log.csv.")},
-                        {heading: qsTr("Spine Labels"), title: true, body: qsTr("Spine Labels (which was Chiroprinter) prints spine labels. It looks each barcode up in Koha with the Koha settings the other modules use, or over SIP2 (Item lookup on the ribbon). Templates belong to branches: name each branch for its Koha home library code, so each item finds its branch's templates.")},
-                        {heading: qsTr("Build a template"), body: qsTr("On Templates, choose a branch and New template. Set the label's size, then add lines of fixed text or Koha fields such as the call number, author cutter, series volume or Accelerated Reader level, each with its own font, size and capitalization. Same line as above puts a line beside the one above it; Trim keeps part of a field; a prefix or suffix adds text. Rules on item type, shelving location or collection code decide which items a template is offered for. The preview shows each line in its own colour.")},
-                        {heading: qsTr("Scan, review and print"), body: qsTr("Scan or type each barcode on Scan (Ctrl+L goes to the box). With Auto-Query on, each one is looked up as it's added. Choose a template for every item, then Review labels to check and edit the text; edits only change this batch. Print (Ctrl+P) sends the labels to the printer in Print settings. New batch starts again. Import and Export templates share branches and templates with other computers, and with Chiroprinter.")},
-                        {heading: qsTr("Keyboard shortcuts"), title: true, body: qsTr("Alt+1 to Alt+7   Open Retagger, Inventory, Shelf Order, Inspector, Tag Writer, Staff Circ or Spine Labels\nAlt+Left   Back to the start screen\nCtrl+R   Connect to the reader or disconnect\nCtrl+L   Go to the barcode box (Spine Labels)\nCtrl+P   Print the reviewed labels (Spine Labels)\nCtrl+N   New inventory or shelf report\nCtrl+B   Type a barcode (Inventory, Shelf Order, Tag Writer)\nCtrl+F   Filter the lists (Inventory, Shelf Order)\nCtrl+E   Export the list you're looking at (Inventory, Shelf Order) or save all tags (Inspector)\nF5   Read the tags on the reader again (Inspector)\nCtrl+,   Open Settings\nCtrl+PgUp, Ctrl+PgDn   Previous or next Settings page\nCtrl+1 to Ctrl+9   Simulated tags (simulated reader only)\nCtrl+0   Take all simulated tags away\nCtrl+Q   Quit\nF1   Open Help")}
-                    ]
-                    delegate: ColumnLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        Layout.topMargin: modelData.title ? 8 : 0
-                        Label {
+                // ---- Table of contents ----
+                ColumnLayout {
+                    objectName: "helpContents"
+                    visible: helpDialog.topic === ""
+                    Layout.fillWidth: true
+                    spacing: 4
+                    Repeater {
+                        model: helpDialog.groups
+                        delegate: ColumnLayout {
+                            id: group
+                            required property var modelData
+                            required property int index
                             Layout.fillWidth: true
-                            text: modelData.heading
-                            font.bold: true
-                            font.pixelSize: modelData.title ? 18 : win.font.pixelSize
-                            wrapMode: Text.Wrap
+                            Layout.topMargin: index > 0 ? 12 : 0
+                            spacing: 2
+                            Label {
+                                text: group.modelData.title
+                                font.bold: true
+                                color: win.secondaryColor
+                                Layout.bottomMargin: 2
+                            }
+                            Repeater {
+                                model: group.modelData.ids
+                                delegate: AbstractButton {
+                                    id: helpEntry
+                                    required property string modelData
+                                    readonly property var section: helpDialog.sections.find(item => item.id === modelData)
+                                    objectName: "help-" + modelData
+                                    Layout.fillWidth: true
+                                    implicitHeight: entryRow.implicitHeight + 12
+                                    padding: 6
+                                    Accessible.role: Accessible.Link
+                                    Accessible.name: section.title
+                                    onClicked: helpDialog.show(modelData)
+                                    background: Rectangle {
+                                        radius: 4
+                                        color: helpEntry.down ? Qt.alpha(win.colors.text, 0.08)
+                                             : helpEntry.hovered || helpEntry.visualFocus ? Qt.alpha(win.colors.text, 0.05) : "transparent"
+                                    }
+                                    contentItem: RowLayout {
+                                        id: entryRow
+                                        spacing: 12
+                                        Image {
+                                            Layout.preferredWidth: 28
+                                            Layout.preferredHeight: 28
+                                            sourceSize: Qt.size(56, 56)
+                                            fillMode: Image.PreserveAspectFit
+                                            source: helpEntry.section.icon
+                                        }
+                                        ColumnLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 0
+                                            Label {
+                                                text: helpEntry.section.title
+                                                color: win.selectionColor
+                                                font.weight: Font.DemiBold
+                                            }
+                                            Label {
+                                                Layout.fillWidth: true
+                                                text: helpEntry.section.summary
+                                                color: win.secondaryColor
+                                                wrapMode: Text.Wrap
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ---- One topic ----
+                ColumnLayout {
+                    id: topicPage
+                    objectName: "helpTopic"
+                    visible: helpDialog.current !== null
+                    Layout.fillWidth: true
+                    spacing: 8
+                    readonly property var section: helpDialog.current || ({about: [], settings: [], setup: [], more: []})
+
+                    Button {
+                        objectName: "helpBack"
+                        flat: true
+                        leftPadding: 6
+                        icon.source: "qrc:/icons/back.svg"
+                        icon.color: win.selectionColor
+                        text: qsTr("Contents")
+                        Accessible.name: qsTr("Back to the contents")
+                        onClicked: helpDialog.show("")
+                    }
+                    RowLayout {
+                        spacing: 10
+                        Layout.bottomMargin: 2
+                        Image {
+                            Layout.preferredWidth: 32
+                            Layout.preferredHeight: 32
+                            sourceSize: Qt.size(64, 64)
+                            fillMode: Image.PreserveAspectFit
+                            source: topicPage.section.icon || ""
                         }
                         Label {
+                            objectName: "helpTopicTitle"
+                            text: topicPage.section.title || ""
+                            font.pixelSize: 20
+                            font.weight: Font.DemiBold
+                        }
+                    }
+                    Repeater {
+                        model: topicPage.section.about
+                        delegate: HelpText { required property string modelData; text: modelData }
+                    }
+
+                    HelpHeading { text: qsTr("Settings"); visible: topicPage.section.settings.length > 0 }
+                    Repeater {
+                        model: topicPage.section.settings
+                        delegate: HelpText {
+                            required property var modelData
+                            leftPadding: 14
+                            text: "•  <b>" + modelData.name + "</b>: " + modelData.text
+                        }
+                    }
+
+                    HelpHeading { text: qsTr("Setting up"); visible: topicPage.section.setup.length > 0 }
+                    Repeater {
+                        model: topicPage.section.setup
+                        delegate: HelpText {
+                            required property string modelData
+                            required property int index
+                            leftPadding: 14
+                            text: (index + 1) + ".  " + modelData
+                        }
+                    }
+
+                    Repeater {
+                        model: topicPage.section.more
+                        delegate: ColumnLayout {
+                            id: moreBlock
+                            required property var modelData
                             Layout.fillWidth: true
-                            text: modelData.body
-                            wrapMode: Text.Wrap
-                            color: win.secondaryColor
+                            spacing: 8
+                            HelpHeading { text: moreBlock.modelData.heading }
+                            HelpText { text: moreBlock.modelData.body }
+                        }
+                    }
+
+                    GridLayout {
+                        objectName: "helpKeys"
+                        visible: (topicPage.section.keys || []).length > 0
+                        Layout.fillWidth: true
+                        columns: 2
+                        columnSpacing: 18
+                        rowSpacing: 6
+                        Repeater {
+                            model: (topicPage.section.keys || []).reduce((all, row) => all.concat(row), [])
+                            delegate: Label {
+                                required property string modelData
+                                required property int index
+                                Layout.fillWidth: index % 2 === 1
+                                text: modelData
+                                font.weight: index % 2 === 0 ? Font.DemiBold : Font.Normal
+                                wrapMode: Text.Wrap
+                            }
                         }
                     }
                 }
             }
         }
+    }
+
+    // Help's text: links ("#topic") open that topic.
+    component HelpText: Label {
+        Layout.fillWidth: true
+        wrapMode: Text.Wrap
+        textFormat: Text.StyledText
+        linkColor: win.selectionColor
+        color: win.colors.text
+        onLinkActivated: link => helpDialog.follow(link)
+        HoverHandler {
+            enabled: parent.hoveredLink.length > 0
+            cursorShape: Qt.PointingHandCursor
+        }
+    }
+    component HelpHeading: Label {
+        Layout.fillWidth: true
+        Layout.topMargin: 8
+        font.bold: true
+        font.pixelSize: 15
     }
 }

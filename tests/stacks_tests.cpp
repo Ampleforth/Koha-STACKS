@@ -3,12 +3,14 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -2602,7 +2604,7 @@ private slots:
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
-        QVERIFY(findItem(window->contentItem(), "open-inventory"));
+        QVERIFY(findItem(window->contentItem(), "open-staffcirc"));
         QVERIFY(findItem(window->contentItem(), "category-cataloging"));
         backend.openPage("retagger");
         QSignalSpy finished(&backend, &Backend::tagFinished);
@@ -2640,6 +2642,74 @@ private slots:
         QVERIFY(!findItem(window->contentItem(), "settingsTabs")->isVisible());
         QMetaObject::invokeMethod(settings, "close");
         QTRY_VERIFY(!settings->property("opened").toBool());
+
+        // Pages on their own fit their popup: a long line that doesn't wrap
+        // once pushed Save and Close past the edge, out of sight.
+        struct FittedPage {
+            int index;
+            const char *save;
+        };
+        for (const FittedPage &fitted : {FittedPage{8, "saveSound"}, FittedPage{7, "saveSkippedTitleWords"}}) {
+            QMetaObject::invokeMethod(settings, "editOne", Q_ARG(QVariant, fitted.index));
+            QTRY_VERIFY(settings->property("opened").toBool());
+            auto *page = qvariant_cast<QQuickItem *>(settings->property("currentPage"));
+            QVERIFY(page);
+            QTRY_VERIFY(findItem(page, fitted.save) && findItem(page, fitted.save)->isVisible());
+            auto *save = findItem(page, fitted.save);
+            const QPointF corner = save->mapToItem(page, QPointF(save->width(), save->height()));
+            QVERIFY2(corner.x() <= page->width() + 0.5, fitted.save);
+            QVERIFY2(corner.y() <= page->height() + 0.5, fitted.save);
+            QMetaObject::invokeMethod(settings, "close");
+            QTRY_VERIFY(!settings->property("opened").toBool());
+        }
+
+        // Every popup has an X at the top right, which closes it as Cancel does.
+        QMetaObject::invokeMethod(settings, "editOne", Q_ARG(QVariant, 8));
+        QTRY_VERIFY(settings->property("opened").toBool());
+        auto *dialogHeader = qvariant_cast<QQuickItem *>(settings->property("header"));
+        QVERIFY(dialogHeader && dialogHeader->isVisible());
+        auto *closeX = findItem(dialogHeader, "dialogCloseButton");
+        QVERIFY(closeX && closeX->isVisible());
+        QSignalSpy rejected(settings, SIGNAL(rejected()));
+        QMetaObject::invokeMethod(closeX, "clicked");
+        QTRY_VERIFY(!settings->property("opened").toBool());
+        QCOMPARE(rejected.count(), 1);
+
+        // Help opens at its contents; a topic has a back arrow to them, and the
+        // links in it go to other topics, all of which exist.
+        auto *help = window->findChild<QObject *>("help");
+        QVERIFY(help);
+        QMetaObject::invokeMethod(help, "open");
+        QTRY_VERIFY(help->property("opened").toBool());
+        QVERIFY(findItem(window->contentItem(), "helpContents")->isVisible());
+        QMetaObject::invokeMethod(findItem(window->contentItem(), "help-staffcirc"), "clicked");
+        QTRY_VERIFY(findItem(window->contentItem(), "helpTopic")->isVisible());
+        QVERIFY(!findItem(window->contentItem(), "helpContents")->isVisible());
+        QCOMPARE(findItem(window->contentItem(), "helpTopicTitle")->property("text").toString(), QString("Staff Circ"));
+        QMetaObject::invokeMethod(help, "follow", Q_ARG(QVariant, QString("#koha")));
+        QCOMPARE(findItem(window->contentItem(), "helpTopicTitle")->property("text").toString(), QString("Setting up Koha"));
+        QMetaObject::invokeMethod(findItem(window->contentItem(), "helpBack"), "clicked");
+        QTRY_VERIFY(findItem(window->contentItem(), "helpContents")->isVisible());
+        QStringList topics;
+        QString helpText;
+        for (const QVariant &entry : help->property("sections").toList()) {
+            const QVariantMap section = entry.toMap();
+            topics << section.value("id").toString();
+            helpText += QJsonDocument::fromVariant(section).toJson();
+        }
+        QCOMPARE(topics.last(), QString("themes")); // Themes comes last.
+        static const QRegularExpression helpLink(QStringLiteral("href=\\\\\"#([a-z]+)\\\\\""));
+        int links = 0;
+        for (auto match = helpLink.globalMatch(helpText); match.hasNext(); ++links) {
+            const QString target = match.next().captured(1);
+            QVERIFY2(topics.contains(target), qPrintable(target));
+        }
+        QVERIFY(links > 10);
+        for (const QVariant &group : help->property("groups").toList())
+            for (const QVariant &id : group.toMap().value("ids").toList())
+                QVERIFY2(topics.contains(id.toString()), qPrintable(id.toString()));
+        QMetaObject::invokeMethod(help, "close");
+        QTRY_VERIFY(!help->property("opened").toBool());
 
         // Spine Labels: no reader, and its own commands on the ribbon.
         backend.openPage("labels");

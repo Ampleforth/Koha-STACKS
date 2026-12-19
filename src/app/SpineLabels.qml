@@ -2269,6 +2269,7 @@ Item {
             clip: true
             ColumnLayout {
                 id: titleWordsEditor
+                width: parent ? parent.width : 0
                 spacing: 10
                 Component.onCompleted: load()
                 function load() { titleWordsInput.text = labels.skippedTitleWords.join("\n") }

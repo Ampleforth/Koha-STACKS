@@ -78,8 +78,16 @@ int main(int argc, char *argv[]) {
                 QTimer::singleShot(800 + i * 300, &app, [&engine, name = keys[i].mid(6)] {
                     QObject *root = engine.rootObjects().constFirst();
                     QList<QObject *> objects = root->findChildren<QObject *>();
-                    if (auto *window = qobject_cast<QQuickWindow *>(root))
-                        objects += window->contentItem()->findChildren<QObject *>();
+                    // Items a Repeater makes are only in the visual tree, so walk
+                    // that too (popups are in it, under the overlay).
+                    if (auto *window = qobject_cast<QQuickWindow *>(root)) {
+                        QList<QQuickItem *> items{window->contentItem()};
+                        while (!items.isEmpty()) {
+                            QQuickItem *item = items.takeFirst();
+                            objects += item;
+                            items += item->childItems();
+                        }
+                    }
                     for (QObject *object : objects) {
                         if (object->objectName() == name) {
                             QMetaObject::invokeMethod(object, "clicked");
