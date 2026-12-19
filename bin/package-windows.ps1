@@ -72,19 +72,25 @@ the Koha community, ByWater Solutions, FEIG or MK Solutions; their names
 appear only to say what STACKS works with. It comes with no warranty: try it
 with test items and a test Koha before relying on it.
 
-Library RFID tools for FEIG HF readers: USB readers (ID MR103, ID ISC.MR102
-and similar) or network readers such as the ID ISC.PRH200 wand.
+Library RFID tools for FEIG HF readers, working with Koha, and spine label
+printing. USB readers (ID MR103, ID ISC.MR102 and similar) or network readers
+such as the ID ISC.PRH200 wand.
 
+- Staff Circ makes the reader the RFID pad of Koha's staff interface, through
+  ByWater Solutions' Koha RFID plugin (koha-plugin-rfid).
+- Tag Writer writes barcodes to new tags.
 - Retagger rewrites older library tags (ITG 16, Tech Logic, 3M, Danish and
   others) as ISO 28560-2.
+- Spine Labels prints spine labels from Koha with each branch's templates.
+  It needs no reader.
+- Inspector shows everything on a tag without changing it.
 - Inventory pulls a shelf list from Koha once, then checks every scan against
   it: what's missing, problem items (withdrawn, lost, checked out...), and
   items that aren't in the report. Each list exports to CSV.
 - Shelf Order finds items out of call number order.
-- Inspector shows everything on a tag without changing it.
-- Tag Writer writes barcodes to new tags.
-- Staff Circ makes the reader the RFID pad of Koha's staff interface, through
-  ByWater Solutions' Koha RFID plugin (koha-plugin-rfid).
+
+Help (F1) has step-by-step setup pages for USB readers and feusb.dll, PRH200
+wands and Koha, and a page for each module with its settings.
 
 Reader setup
 1. Install FEIG's USB driver for HF readers (setup_feigidusb, v3.26 or later).
@@ -94,14 +100,15 @@ Reader setup
    ISOStart), then open STACKS.exe.
 
 For a PRH200 wand: put it in ISO Host Mode with ISOStart, then choose
-FEIG network reader in Settings > Reader and enter its IP address and port
+FEIG network reader in Reader settings and enter its IP address and port
 (usually 10001). FEIG's driver and feusb.dll are only needed for USB readers.
 
-Koha setup (Inventory)
+Koha setup (Inventory, Shelf Order, Spine Labels, Tag Writer's lookup)
 In Koha, create an API key for a staff user with the catalogue permission
 (the user's page > More > Manage API keys; the RESTOAuth2ClientCredentials
 system preference must be on). Enter the staff interface's address, the
-client ID and the secret in Settings > Koha. STACKS only reads from Koha.
+client ID and the secret in Koha settings. Apart from Inventory's optional
+Last seen updates, STACKS only reads from Koha.
 
 Koha setup (Staff Circ)
 Install the Koha RFID plugin in Koha (Administration > Plugins). Open Staff
@@ -109,11 +116,11 @@ Circ in STACKS, then open Check out or Check in in Koha and allow the site when
 STACKS asks. STACKS answers on this computer only, on port 4039.
 
 Keep the DLLs and subfolders with the executable; the folder can live
-anywhere, including a USB drive. Settings, retag-log.csv and the inventory in
-progress are stored for the current user in %LOCALAPPDATA%\STACKS; the Koha
-secret is encrypted for that Windows user. The first time STACKS opens, it
-copies the settings, logs and inventories from GIFT (its old name),
-or from Wanddex 0.3 or Retagger 0.2.
+anywhere, including a USB drive. Settings, logs, the inventory in progress,
+spine label templates and any custom theme are stored for the current user in
+%LOCALAPPDATA%\STACKS; the Koha secret is encrypted for that Windows user.
+The first time STACKS opens, it copies the settings, logs and inventories from
+its old names, GIFT and Tag Magic, or from Wanddex 0.3 or Retagger 0.2.
 
 To look around without a reader or Koha, open
 "STACKS demo (no reader or Koha).cmd".
