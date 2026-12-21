@@ -1488,7 +1488,8 @@ Rectangle {
             running: saver.visible && kiosk.slides.length > 1
             onTriggered: saver.next()
         }
-        Rectangle { anchors.fill: parent; color: "black" }
+        // The theme's own background, as the rest of the kiosk.
+        Rectangle { anchors.fill: parent; color: kiosk.colors.background }
         Slide { id: layerA; front: saver.aFront }
         Slide { id: layerB; front: !saver.aFront }
         // Along the bottom: how to begin, and the time.
@@ -1499,8 +1500,8 @@ Rectangle {
             height: 96 * kiosk.u
             z: 5
             gradient: Gradient {
-                GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0) }
-                GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.7) }
+                GradientStop { position: 0; color: Qt.alpha(kiosk.colors.background, 0) }
+                GradientStop { position: 1; color: Qt.alpha(kiosk.colors.background, 0.85) }
             }
             RowLayout {
                 anchors.fill: parent
@@ -1512,14 +1513,14 @@ Rectangle {
                     text: qsTr("Touch the screen or scan your library card to begin")
                     font.pixelSize: 24 * kiosk.u
                     font.weight: Font.DemiBold
-                    color: "white"
+                    color: kiosk.colors.text
                     elide: Text.ElideRight
                 }
                 Label {
                     text: Qt.formatTime(kiosk.now, Qt.locale().timeFormat(Locale.ShortFormat))
                     font.pixelSize: 28 * kiosk.u
                     font.weight: Font.DemiBold
-                    color: "white"
+                    color: kiosk.colors.text
                 }
             }
         }
@@ -1577,7 +1578,7 @@ Rectangle {
     Component {
         id: pictureSlide
         Rectangle {
-            color: "black"
+            color: kiosk.colors.background
             Image {
                 anchors.fill: parent
                 source: kiosk.slideOf(parent).image || ""
@@ -1594,11 +1595,7 @@ Rectangle {
             id: slideRoot
             readonly property var event: kiosk.slideOf(slideRoot).event || ({})
             readonly property bool pictured: slideImage.status === Image.Ready
-            gradient: Gradient {
-                orientation: Gradient.Horizontal
-                GradientStop { position: 0; color: Qt.darker(kiosk.accent, 2.6) }
-                GradientStop { position: 1; color: Qt.darker(kiosk.accent, 1.5) }
-            }
+            color: kiosk.colors.background
             Item {
                 id: pictureSide
                 anchors.left: parent.left
@@ -1630,14 +1627,14 @@ Rectangle {
                     font.pixelSize: 22 * kiosk.u
                     font.weight: Font.Bold
                     font.letterSpacing: 4 * kiosk.u
-                    color: Qt.lighter(kiosk.accent, 1.6)
+                    color: kiosk.accent
                 }
                 Label {
                     Layout.fillWidth: true
                     text: slideRoot.event.title || ""
                     font.pixelSize: (slideRoot.pictured ? 54 : 72) * kiosk.u
                     font.weight: Font.Bold
-                    color: "white"
+                    color: kiosk.colors.text
                     wrapMode: Text.Wrap
                     maximumLineCount: 4
                     elide: Text.ElideRight
@@ -1647,7 +1644,7 @@ Rectangle {
                     text: [kiosk.dayLabel(slideRoot.event.day || ""), slideRoot.event.timeText].filter(part => part && part.length > 0).join(" · ")
                     font.pixelSize: 30 * kiosk.u
                     font.weight: Font.DemiBold
-                    color: "white"
+                    color: kiosk.colors.text
                     wrapMode: Text.Wrap
                 }
                 Label {
@@ -1655,7 +1652,7 @@ Rectangle {
                     text: kiosk.placeText(slideRoot.event)
                     visible: text.length > 0
                     font.pixelSize: 26 * kiosk.u
-                    color: Qt.rgba(1, 1, 1, 0.85)
+                    color: kiosk.colors.secondary
                     wrapMode: Text.Wrap
                 }
                 Label {
@@ -1664,7 +1661,7 @@ Rectangle {
                     text: slideRoot.event.summary || ""
                     visible: text.length > 0
                     font.pixelSize: 24 * kiosk.u
-                    color: Qt.rgba(1, 1, 1, 0.8)
+                    color: kiosk.colors.secondary
                     wrapMode: Text.Wrap
                     maximumLineCount: 5
                     elide: Text.ElideRight
@@ -1685,10 +1682,7 @@ Rectangle {
     Component {
         id: welcomeSlide
         Rectangle {
-            gradient: Gradient {
-                GradientStop { position: 0; color: Qt.darker(kiosk.accent, 2.4) }
-                GradientStop { position: 1; color: Qt.darker(kiosk.accent, 1.4) }
-            }
+            color: kiosk.colors.background
             ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width * 0.8
@@ -1707,7 +1701,7 @@ Rectangle {
                     text: kiosk.libraryName || kiosk.settings.title
                     font.pixelSize: 72 * kiosk.u
                     font.weight: Font.Bold
-                    color: "white"
+                    color: kiosk.colors.text
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                 }
@@ -1715,7 +1709,7 @@ Rectangle {
                     Layout.fillWidth: true
                     text: kiosk.settings.welcome
                     font.pixelSize: 34 * kiosk.u
-                    color: Qt.rgba(1, 1, 1, 0.85)
+                    color: kiosk.colors.secondary
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.Wrap
                 }
