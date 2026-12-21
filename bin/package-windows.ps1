@@ -137,9 +137,10 @@ Add a SIP2 account for the kiosk to Koha's SIP2 configuration, for a patron
 with the circulate permission. Enter it in Self Check Settings > SIP2, set
 the staff PIN on the Kiosk page, then Start Kiosk Mode. Staff leave the kiosk
 with Ctrl+Alt+F2 and the staff PIN. To stop Windows+L and Ctrl+Alt+Delete's
-Lock, Sign out, Change password and Task Manager, use Turn them off on the
-Kiosk page (Windows asks for administrator permission); Restore them brings
-them back.
+Lock, Switch user, Sign out, Change password and Task Manager, use Turn them
+off on the Kiosk page (Windows asks for administrator permission); Restore
+them brings them back. Switch user goes for every Windows user of the
+computer; the others for the Windows user STACKS runs as.
 
 Keep the DLLs and subfolders with the executable; the folder can live
 anywhere, including a USB drive. Settings, logs, the inventory in progress,

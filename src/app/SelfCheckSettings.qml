@@ -255,10 +255,10 @@ Item {
                         wrapMode: Text.Wrap
                         color: windowsOptions.off === windowsOptions.all ? page.colors.text : page.colors.edit
                         text: windowsOptions.off === windowsOptions.all
-                              ? qsTr("Off for this Windows user: Windows+L doesn't lock the computer, and Ctrl+Alt+Delete offers no Lock, Sign out, Change password or Task Manager.")
+                              ? qsTr("Off: Windows+L doesn't lock the computer, and Ctrl+Alt+Delete offers no Lock, Switch user, Sign out, Change password or Task Manager.")
                               : windowsOptions.off === 0
-                                ? qsTr("On for this Windows user, in the kiosk too: Windows+L locks the computer, and Ctrl+Alt+Delete offers Lock, Sign out, Change password and Task Manager.")
-                                : qsTr("Some are off for this Windows user and some aren't: turn them all off, or restore them all.")
+                                ? qsTr("On, in the kiosk too: Windows+L locks the computer, and Ctrl+Alt+Delete offers Lock, Switch user, Sign out, Change password and Task Manager.")
+                                : qsTr("Some are off and some aren't: turn them all off, or restore them all.")
                     }
                     RowLayout {
                         spacing: 8
@@ -277,7 +277,7 @@ Item {
                     }
                     Caption {
                         Layout.fillWidth: true
-                        text: qsTr("No program can block Windows+L or Ctrl+Alt+Delete: only Windows' own policies for a Windows user can, and only an administrator can set them. So Windows asks for administrator permission (on a standard account, an administrator's name and password), and they stay off for this Windows user, kiosk or not, until you restore them here. Meanwhile nobody can lock the computer or open Task Manager as this user. Switch user and the power button stay, and neither opens this Windows session to anyone.")
+                        text: qsTr("No program can block Windows+L or Ctrl+Alt+Delete: only Windows' own policies can, and only an administrator can set them. So Windows asks for administrator permission (on a standard account, an administrator's name and password), and they stay off, kiosk or not, until you restore them here. Meanwhile nobody can lock the computer or open Task Manager as this Windows user. Switch user goes for every Windows user of this computer, as Windows can only hide it for the whole computer; the others go for this Windows user. The power button stays, and doesn't open this Windows session to anyone.")
                     }
                 }
                 StatusLine {}

@@ -53,15 +53,20 @@ LRESULT CALLBACK blockKeys(int code, WPARAM wParam, LPARAM lParam) {
 struct Policy {
     const wchar_t *key;
     const wchar_t *name;
+    // The computer's, for every Windows user; else the Windows user's own.
+    bool computer = false;
 };
 
-// The per-user policies behind Group Policy's "Ctrl+Alt+Del Options".
-// DisableLockWorkstation also stops Windows+L.
+// The per-user policies behind Group Policy's "Ctrl+Alt+Del Options"
+// (DisableLockWorkstation also stops Windows+L), and the computer's "Hide
+// entry points for Fast User Switching", which Windows offers for no single
+// user and which takes Switch user off Ctrl+Alt+Delete and the Start menu.
 constexpr Policy Policies[] = {
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"DisableTaskMgr"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"DisableLockWorkstation"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"DisableChangePassword"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", L"NoLogoff"},
+    {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"HideFastUserSwitching", true},
 };
 static_assert(std::size(Policies) == std::size_t(KioskLock::WindowsOptions));
 
@@ -70,26 +75,29 @@ static_assert(std::size(Policies) == std::size_t(KioskLock::WindowsOptions));
 bool policyOn(const Policy &policy) {
     DWORD value = 0;
     DWORD size = sizeof(value);
-    return RegGetValueW(HKEY_CURRENT_USER, policy.key, policy.name, RRF_RT_REG_DWORD, nullptr, &value, &size)
+    return RegGetValueW(policy.computer ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, policy.key, policy.name,
+                        RRF_RT_REG_DWORD, nullptr, &value, &size)
                == ERROR_SUCCESS
         && value != 0;
 }
 
-// Turns every policy on (off: the options are off) or clears it, for the
-// Windows user whose hive is HKEY_USERS\sid. Returns the first error.
+// Turns every policy on (off: the options are off) or clears it: the
+// computer's, and those of the Windows user whose hive is HKEY_USERS\sid.
+// Returns the first error.
 LSTATUS writePolicies(const std::wstring &sid, bool off) {
     for (const Policy &policy : Policies) {
-        const std::wstring path = sid + L"\\" + policy.key;
+        const HKEY root = policy.computer ? HKEY_LOCAL_MACHINE : HKEY_USERS;
+        const std::wstring path = policy.computer ? std::wstring(policy.key) : sid + L"\\" + policy.key;
         HKEY key = nullptr;
         LSTATUS status;
         if (off) {
-            status = RegCreateKeyExW(HKEY_USERS, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
+            status = RegCreateKeyExW(root, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
             if (status == ERROR_SUCCESS) {
                 const DWORD on = 1;
                 status = RegSetValueExW(key, policy.name, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&on), sizeof(on));
             }
         } else {
-            status = RegOpenKeyExW(HKEY_USERS, path.c_str(), 0, KEY_SET_VALUE, &key);
+            status = RegOpenKeyExW(root, path.c_str(), 0, KEY_SET_VALUE, &key);
             if (status == ERROR_FILE_NOT_FOUND)
                 continue;
             if (status == ERROR_SUCCESS) {

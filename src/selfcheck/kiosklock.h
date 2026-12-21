@@ -17,12 +17,12 @@
 //
 // No program can block Windows+L or Ctrl+Alt+Delete. Only Windows' per-user
 // policies take Lock (and with it Windows+L), Sign out, Change password and
-// Task Manager away, and only an administrator can set them, even for their
+// Task Manager away, and only the computer's own takes Switch user away, for
+// every Windows user. Only an administrator can set either, even for their
 // own Windows user. So Self Check Settings turns them off, or restores them,
 // for good rather than with the kiosk: setWindowsOptionsOff asks Windows for
 // administrator permission and runs STACKS.exe as windowsOptionsHelper.
-// Switch user and the power button stay: only machine-wide policy removes
-// those, and neither opens this Windows session to anyone.
+// The power button stays, and doesn't open this Windows session to anyone.
 class KioskLock : public QObject {
     Q_OBJECT
 
@@ -35,9 +35,10 @@ public:
     void release();
     bool engaged() const { return m_engaged; }
 
-    // How many of the four policies are set for this Windows user: 0 (all
-    // of Windows' options there) to WindowsOptions (all off); -1 off Windows.
-    static constexpr int WindowsOptions = 4;
+    // How many of the policies are set, for this Windows user and the
+    // computer: 0 (all of Windows' options there) to WindowsOptions (all
+    // off); -1 off Windows.
+    static constexpr int WindowsOptions = 5;
     static int windowsOptionsOff();
     // Turns them all off (off) or restores them all, as an administrator:
     // directly if STACKS is one already, or else through an elevated copy of
@@ -45,7 +46,8 @@ public:
     // an empty string.
     static QString setWindowsOptionsOff(bool off);
     // `STACKS.exe --windows-options off|restore SID`, as an administrator:
-    // sets or clears the policies for the Windows user with that SID. Returns
+    // sets or clears the computer's policy and those of the Windows user with
+    // that SID. Returns
     // 0, or the Windows error (the elevated process's exit code).
     static constexpr const char *HelperFlag = "--windows-options";
     static int windowsOptionsHelper(const QString &action, const QString &sid);

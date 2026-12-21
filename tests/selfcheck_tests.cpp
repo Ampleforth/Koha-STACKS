@@ -1019,7 +1019,7 @@ private slots:
         QSignalSpy changed(&sc, &SelfCheck::windowsOptionsChanged);
         sc.setWindowsOptionsOff(true);
         QCOMPARE(sc.windowsOptionsOff(), KioskLock::WindowsOptions);
-        QVERIFY2(sc.status().contains("off for this Windows user"), qPrintable(sc.status()));
+        QVERIFY2(sc.status().contains("are off until you restore them"), qPrintable(sc.status()));
         sc.setWindowsOptionsOff(false);
         QCOMPARE(sc.windowsOptionsOff(), 0);
         QVERIFY2(sc.status().contains("are back"), qPrintable(sc.status()));
