@@ -95,9 +95,15 @@ Help (F1) has step-by-step setup pages for USB readers and feusb.dll, PRH200
 wands and Koha, and a page for each module with its settings.
 
 Reader setup
-1. Install FEIG's USB driver for HF readers (setup_feigidusb, v3.26 or later).
-2. Copy the 64-bit feusb.dll (v6 or later) from that driver package into this
-   folder, next to STACKS.exe. STACKS also finds it on PATH.
+1. Download "FEIG ID USB Driver for Windows 10/11" (v3.26 or later) from the
+   HF Readers / UHF Readers section of FEIG's drivers page:
+   https://www.feig.de/en/drivers/
+   or directly:
+   https://www.feig.de/wp-content/uploads/setup_feigidusb_v3.26.0_win10_build2020120901.zip
+   Unzip it and run the setup_feigidusb installer in it.
+2. From the same unzipped folder, copy the 64-bit DLL,
+   feusb.dll\feusb.dll x64\feusb.dll (v6 or later), into this folder, next to
+   STACKS.exe. STACKS also finds it on PATH.
 3. Close other programs that use the reader (returns machine software,
    ISOStart), then open STACKS.exe.
 

@@ -6324,7 +6324,10 @@ ApplicationWindow {
         }
         // Links in the text name a topic as "#id".
         function follow(link) {
-            show(link.replace(/^#/, ""))
+            if (link.startsWith("https://"))
+                Qt.openUrlExternally(link)
+            else
+                show(link.replace(/^#/, ""))
         }
 
         readonly property var groups: [
@@ -6354,8 +6357,8 @@ ApplicationWindow {
                         {name: qsTr("Block byte order"), text: qsTr("reversed, the FEIG default, unless your reader is set up otherwise.")},
                         {name: qsTr("Start reading when a tool opens"), text: qsTr("connects as soon as a module that uses the reader opens.")},
                         {name: qsTr("Log reader communication"), text: qsTr("saves every frame sent to and received from the reader in reader-communication.log, for working out a problem.")}],
-             setup: [qsTr("Install FEIG's USB driver for HF readers (setup_feigidusb, version 3.26 or later)."),
-                     qsTr("From the driver package, copy the 64-bit feusb.dll (version 6 or later) into the STACKS folder, next to STACKS.exe."),
+             setup: [qsTr("Download FEIG ID USB Driver for Windows 10/11 (version 3.26 or later) from the HF Readers / UHF Readers section of <a href=\"https://www.feig.de/en/drivers/\">FEIG's drivers page</a>, or directly as <a href=\"https://www.feig.de/wp-content/uploads/setup_feigidusb_v3.26.0_win10_build2020120901.zip\">setup_feigidusb_v3.26.0_win10_build2020120901.zip</a>. Unzip it and run the setup_feigidusb installer in it."),
+                     qsTr("From the same unzipped folder, copy the 64-bit DLL, feusb.dll\\feusb.dll x64\\feusb.dll (version 6 or later), into the STACKS folder, next to STACKS.exe."),
                      qsTr("Plug in the reader, and close other programs that use it, such as the returns machine software, QuickConnect or ISOStart: only one program can open a reader at a time."),
                      qsTr("In Reader settings, choose FEIG USB reader and save. Then open a module and press Test on the ribbon: it shows the reader's firmware when it works, and saves every attempt in connection-test.txt next to STACKS.exe.")],
              more: []},
@@ -6716,7 +6719,7 @@ ApplicationWindow {
         }
     }
 
-    // Help's text: links ("#topic") open that topic.
+    // Help's text: links ("#topic") open that topic; https:// links open in the browser.
     component HelpText: Label {
         Layout.fillWidth: true
         wrapMode: Text.Wrap

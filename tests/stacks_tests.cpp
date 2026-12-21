@@ -3038,6 +3038,17 @@ private slots:
             QVERIFY2(topics.contains(target), qPrintable(target));
         }
         QVERIFY(links > 10);
+        // Any other link is a web page, which follow() opens in the browser.
+        static const QRegularExpression anyLink(QStringLiteral("href=\\\\\"([^\\\\\"]*)\\\\\""));
+        int webLinks = 0;
+        for (auto match = anyLink.globalMatch(helpText); match.hasNext();) {
+            const QString target = match.next().captured(1);
+            if (target.startsWith('#'))
+                continue;
+            QVERIFY2(target.startsWith(QStringLiteral("https://")), qPrintable(target));
+            ++webLinks;
+        }
+        QVERIFY(webLinks >= 2); // FEIG's drivers page and its USB driver ZIP.
         for (const QVariant &group : help->property("groups").toList())
             for (const QVariant &id : group.toMap().value("ids").toList())
                 QVERIFY2(topics.contains(id.toString()), qPrintable(id.toString()));
