@@ -11,7 +11,8 @@
 //
 // On Windows it blocks the keys that leave a full-screen program (the
 // Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc, Alt+F4 and
-// Alt+Space) and, with `policies`, sets the per-user Windows policies that
+// Alt+Space), keeps the screen on and the computer awake (engage() and
+// release() run on one thread, which stays alive) and, with `policies`, sets the per-user Windows policies that
 // take Lock (which also stops Windows+L), Sign out, Change password and Task
 // Manager off the Ctrl+Alt+Delete screen. No program can block Ctrl+Alt+Delete
 // itself, and Switch user and the power button stay: only machine-wide policy

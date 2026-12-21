@@ -309,7 +309,7 @@ While nobody is signed in, the welcome screen lists the library's upcoming event
 
 ![The kiosk's welcome screen, with the library's upcoming events](docs/screenshots/self-check.png)
 
-Kiosk Mode leaves nothing else within reach. The kiosk covers the whole screen and stays on top, and no window, menu, key or shortcut of STACKS works. On Windows, STACKS also blocks the Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and Alt+F4, and can take Lock, Sign out, Change password and Task Manager off the Ctrl+Alt+Delete screen. Staff leave with the exit keys (Ctrl+Alt+F2 unless you change them), which only ask for the staff PIN.
+Kiosk Mode leaves nothing else within reach. The kiosk covers the whole screen and stays on top, and no window, menu, key or shortcut of STACKS works. On Windows, STACKS also blocks the Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and Alt+F4, keeps the screen on and the computer from sleeping whatever the power plan says, and can take Lock, Sign out, Change password and Task Manager off the Ctrl+Alt+Delete screen. Staff leave with the exit keys (Ctrl+Alt+F2 unless you change them), which only ask for the staff PIN.
 
 ![A patron's session: one item checked out, one refused](docs/screenshots/self-check-session.png)
 

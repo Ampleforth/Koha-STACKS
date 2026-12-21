@@ -105,6 +105,9 @@ void KioskLock::engage(bool policies) {
     QCoreApplication::instance()->installEventFilter(this);
 #ifdef Q_OS_WIN
     keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, blockKeys, GetModuleHandleW(nullptr), 0);
+    // The screen stays on and the computer awake, whatever the power plan
+    // says, until release(); Windows drops this itself if STACKS stops.
+    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     if (policies)
         setPolicies();
 #else
@@ -122,6 +125,7 @@ void KioskLock::release() {
         UnhookWindowsHookEx(keyboardHook);
         keyboardHook = nullptr;
     }
+    SetThreadExecutionState(ES_CONTINUOUS);
 #endif
     restorePolicies();
 }

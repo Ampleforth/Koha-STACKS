@@ -28,6 +28,10 @@
 #include "sipclient.h"
 #include "smtpclient.h"
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 namespace {
 
 class MemoryCredentials final : public CredentialStore {
@@ -969,6 +973,22 @@ private slots:
 
         QVERIFY(sc.saveSettings({{"receiptLogo", false}}));
         QVERIFY(qAbs(print("off.pdf").height() - plain.height()) < 0.5);
+    }
+
+    // Kiosk Mode keeps the screen on and the computer awake until it ends.
+    void kioskKeepsScreenOn() {
+#ifdef Q_OS_WIN
+        QTemporaryDir dir;
+        KioskLock lock(dir.filePath("kiosk-policies.json"));
+        constexpr EXECUTION_STATE Awake = ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED;
+        lock.engage(false);
+        // Each call returns the state before it: what the lock set.
+        QCOMPARE(SetThreadExecutionState(Awake) & Awake, Awake);
+        lock.release();
+        QCOMPARE(SetThreadExecutionState(ES_CONTINUOUS) & Awake, EXECUTION_STATE(ES_CONTINUOUS));
+#else
+        QSKIP("Windows only: elsewhere the kiosk leaves the screen to the system.");
+#endif
     }
 
     void selfCheckEmails() {
