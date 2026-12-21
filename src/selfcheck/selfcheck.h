@@ -74,8 +74,9 @@ class SelfCheck : public QObject {
     Q_PROPERTY(QString logPath READ logPath CONSTANT)
     // The library's logo for the kiosk (a file URL), or empty.
     Q_PROPERTY(QUrl logo READ logo NOTIFY settingsChanged)
-    // Windows: how many of Windows+L and Ctrl+Alt+Delete's Lock, Switch
-    // user, Sign out, Change password and Task Manager are off, 0 to
+    // Windows: how many of Windows+L, the Windows key's other shortcuts and
+    // Ctrl+Alt+Delete's Lock, Switch user, Sign out, Change password and Task
+    // Manager are off, 0 to
     // windowsOptionsAll; -1 elsewhere. See KioskLock.
     Q_PROPERTY(int windowsOptionsOff READ windowsOptionsOff NOTIFY windowsOptionsChanged)
     Q_PROPERTY(int windowsOptionsAll READ windowsOptionsAll CONSTANT)
@@ -131,7 +132,7 @@ public:
     // on the file it came from.
     Q_INVOKABLE bool setLogo(const QUrl &file);
     Q_INVOKABLE void removeLogo();
-    // Turns Windows+L and Ctrl+Alt+Delete's options off for this Windows
+    // Turns the Windows key's shortcuts and Ctrl+Alt+Delete's options off for this Windows
     // user (off), or restores them, for good. Windows asks for administrator
     // permission. Reports in status.
     Q_INVOKABLE void setWindowsOptionsOff(bool off);

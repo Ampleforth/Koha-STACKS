@@ -18,8 +18,6 @@
 
 namespace {
 
-HHOOK keyboardHook = nullptr;
-
 // Swallows the keys Windows itself acts on (the Windows key, Alt+Tab and the
 // rest) before Windows sees them. Other keys reach STACKS, where no shortcut
 // works but the staff exit keys, which only ask for the staff PIN.
@@ -47,7 +45,41 @@ LRESULT CALLBACK blockKeys(int code, WPARAM wParam, LPARAM lParam) {
             break;
         }
     }
-    return CallNextHookEx(keyboardHook, code, wParam, lParam);
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+// Windows calls a low-level keyboard hook on the thread that set it, and
+// removes the hook for good, without a word, when that thread takes longer
+// than LowLevelHooksTimeout (at most a second) to answer a key. The GUI
+// thread can be busy that long (loading the kiosk, printing a receipt), so
+// the hook gets a thread that does nothing else, and is set again every few
+// seconds in case Windows removed it all the same.
+HANDLE hookThread = nullptr;
+DWORD hookThreadId = 0;
+
+HHOOK setKeyHook() { return SetWindowsHookExW(WH_KEYBOARD_LL, blockKeys, GetModuleHandleW(nullptr), 0); }
+
+DWORD WINAPI runKeyHook(LPVOID ready) {
+    MSG message;
+    // The thread's message queue, so release() can post WM_QUIT to it.
+    PeekMessageW(&message, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+    HHOOK hook = setKeyHook();
+    SetEvent(static_cast<HANDLE>(ready));
+    const UINT_PTR timer = SetTimer(nullptr, 0, 5000, nullptr);
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+        if (message.message != WM_TIMER)
+            continue;
+        // The new hook first, so no key slips through between the two.
+        if (HHOOK again = setKeyHook()) {
+            if (hook)
+                UnhookWindowsHookEx(hook);
+            hook = again;
+        }
+    }
+    KillTimer(nullptr, timer);
+    if (hook)
+        UnhookWindowsHookEx(hook);
+    return 0;
 }
 
 struct Policy {
@@ -66,6 +98,10 @@ constexpr Policy Policies[] = {
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"DisableLockWorkstation"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"DisableChangePassword"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", L"NoLogoff"},
+    // "Turn off Windows Key hotkeys": Explorer's Windows+ shortcuts, outside
+    // the kiosk too (in it, the hook blocks the Windows key anyway). Explorer
+    // reads it when the Windows user signs in.
+    {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", L"NoWinKeys"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"HideFastUserSwitching", true},
 };
 static_assert(std::size(Policies) == std::size_t(KioskLock::WindowsOptions));
@@ -128,7 +164,14 @@ void KioskLock::engage() {
     m_lastActivity.invalidate();
     QCoreApplication::instance()->installEventFilter(this);
 #ifdef Q_OS_WIN
-    keyboardHook = SetWindowsHookExW(WH_KEYBOARD_LL, blockKeys, GetModuleHandleW(nullptr), 0);
+    if (HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr)) {
+        hookThread = CreateThread(nullptr, 0, runKeyHook, ready, 0, &hookThreadId);
+        if (hookThread) {
+            SetThreadPriority(hookThread, THREAD_PRIORITY_HIGHEST);
+            WaitForSingleObject(ready, INFINITE);
+        }
+        CloseHandle(ready);
+    }
     // The screen stays on and the computer awake, whatever the power plan
     // says, until release(); Windows drops this itself if STACKS stops.
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
@@ -141,9 +184,11 @@ void KioskLock::release() {
     m_engaged = false;
     QCoreApplication::instance()->removeEventFilter(this);
 #ifdef Q_OS_WIN
-    if (keyboardHook) {
-        UnhookWindowsHookEx(keyboardHook);
-        keyboardHook = nullptr;
+    if (hookThread) {
+        PostThreadMessageW(hookThreadId, WM_QUIT, 0, 0);
+        WaitForSingleObject(hookThread, 5000);
+        CloseHandle(hookThread);
+        hookThread = nullptr;
     }
     SetThreadExecutionState(ES_CONTINUOUS);
 #endif

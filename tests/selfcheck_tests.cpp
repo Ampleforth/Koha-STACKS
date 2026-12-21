@@ -30,9 +30,78 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+
+#include <QMutex>
+#include <QThread>
+#include <thread>
 #endif
 
 namespace {
+
+#ifdef Q_OS_WIN
+// The keys a low-level hook set before the kiosk's saw, so the ones the
+// kiosk's hook let through.
+QMutex seenMutex;
+QList<DWORD> seenKeys;
+
+LRESULT CALLBACK watchKeys(int code, WPARAM message, LPARAM data) {
+    if (code == HC_ACTION && (message == WM_KEYDOWN || message == WM_SYSKEYDOWN)) {
+        QMutexLocker locker(&seenMutex);
+        seenKeys.append(reinterpret_cast<const KBDLLHOOKSTRUCT *>(data)->vkCode);
+    }
+    return CallNextHookEx(nullptr, code, message, data);
+}
+
+// watchKeys on a thread of its own, which answers whatever the test's
+// thread is doing.
+class KeyWatcher {
+public:
+    KeyWatcher() {
+        HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        m_thread = std::thread([this, ready] {
+            MSG message;
+            PeekMessageW(&message, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+            m_id = GetCurrentThreadId();
+            HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, watchKeys, GetModuleHandleW(nullptr), 0);
+            m_hooked = hook != nullptr;
+            SetEvent(ready);
+            while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+            }
+            if (hook)
+                UnhookWindowsHookEx(hook);
+        });
+        WaitForSingleObject(ready, INFINITE);
+        CloseHandle(ready);
+    }
+    ~KeyWatcher() {
+        PostThreadMessageW(m_id, WM_QUIT, 0, 0);
+        m_thread.join();
+    }
+    bool hooked() const { return m_hooked; }
+    static QList<DWORD> seen() {
+        QMutexLocker locker(&seenMutex);
+        return seenKeys;
+    }
+    static void clear() {
+        QMutexLocker locker(&seenMutex);
+        seenKeys.clear();
+    }
+
+private:
+    std::thread m_thread;
+    DWORD m_id = 0;
+    bool m_hooked = false;
+};
+
+// Presses and lets go of a key, as the keyboard would.
+bool tapKey(WORD key) {
+    INPUT input[2] = {};
+    input[0].type = input[1].type = INPUT_KEYBOARD;
+    input[0].ki.wVk = input[1].ki.wVk = key;
+    input[1].ki.dwFlags = KEYEVENTF_KEYUP;
+    return SendInput(2, input, sizeof(INPUT)) == 2;
+}
+#endif
 
 class MemoryCredentials final : public CredentialStore {
 public:
@@ -990,7 +1059,7 @@ private slots:
 #endif
     }
 
-    // Self Check Settings turns Windows+L and Ctrl+Alt+Delete's options off
+    // Self Check Settings turns the Windows key's shortcuts and Ctrl+Alt+Delete's options off
     // for this Windows user, and restores them. Writing these policies takes
     // an administrator, which the CI's Windows runs as.
     void windowsOptions() {
@@ -1030,6 +1099,38 @@ private slots:
         SelfCheck sc(dir.path(), nullptr, &credentials);
         QCOMPARE(sc.windowsOptionsOff(), -1);
         QCOMPARE(KioskLock::windowsOptionsHelper("off", "S-1-5-18"), 1);
+#endif
+    }
+
+    // Kiosk Mode's keyboard hook swallows the Windows key, and keeps doing
+    // so while the GUI thread is busy for longer than Windows waits for a
+    // hook (at most a second): Windows removes a hook that keeps it waiting,
+    // which is how Windows+S, Windows+Tab and the rest got through.
+    void kioskBlocksWindowsKey() {
+#ifdef Q_OS_WIN
+        KeyWatcher watcher;
+        QVERIFY(watcher.hooked());
+        KeyWatcher::clear();
+        if (!tapKey(VK_F24))
+            QSKIP("Windows takes no keyboard input here.");
+        QTest::qWait(500);
+        if (!KeyWatcher::seen().contains(VK_F24))
+            QSKIP("Windows doesn't pass this session's keys to hooks.");
+
+        KioskLock lock;
+        lock.engage();
+        KeyWatcher::clear();
+        QVERIFY(tapKey(VK_LWIN));
+        // Busy, as loading the kiosk or printing can be.
+        QThread::msleep(1500);
+        QVERIFY(tapKey(VK_RWIN));
+        QVERIFY(tapKey(VK_F24));
+        QTRY_VERIFY(KeyWatcher::seen().contains(VK_F24));
+        QVERIFY2(!KeyWatcher::seen().contains(VK_LWIN), "The Windows key got through");
+        QVERIFY2(!KeyWatcher::seen().contains(VK_RWIN), "The Windows key got through after a busy spell");
+        lock.release();
+#else
+        QSKIP("Windows only.");
 #endif
     }
 

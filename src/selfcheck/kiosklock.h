@@ -11,18 +11,19 @@
 //
 // On Windows it blocks the keys that leave a full-screen program (the
 // Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc, Alt+F4 and
-// Alt+Space) and keeps the screen on and the computer awake (engage() and
-// release() run on one thread, which stays alive). Elsewhere only the
-// activity is watched.
+// Alt+Space), with a keyboard hook on a thread of its own, and keeps the
+// screen on and the computer awake (engage() and release() run on one
+// thread, which stays alive). Elsewhere only the activity is watched.
 //
 // No program can block Windows+L or Ctrl+Alt+Delete. Only Windows' per-user
-// policies take Lock (and with it Windows+L), Sign out, Change password and
-// Task Manager away, and only the computer's own takes Switch user away, for
-// every Windows user. Only an administrator can set either, even for their
-// own Windows user. So Self Check Settings turns them off, or restores them,
-// for good rather than with the kiosk: setWindowsOptionsOff asks Windows for
-// administrator permission and runs STACKS.exe as windowsOptionsHelper.
-// The power button stays, and doesn't open this Windows session to anyone.
+// policies take Lock (and with it Windows+L), Sign out, Change password,
+// Task Manager and the Windows key's shortcuts away, and only the computer's
+// own takes Switch user away, for every Windows user. Only an administrator
+// can set either, even for their own Windows user. So Self Check Settings
+// turns them off, or restores them, for good rather than with the kiosk:
+// setWindowsOptionsOff asks Windows for administrator permission and runs
+// STACKS.exe as windowsOptionsHelper. The power button stays, and doesn't
+// open this Windows session to anyone.
 class KioskLock : public QObject {
     Q_OBJECT
 
@@ -38,7 +39,7 @@ public:
     // How many of the policies are set, for this Windows user and the
     // computer: 0 (all of Windows' options there) to WindowsOptions (all
     // off); -1 off Windows.
-    static constexpr int WindowsOptions = 5;
+    static constexpr int WindowsOptions = 6;
     static int windowsOptionsOff();
     // Turns them all off (off) or restores them all, as an administrator:
     // directly if STACKS is one already, or else through an elevated copy of
