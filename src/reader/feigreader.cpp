@@ -209,6 +209,18 @@ std::optional<FeigReader::SystemInfo> FeigReader::systemInfo(const QByteArray &u
     return info;
 }
 
+std::optional<bool> FeigReader::answers(const QByteArray &uid, Error *error) {
+    const auto reply = isoCommand(feig::GetSystemInformation, uid, {}, error);
+    if (!reply)
+        return std::nullopt;
+    if (reply->status == feig::Ok || reply->status == feig::IsoError)
+        return true;
+    if (reply->status == feig::NoTransponder)
+        return false;
+    expectOk(reply, error);
+    return std::nullopt;
+}
+
 std::optional<quint8> FeigReader::writeOption(Error *error) {
     const auto reply = exchange(feig::ReadConfiguration, QByteArray(1, char(feig::TransponderConfig)), error);
     if (!expectOk(reply, error))

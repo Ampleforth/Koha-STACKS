@@ -55,7 +55,7 @@ Settings, `retag-log.csv` (every tag Retagger and Staff Circ rewrote), `tag-writ
 
 ### USB readers and feusb.dll
 
-USB readers such as the ID MR103 and ID ISC.MR102 talk to STACKS through FEIG's USB driver and its `feusb.dll`. The DLL is FEIG's file and is not included, so each computer needs its own copy next to `STACKS.exe`.
+USB readers such as the ID MR103, ID ISC.MR101 and ID ISC.MR102 talk to STACKS through FEIG's USB driver and its `feusb.dll`. The DLL is FEIG's file and is not included, so each computer needs its own copy next to `STACKS.exe`.
 
 1. Download **FEIG ID USB Driver for Windows 10/11** (version 3.26 or later) from the HF Readers / UHF Readers section of [FEIG's drivers page](https://www.feig.de/en/drivers/), or directly as [setup_feigidusb_v3.26.0_win10_build2020120901.zip](https://www.feig.de/wp-content/uploads/setup_feigidusb_v3.26.0_win10_build2020120901.zip). Unzip it and run the `setup_feigidusb` installer in it.
 2. From the same unzipped folder, copy the 64-bit DLL, `feusb.dll\feusb.dll x64\feusb.dll` (version 6 or later), next to `STACKS.exe`.

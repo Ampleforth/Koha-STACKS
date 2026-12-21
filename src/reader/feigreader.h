@@ -61,6 +61,10 @@ public:
     bool writeAfi(const QByteArray &uid, quint8 afi, Error *error);
     bool writeDsfid(const QByteArray &uid, quint8 dsfid, Error *error);
     std::optional<SystemInfo> systemInfo(const QByteArray &uid, Error *error);
+    // Whether the tag is in the field, asked by its UID: true when it answers
+    // (an ISO error is an answer), false when the reader finds no tag, and
+    // nothing when the reader couldn't tell.
+    std::optional<bool> answers(const QByteArray &uid, Error *error);
     // The reader's WR-OPTION setting (feig::WriteOption), from CFG4 in its
     // RAM; reading it changes nothing.
     std::optional<quint8> writeOption(Error *error);

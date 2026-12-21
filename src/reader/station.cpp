@@ -491,17 +491,41 @@ void Station::pollOnce() {
         return;
     }
     setReaderState(QStringLiteral("ready"), m_readyText.isEmpty() ? m_transport->name() : m_readyText);
-    m_fieldCount = int(found->size());
-    emit fieldChanged(m_fieldCount);
 
     QSet<QByteArray> present;
     for (const auto &tag : *found)
         present.insert(tag.uid);
+    // Some readers report a tag once, then leave it out of the inventory while
+    // it stays in the field (seen with an MR101). A tag on the pad that the
+    // inventory left out is asked for by its UID: it's there if it answers.
+    if (m_settings.task == u"circulate") {
+        QList<QByteArray> missing;
+        for (auto it = m_pad.cbegin(); it != m_pad.cend(); ++it)
+            if (!present.contains(it.key()) && m_handled.contains(it.key()))
+                missing.append(it.key());
+        for (const QByteArray &uid : std::as_const(missing)) {
+            FeigReader::Error checkError;
+            const auto answered = m_reader->answers(uid, &checkError);
+            if (!answered && checkError.lost) {
+                closeReader(QStringLiteral("offline"), checkError.text);
+                schedule();
+                return;
+            }
+            if (answered.value_or(false))
+                present.insert(uid);
+        }
+    }
+    m_fieldCount = int(present.size());
+    emit fieldChanged(m_fieldCount);
+
     const int absentPolls = m_settings.task == u"circulate"
         ? std::max(AbsentPolls, (PadGraceMs + m_settings.pollInterval - 1) / m_settings.pollInterval)
         : AbsentPolls;
     for (auto it = m_handled.begin(); it != m_handled.end();) {
-        if (!present.contains(it.key()) && ++it.value() >= absentPolls) {
+        if (present.contains(it.key())) {
+            it.value() = 0;
+            ++it;
+        } else if (++it.value() >= absentPolls) {
             m_written.remove(it.key());
             m_pad.remove(it.key());
             it = m_handled.erase(it);

@@ -4,6 +4,7 @@
 #include "transport.h"
 
 #include <QList>
+#include <QSet>
 
 // A FEIG HF reader with tags on it, answering the same protocol frames as the
 // real one. It lets the UI be previewed without hardware and the reader code be
@@ -42,6 +43,9 @@ public:
     // The next `count` AFI writes fail with an RF error, as with a tag at the
     // edge of the reader's field.
     void failAfiWrites(int count) { m_afiWriteFailures = count; }
+    // Like a reader set to report each tag once: the inventory leaves out a
+    // tag it has reported until the tag leaves the field.
+    void setReportsOnce(bool once) { m_reportsOnce = once; }
     // Like readers that only answer their own bus address (00), not FF.
     void setAnswersBroadcast(bool answers) { m_answersBroadcast = answers; }
     // The reader's WR-OPTION (feig::WriteOption) in CFG4.
@@ -70,5 +74,7 @@ private:
     int m_writesBeforeFailure = -1;
     int m_afiWriteFailures = 0;
     bool m_answersBroadcast = true;
+    bool m_reportsOnce = false;
+    QSet<QByteArray> m_reported;
     quint8 m_writeOption = feig::WriteOptionAutomatic;
 };

@@ -1970,6 +1970,42 @@ private slots:
         QCOMPARE(sim->tags()[0].afi, quint8(0x07));
     }
 
+    // Some readers report a tag once, then leave it out of the inventory while
+    // it stays on the reader (seen with an MR101): a listed tag the inventory
+    // leaves out is asked for by its UID, and stays listed while it answers.
+    void staffCircKeepsTagsReportedOnce() {
+        Station station;
+        station.configure(simulatorSettings({{"task", "circulate"}}));
+        auto *sim = station.simulator();
+        sim->setReportsOnce(true);
+        sim->addTag(SimulatedTransport::makeTag("iso", 81, Barcode));
+        sim->addTag(SimulatedTransport::makeTag("iso", 82));
+        QSignalSpy pad(&station, &Station::padChanged);
+        QSignalSpy set(&station, &Station::securitySet);
+        QSignalSpy field(&station, &Station::fieldChanged);
+        station.start();
+        for (int i = 0; i < 12; ++i)
+            station.pollOnce();
+        QCOMPARE(pad.last().first().toList().size(), 2);
+        QCOMPARE(field.last().first().toInt(), 2);
+        station.setSecurity(1, Barcode, false);
+        QCOMPARE(set.last().first().toMap().value("outcome").toString(), QString("unsecured"));
+        QCOMPARE(pad.last().first().toList().size(), 2);
+        QCOMPARE(pad.last().first().toList()[0].toMap().value("secured").toBool(), false);
+
+        // Lifted off: gone about a second later; put back, listed again.
+        sim->clearTags();
+        for (int i = 0; i < 4; ++i)
+            station.pollOnce();
+        QVERIFY(pad.last().first().toList().isEmpty());
+        QCOMPARE(field.last().first().toInt(), 0);
+        sim->addTag(SimulatedTransport::makeTag("iso", 81, Barcode));
+        for (int i = 0; i < 6; ++i)
+            station.pollOnce();
+        QCOMPARE(pad.last().first().toList().size(), 1);
+        QCOMPARE(pad.last().first().toList()[0].toMap().value("itemId").toString(), Barcode);
+    }
+
     void staffCircKeepsOnOffSecurity() {
         // Tags left as ITG 16 or Tech Logic use their own pair: 01 on, 00 off.
         Station station;

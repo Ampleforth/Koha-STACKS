@@ -147,12 +147,23 @@ QByteArray SimulatedTransport::isoCommand(quint8 address, const QByteArray &data
     const quint8 command = quint8(data[0]);
     const quint8 mode = quint8(data[1]);
     if (command == feig::Inventory) {
-        if (m_tags.isEmpty())
-            return reply(feig::NoTransponder);
-        QByteArray payload(1, char(m_tags.size()));
+        QSet<QByteArray> here;
         for (const auto &tag : std::as_const(m_tags))
-            payload += QByteArray(1, char(0x03)) + char(tag.dsfid) + tag.uid;
-        return reply(feig::Ok, payload);
+            here.insert(tag.uid);
+        m_reported &= here; // a tag that left is new when it comes back
+        QByteArray records;
+        int count = 0;
+        for (const auto &tag : std::as_const(m_tags)) {
+            if (m_reportsOnce && m_reported.contains(tag.uid))
+                continue;
+            records += QByteArray(1, char(0x03)) + char(tag.dsfid) + tag.uid;
+            ++count;
+        }
+        if (m_reportsOnce)
+            m_reported = here;
+        if (!count)
+            return reply(feig::NoTransponder);
+        return reply(feig::Ok, QByteArray(1, char(count)) + records);
     }
     if ((mode & 0x07) != feig::Addressed || data.size() < 10)
         return reply(0x81);
