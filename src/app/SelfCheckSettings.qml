@@ -62,14 +62,13 @@ Item {
                     requirePin.checked = s.requirePin
                     sessionTimeout.value = s.sessionTimeout
                     exitKeys.text = s.exitKeys
-                    policies.checked = s.policies
                     newPin.clear()
                     newPinAgain.clear()
                 }
                 function save() {
                     page.save({libraryName: libraryName.text, kioskName: kioskName.text, title: kioskTitle.text, welcome: welcome.text,
                                requirePin: requirePin.checked, sessionTimeout: sessionTimeout.value,
-                               exitKeys: exitKeys.text, policies: policies.checked})
+                               exitKeys: exitKeys.text})
                 }
                 Caption {
                     Layout.fillWidth: true
@@ -239,15 +238,46 @@ Item {
                     }
                     Caption { id: mismatch; visible: false; color: page.colors.remove; text: qsTr("The two PINs aren't the same.") }
                     Caption { Layout.fillWidth: true; text: qsTr("4 to 12 digits. Only a salted hash of it is saved.") }
-                    CheckBox {
-                        id: policies
-                        visible: Qt.platform.os === "windows"
-                        text: qsTr("Take Lock, Sign out, Change password and Task Manager off the Ctrl+Alt+Delete screen")
-                    }
                     Caption {
                         Layout.fillWidth: true
                         visible: Qt.platform.os === "windows"
-                        text: qsTr("While the kiosk runs, STACKS blocks the Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and Alt+F4. No program can block Ctrl+Alt+Delete itself; with this on, its screen offers no Lock, Sign out, Change password or Task Manager. Switch user and the power button stay (only machine-wide policy removes them), and neither opens this Windows session to anyone. These are Windows' own policies for your Windows user, put back as they were when the kiosk closes (or the next time STACKS starts, if it ever stops unexpectedly).")
+                        text: qsTr("While the kiosk runs, STACKS blocks the Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and Alt+F4.")
+                    }
+                }
+                SettingsGroup {
+                    id: windowsOptions
+                    readonly property int off: page.selfCheck.windowsOptionsOff
+                    readonly property int all: page.selfCheck.windowsOptionsAll
+                    title: qsTr("Windows+L and Ctrl+Alt+Delete")
+                    visible: Qt.platform.os === "windows"
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        color: windowsOptions.off === windowsOptions.all ? page.colors.text : page.colors.edit
+                        text: windowsOptions.off === windowsOptions.all
+                              ? qsTr("Off for this Windows user: Windows+L doesn't lock the computer, and Ctrl+Alt+Delete offers no Lock, Sign out, Change password or Task Manager.")
+                              : windowsOptions.off === 0
+                                ? qsTr("On for this Windows user, in the kiosk too: Windows+L locks the computer, and Ctrl+Alt+Delete offers Lock, Sign out, Change password and Task Manager.")
+                                : qsTr("Some are off for this Windows user and some aren't: turn them all off, or restore them all.")
+                    }
+                    RowLayout {
+                        spacing: 8
+                        Button {
+                            objectName: "windowsOptionsOff"
+                            text: qsTr("Turn them off")
+                            enabled: windowsOptions.off !== windowsOptions.all
+                            onClicked: page.selfCheck.setWindowsOptionsOff(true)
+                        }
+                        Button {
+                            objectName: "windowsOptionsRestore"
+                            text: qsTr("Restore them")
+                            enabled: windowsOptions.off > 0
+                            onClicked: page.selfCheck.setWindowsOptionsOff(false)
+                        }
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        text: qsTr("No program can block Windows+L or Ctrl+Alt+Delete: only Windows' own policies for a Windows user can, and only an administrator can set them. So Windows asks for administrator permission (on a standard account, an administrator's name and password), and they stay off for this Windows user, kiosk or not, until you restore them here. Meanwhile nobody can lock the computer or open Task Manager as this user. Switch user and the power button stay, and neither opens this Windows session to anyone.")
                     }
                 }
                 StatusLine {}

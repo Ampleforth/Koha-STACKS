@@ -1,16 +1,20 @@
 #include "kiosklock.h"
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QEvent>
-#include <QFile>
-#include <QJsonArray>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QSaveFile>
+#include <QGuiApplication>
 #include <QShortcutEvent>
+#include <QWindow>
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <sddl.h>
+#include <shellapi.h>
+
+#include <iterator>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -52,52 +56,64 @@ struct Policy {
 };
 
 // The per-user policies behind Group Policy's "Ctrl+Alt+Del Options".
+// DisableLockWorkstation also stops Windows+L.
 constexpr Policy Policies[] = {
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"DisableTaskMgr"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"DisableLockWorkstation"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"DisableChangePassword"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", L"NoLogoff"},
 };
+static_assert(std::size(Policies) == std::size_t(KioskLock::WindowsOptions));
 
-// The DWORD a policy holds, or -1 when it isn't set.
-qint64 readPolicy(const Policy &policy) {
+// Whether a policy is on (a DWORD but 0) for this Windows user. Anyone may
+// read them; only administrators may change them.
+bool policyOn(const Policy &policy) {
     DWORD value = 0;
     DWORD size = sizeof(value);
-    DWORD type = 0;
-    HKEY key = nullptr;
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, policy.key, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
-        return -1;
-    const LSTATUS status = RegQueryValueExW(key, policy.name, nullptr, &type, reinterpret_cast<BYTE *>(&value), &size);
-    RegCloseKey(key);
-    return status == ERROR_SUCCESS && type == REG_DWORD ? qint64(value) : -1;
+    return RegGetValueW(HKEY_CURRENT_USER, policy.key, policy.name, RRF_RT_REG_DWORD, nullptr, &value, &size)
+               == ERROR_SUCCESS
+        && value != 0;
 }
 
-bool writePolicy(const Policy &policy, qint64 value) {
-    HKEY key = nullptr;
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, policy.key, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr)
-        != ERROR_SUCCESS)
-        return false;
-    LSTATUS status;
-    if (value < 0) {
-        status = RegDeleteValueW(key, policy.name);
-        if (status == ERROR_FILE_NOT_FOUND)
-            status = ERROR_SUCCESS;
-    } else {
-        const DWORD dword = DWORD(value);
-        status = RegSetValueExW(key, policy.name, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&dword), sizeof(dword));
+// Turns every policy on (off: the options are off) or clears it, for the
+// Windows user whose hive is HKEY_USERS\sid. Returns the first error.
+LSTATUS writePolicies(const std::wstring &sid, bool off) {
+    for (const Policy &policy : Policies) {
+        const std::wstring path = sid + L"\\" + policy.key;
+        HKEY key = nullptr;
+        LSTATUS status;
+        if (off) {
+            status = RegCreateKeyExW(HKEY_USERS, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
+            if (status == ERROR_SUCCESS) {
+                const DWORD on = 1;
+                status = RegSetValueExW(key, policy.name, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&on), sizeof(on));
+            }
+        } else {
+            status = RegOpenKeyExW(HKEY_USERS, path.c_str(), 0, KEY_SET_VALUE, &key);
+            if (status == ERROR_FILE_NOT_FOUND)
+                continue;
+            if (status == ERROR_SUCCESS) {
+                status = RegDeleteValueW(key, policy.name);
+                if (status == ERROR_FILE_NOT_FOUND)
+                    status = ERROR_SUCCESS;
+            }
+        }
+        if (key)
+            RegCloseKey(key);
+        if (status != ERROR_SUCCESS)
+            return status;
     }
-    RegCloseKey(key);
-    return status == ERROR_SUCCESS;
+    return ERROR_SUCCESS;
 }
 
 } // namespace
 #endif
 
-KioskLock::KioskLock(const QString &stateFile, QObject *parent) : QObject(parent), m_stateFile(stateFile) {}
+KioskLock::KioskLock(QObject *parent) : QObject(parent) {}
 
 KioskLock::~KioskLock() { release(); }
 
-void KioskLock::engage(bool policies) {
+void KioskLock::engage() {
     if (m_engaged)
         return;
     m_engaged = true;
@@ -108,10 +124,6 @@ void KioskLock::engage(bool policies) {
     // The screen stays on and the computer awake, whatever the power plan
     // says, until release(); Windows drops this itself if STACKS stops.
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
-    if (policies)
-        setPolicies();
-#else
-    Q_UNUSED(policies)
 #endif
 }
 
@@ -127,58 +139,111 @@ void KioskLock::release() {
     }
     SetThreadExecutionState(ES_CONTINUOUS);
 #endif
-    restorePolicies();
 }
 
-bool KioskLock::recover() { return restorePolicies(); }
-
-bool KioskLock::setPolicies() {
+int KioskLock::windowsOptionsOff() {
 #ifdef Q_OS_WIN
-    // A file left by a crash still holds the values from before it: keep it.
-    if (!QFile::exists(m_stateFile)) {
-        QJsonArray saved;
-        for (const Policy &policy : Policies)
-            saved.append(QJsonObject{{"key", QString::fromWCharArray(policy.key)},
-                                     {"name", QString::fromWCharArray(policy.name)},
-                                     {"value", double(readPolicy(policy))}});
-        QSaveFile file(m_stateFile);
-        if (!file.open(QIODevice::WriteOnly))
-            return false;
-        file.write(QJsonDocument(saved).toJson());
-        if (!file.commit())
-            return false;
-    }
-    bool ok = true;
+    int on = 0;
     for (const Policy &policy : Policies)
-        ok = writePolicy(policy, 1) && ok;
-    return ok;
+        on += policyOn(policy);
+    return on;
 #else
-    return false;
+    return -1;
 #endif
 }
 
-bool KioskLock::restorePolicies() {
-    QFile file(m_stateFile);
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
-    const QJsonArray saved = QJsonDocument::fromJson(file.readAll()).array();
-    file.close();
+QString KioskLock::windowsUserSid() {
 #ifdef Q_OS_WIN
-    bool ok = true;
-    for (const Policy &policy : Policies) {
-        qint64 value = -1;
-        for (const QJsonValue &entry : saved)
-            if (entry.toObject().value("name").toString() == QString::fromWCharArray(policy.name))
-                value = qint64(entry.toObject().value("value").toDouble(-1));
-        ok = writePolicy(policy, value) && ok;
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return {};
+    DWORD size = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &size);
+    std::vector<BYTE> buffer(size);
+    QString sid;
+    LPWSTR text = nullptr;
+    if (size && GetTokenInformation(token, TokenUser, buffer.data(), size, &size)
+        && ConvertSidToStringSidW(reinterpret_cast<const TOKEN_USER *>(buffer.data())->User.Sid, &text)) {
+        sid = QString::fromWCharArray(text);
+        LocalFree(text);
     }
-    if (ok)
-        file.remove();
-    return true;
+    CloseHandle(token);
+    return sid;
 #else
-    Q_UNUSED(saved)
-    file.remove();
-    return true;
+    return {};
+#endif
+}
+
+QString KioskLock::setWindowsOptionsOff(bool off) {
+#ifdef Q_OS_WIN
+    if (windowsOptionsOff() == (off ? WindowsOptions : 0))
+        return {};
+    const QString sid = windowsUserSid();
+    if (sid.isEmpty())
+        return tr("Windows didn't say which Windows user STACKS is running as, so nothing changed.");
+    // STACKS is an administrator already (Run as administrator, or UAC is
+    // off): no need to ask.
+    const LSTATUS direct = writePolicies(sid.toStdWString(), off);
+    if (direct == ERROR_SUCCESS)
+        return {};
+    if (direct != ERROR_ACCESS_DENIED)
+        return tr("Windows couldn't change them (error %1).").arg(direct);
+
+    // Otherwise a copy of STACKS does it as an administrator, for this
+    // Windows user even when an administrator's password runs it as theirs.
+    const std::wstring exe = QDir::toNativeSeparators(QCoreApplication::applicationFilePath()).toStdWString();
+    const std::wstring arguments = QStringLiteral("%1 %2 %3")
+                                       .arg(QLatin1String(HelperFlag),
+                                            off ? QStringLiteral("off") : QStringLiteral("restore"), sid)
+                                       .toStdWString();
+    SHELLEXECUTEINFOW run = {};
+    run.cbSize = sizeof(run);
+    run.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI;
+    if (QWindow *window = QGuiApplication::focusWindow())
+        run.hwnd = reinterpret_cast<HWND>(window->winId());
+    run.lpVerb = L"runas";
+    run.lpFile = exe.c_str();
+    run.lpParameters = arguments.c_str();
+    run.nShow = SW_HIDE;
+    if (!ShellExecuteExW(&run)) {
+        const DWORD error = GetLastError();
+        return error == ERROR_CANCELLED
+                   ? tr("Windows didn't give STACKS administrator permission, so nothing changed.")
+                   : tr("Windows couldn't run STACKS as an administrator (error %1), so nothing changed.").arg(error);
+    }
+    DWORD code = ERROR_TIMEOUT;
+    if (run.hProcess) {
+        if (WaitForSingleObject(run.hProcess, 30000) == WAIT_OBJECT_0)
+            GetExitCodeProcess(run.hProcess, &code);
+        CloseHandle(run.hProcess);
+    }
+    return code == 0 ? QString() : tr("Windows couldn't change them (error %1).").arg(code);
+#else
+    Q_UNUSED(off)
+    return tr("Only Windows has these options.");
+#endif
+}
+
+int KioskLock::windowsOptionsHelper(const QString &action, const QString &sid) {
+#ifdef Q_OS_WIN
+    if (action != u"off" && action != u"restore")
+        return ERROR_INVALID_PARAMETER;
+    // Only a SID, written Windows' own way, names a key under HKEY_USERS.
+    PSID parsed = nullptr;
+    if (!ConvertStringSidToSidW(sid.toStdWString().c_str(), &parsed))
+        return ERROR_INVALID_PARAMETER;
+    LPWSTR text = nullptr;
+    const bool written = ConvertSidToStringSidW(parsed, &text);
+    LocalFree(parsed);
+    if (!written)
+        return ERROR_INVALID_PARAMETER;
+    const std::wstring canonical(text);
+    LocalFree(text);
+    return int(writePolicies(canonical, action == u"off"));
+#else
+    Q_UNUSED(action)
+    Q_UNUSED(sid)
+    return 1;
 #endif
 }
 

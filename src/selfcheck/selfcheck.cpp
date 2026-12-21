@@ -86,7 +86,7 @@ QString moneyText(const QString &amount, const QString &currency) {
 SelfCheck::SelfCheck(const QString &dataFolder, QObject *parent, CredentialStore *credentials)
     : QObject(parent), m_dataFolder(dataFolder), m_credentials(credentials ? *credentials : systemCredentials()),
       m_settings(defaultSettings()), m_events(QDir(dataFolder).filePath("events-cache.xml")),
-      m_lock(QDir(dataFolder).filePath("kiosk-policies.json")), m_log(QDir(dataFolder).filePath("selfcheck-log.csv")) {
+      m_log(QDir(dataFolder).filePath("selfcheck-log.csv")) {
     QFile file(QDir(m_dataFolder).filePath("selfcheck.json"));
     if (file.open(QIODevice::ReadOnly)) {
         const QVariantMap saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
@@ -96,8 +96,9 @@ SelfCheck::SelfCheck(const QString &dataFolder, QObject *parent, CredentialStore
     }
     m_sipPasswordSaved = m_settings.value("sip").toMap().value("passwordSaved").toBool();
     m_smtpPasswordSaved = m_settings.value("smtp").toMap().value("passwordSaved").toBool();
-    // Windows policies a crash left set go back as they were.
-    m_lock.recover();
+    // Left by STACKS 1.2.1 and before, which tried to set Windows' policies
+    // only while the kiosk ran (Self Check Settings sets them now).
+    QFile::remove(QDir(m_dataFolder).filePath("kiosk-policies.json"));
     connect(&m_lock, &KioskLock::activity, this, &SelfCheck::activity);
 
     m_idle.setSingleShot(true);
@@ -146,7 +147,6 @@ QVariantMap SelfCheck::defaultSettings() {
         {"requirePin", true},
         {"sessionTimeout", 60},       // seconds without a touch before "Still there?"
         {"exitKeys", QStringLiteral("Ctrl+Alt+F2")},
-        {"policies", true},           // Windows: no Lock, Sign out, Change password or Task Manager on Ctrl+Alt+Delete
         // Receipts
         {"printReceipts", true},
         {"printer", QString()},       // empty: the default printer
@@ -308,7 +308,7 @@ bool SelfCheck::saveSettings(const QVariantMap &changes) {
         setStatus(tr("The email subject must be one line, and the kiosk name at most 100 characters."));
         return false;
     }
-    for (const char *key : {"requirePin", "policies", "printReceipts", "receiptLogo", "emailReceipts"})
+    for (const char *key : {"requirePin", "printReceipts", "receiptLogo", "emailReceipts"})
         next.insert(key, next.value(key).toBool());
     if (!writeSettings(next))
         return false;
@@ -625,6 +625,23 @@ void SelfCheck::removeLogo() {
     setStatus(tr("Logo removed."));
 }
 
+void SelfCheck::setWindowsOptionsOff(bool off) {
+    const QString error = KioskLock::setWindowsOptionsOff(off);
+    const int now = KioskLock::windowsOptionsOff();
+    emit windowsOptionsChanged();
+    if (!error.isEmpty())
+        setStatus(error);
+    else if (now != (off ? KioskLock::WindowsOptions : 0))
+        setStatus(tr("Windows didn't change them all. Try again."));
+    else if (off)
+        setStatus(tr("Windows+L and Ctrl+Alt+Delete's Lock, Sign out, Change password and Task Manager are off for "
+                     "this Windows user until you restore them here. If one still works, sign out of Windows and "
+                     "back in."));
+    else
+        setStatus(tr("Windows+L and Ctrl+Alt+Delete's Lock, Sign out, Change password and Task Manager are back for "
+                     "this Windows user."));
+}
+
 QString SelfCheck::keyText(int key, int modifiers) const {
     if (key == Qt::Key_Control || key == Qt::Key_Alt || key == Qt::Key_Shift || key == Qt::Key_Meta
         || key == Qt::Key_AltGr || key == 0 || key == Qt::Key_unknown)
@@ -696,7 +713,7 @@ bool SelfCheck::start() {
     configureFeed();
     refreshSlides();
     m_lock.setExitKeys(QKeySequence::fromString(m_settings.value("exitKeys").toString(), QKeySequence::PortableText));
-    m_lock.engage(m_settings.value("policies").toBool());
+    m_lock.engage();
     // Koha's session is ready before the first patron comes.
     m_sip.login([](const SipClient::Response &) {});
     log(QStringLiteral("kioskStarted"));

@@ -14,9 +14,16 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "kiosklock.h"
 #include "releaseupdates.h"
 
 int main(int argc, char *argv[]) {
+    // Self Check Settings runs STACKS this way, as an administrator, to turn
+    // Windows+L and Ctrl+Alt+Delete's options off or restore them for a
+    // Windows user (see KioskLock). Nothing else starts.
+    if (argc == 4 && qstrcmp(argv[1], KioskLock::HelperFlag) == 0)
+        return KioskLock::windowsOptionsHelper(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
+
     QApplication app(argc, argv);
     app.setApplicationName("STACKS");
     app.setApplicationVersion(STACKS_VERSION);

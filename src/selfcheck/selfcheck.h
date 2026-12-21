@@ -74,6 +74,11 @@ class SelfCheck : public QObject {
     Q_PROPERTY(QString logPath READ logPath CONSTANT)
     // The library's logo for the kiosk (a file URL), or empty.
     Q_PROPERTY(QUrl logo READ logo NOTIFY settingsChanged)
+    // Windows: how many of Windows+L and Ctrl+Alt+Delete's Lock, Sign out,
+    // Change password and Task Manager are off for this Windows user, 0 to
+    // windowsOptionsAll; -1 elsewhere. See KioskLock.
+    Q_PROPERTY(int windowsOptionsOff READ windowsOptionsOff NOTIFY windowsOptionsChanged)
+    Q_PROPERTY(int windowsOptionsAll READ windowsOptionsAll CONSTANT)
 
 public:
     explicit SelfCheck(const QString &dataFolder, QObject *parent = nullptr, CredentialStore *credentials = nullptr);
@@ -88,6 +93,8 @@ public:
     QString status() const { return m_status; }
     bool testing() const { return m_testing; }
     bool running() const { return m_running; }
+    int windowsOptionsOff() const { return KioskLock::windowsOptionsOff(); }
+    int windowsOptionsAll() const { return KioskLock::WindowsOptions; }
     QString state() const { return m_state; }
     QString message() const { return m_message; }
     QVariantMap patron() const { return m_patron; }
@@ -124,6 +131,10 @@ public:
     // on the file it came from.
     Q_INVOKABLE bool setLogo(const QUrl &file);
     Q_INVOKABLE void removeLogo();
+    // Turns Windows+L and Ctrl+Alt+Delete's options off for this Windows
+    // user (off), or restores them, for good. Windows asks for administrator
+    // permission. Reports in status.
+    Q_INVOKABLE void setWindowsOptionsOff(bool off);
     // A key and its modifiers as settings write them, such as "Ctrl+Alt+F2".
     Q_INVOKABLE QString keyText(int key, int modifiers) const;
     Q_INVOKABLE void refreshSlides();
@@ -202,6 +213,7 @@ signals:
     void accountChanged();
     void warningChanged();
     void slideImagesChanged();
+    void windowsOptionsChanged();
     // Someone used the kiosk (for the screensaver).
     void activitySeen();
     // For the reader: turn an item's security on or off; answered by

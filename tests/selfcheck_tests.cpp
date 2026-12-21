@@ -978,16 +978,58 @@ private slots:
     // Kiosk Mode keeps the screen on and the computer awake until it ends.
     void kioskKeepsScreenOn() {
 #ifdef Q_OS_WIN
-        QTemporaryDir dir;
-        KioskLock lock(dir.filePath("kiosk-policies.json"));
+        KioskLock lock;
         constexpr EXECUTION_STATE Awake = ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED;
-        lock.engage(false);
+        lock.engage();
         // Each call returns the state before it: what the lock set.
         QCOMPARE(SetThreadExecutionState(Awake) & Awake, Awake);
         lock.release();
         QCOMPARE(SetThreadExecutionState(ES_CONTINUOUS) & Awake, EXECUTION_STATE(ES_CONTINUOUS));
 #else
         QSKIP("Windows only: elsewhere the kiosk leaves the screen to the system.");
+#endif
+    }
+
+    // Self Check Settings turns Windows+L and Ctrl+Alt+Delete's options off
+    // for this Windows user, and restores them. Writing these policies takes
+    // an administrator, which the CI's Windows runs as.
+    void windowsOptions() {
+#ifdef Q_OS_WIN
+        const QString sid = KioskLock::windowsUserSid();
+        QVERIFY(sid.startsWith("S-1-"));
+        if (KioskLock::windowsOptionsOff() != 0)
+            QSKIP("This Windows user has some of the policies set already: leaving them alone.");
+        // The elevated helper takes nothing but off or restore and a SID.
+        QCOMPARE(KioskLock::windowsOptionsHelper("on", sid), int(ERROR_INVALID_PARAMETER));
+        QCOMPARE(KioskLock::windowsOptionsHelper("off", sid + "\\..\\x"), int(ERROR_INVALID_PARAMETER));
+        QCOMPARE(KioskLock::windowsOptionsOff(), 0);
+        const int helped = KioskLock::windowsOptionsHelper("off", sid);
+        if (helped == ERROR_ACCESS_DENIED)
+            QSKIP("Needs an administrator, as Windows' policies do.");
+        QCOMPARE(helped, 0);
+        QCOMPARE(KioskLock::windowsOptionsOff(), KioskLock::WindowsOptions);
+        QCOMPARE(KioskLock::windowsOptionsHelper("restore", sid), 0);
+        QCOMPARE(KioskLock::windowsOptionsOff(), 0);
+
+        // As Self Check Settings does it: an administrator already, so
+        // nothing asks.
+        QTemporaryDir dir;
+        MemoryCredentials credentials;
+        SelfCheck sc(dir.path(), nullptr, &credentials);
+        QSignalSpy changed(&sc, &SelfCheck::windowsOptionsChanged);
+        sc.setWindowsOptionsOff(true);
+        QCOMPARE(sc.windowsOptionsOff(), KioskLock::WindowsOptions);
+        QVERIFY2(sc.status().contains("off for this Windows user"), qPrintable(sc.status()));
+        sc.setWindowsOptionsOff(false);
+        QCOMPARE(sc.windowsOptionsOff(), 0);
+        QVERIFY2(sc.status().contains("are back"), qPrintable(sc.status()));
+        QCOMPARE(changed.size(), 2);
+#else
+        QTemporaryDir dir;
+        MemoryCredentials credentials;
+        SelfCheck sc(dir.path(), nullptr, &credentials);
+        QCOMPARE(sc.windowsOptionsOff(), -1);
+        QCOMPARE(KioskLock::windowsOptionsHelper("off", "S-1-5-18"), 1);
 #endif
     }
 

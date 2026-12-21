@@ -11,28 +11,46 @@
 //
 // On Windows it blocks the keys that leave a full-screen program (the
 // Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc, Alt+F4 and
-// Alt+Space), keeps the screen on and the computer awake (engage() and
-// release() run on one thread, which stays alive) and, with `policies`, sets the per-user Windows policies that
-// take Lock (which also stops Windows+L), Sign out, Change password and Task
-// Manager off the Ctrl+Alt+Delete screen. No program can block Ctrl+Alt+Delete
-// itself, and Switch user and the power button stay: only machine-wide policy
-// removes those, and neither opens this Windows session to anyone. The policies' earlier values are written to
-// `stateFile` first and put back on release(), or by recover() on the next
-// start if STACKS stopped without releasing them. Elsewhere only the activity
-// is watched.
+// Alt+Space) and keeps the screen on and the computer awake (engage() and
+// release() run on one thread, which stays alive). Elsewhere only the
+// activity is watched.
+//
+// No program can block Windows+L or Ctrl+Alt+Delete. Only Windows' per-user
+// policies take Lock (and with it Windows+L), Sign out, Change password and
+// Task Manager away, and only an administrator can set them, even for their
+// own Windows user. So Self Check Settings turns them off, or restores them,
+// for good rather than with the kiosk: setWindowsOptionsOff asks Windows for
+// administrator permission and runs STACKS.exe as windowsOptionsHelper.
+// Switch user and the power button stay: only machine-wide policy removes
+// those, and neither opens this Windows session to anyone.
 class KioskLock : public QObject {
     Q_OBJECT
 
 public:
-    explicit KioskLock(const QString &stateFile, QObject *parent = nullptr);
+    explicit KioskLock(QObject *parent = nullptr);
     ~KioskLock() override;
 
     void setExitKeys(const QKeySequence &keys) { m_exitKeys = keys; }
-    void engage(bool policies);
+    void engage();
     void release();
     bool engaged() const { return m_engaged; }
-    // Puts back policies a crash left set. Returns whether there were any.
-    bool recover();
+
+    // How many of the four policies are set for this Windows user: 0 (all
+    // of Windows' options there) to WindowsOptions (all off); -1 off Windows.
+    static constexpr int WindowsOptions = 4;
+    static int windowsOptionsOff();
+    // Turns them all off (off) or restores them all, as an administrator:
+    // directly if STACKS is one already, or else through an elevated copy of
+    // STACKS, which Windows asks permission for. Returns what went wrong, or
+    // an empty string.
+    static QString setWindowsOptionsOff(bool off);
+    // `STACKS.exe --windows-options off|restore SID`, as an administrator:
+    // sets or clears the policies for the Windows user with that SID. Returns
+    // 0, or the Windows error (the elevated process's exit code).
+    static constexpr const char *HelperFlag = "--windows-options";
+    static int windowsOptionsHelper(const QString &action, const QString &sid);
+    // This Windows user's SID; empty off Windows.
+    static QString windowsUserSid();
 
 signals:
     // A key, click, touch or wheel turn; at most twice a second.
@@ -42,10 +60,6 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    bool setPolicies();
-    bool restorePolicies();
-
-    QString m_stateFile;
     QKeySequence m_exitKeys;
     QElapsedTimer m_lastActivity;
     bool m_engaged = false;

@@ -33,7 +33,7 @@ target_compile_definitions(stacks_core PUBLIC STACKS_VERSION="${PROJECT_VERSION}
 target_link_libraries(stacks_core PUBLIC
   Qt6::Core Qt6::Gui Qt6::Widgets Qt6::PrintSupport Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
 if(WIN32)
-  target_link_libraries(stacks_core PUBLIC winmm crypt32 Advapi32 Comdlg32 Gdi32 User32 Winspool)
+  target_link_libraries(stacks_core PUBLIC winmm crypt32 Advapi32 Comdlg32 Gdi32 Shell32 User32 Winspool)
 endif()
 if(MSVC)
   target_compile_options(stacks_core PUBLIC /W4 /utf-8)
