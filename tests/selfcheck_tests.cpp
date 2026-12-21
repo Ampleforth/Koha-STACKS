@@ -326,6 +326,11 @@ QString calendarDate(const QDateTime &time) {
     return time.toString("MM/dd/yy @ h:mm") + (time.time().hour() < 12 ? "am" : "pm");
 }
 
+// And an all-day event's day: "12/25/26".
+QString calendarDay(const QDate &day) {
+    return day.toString("MM/dd/yy");
+}
+
 // The usual patron and items for a visit.
 void stock(FakeSip &sip) {
     sip.patrons.insert("21234000999991", {"4321", "Avery Example", "avery@example.org", {"OLD1"},
@@ -514,11 +519,36 @@ private slots:
                      calendarDate(now.addDays(40)) + " -\n" + calendarDate(now.addDays(40).addSecs(3600))
                          + "\nCentral Library\n<p>Later.</p>",
                      {"Fair"});
+        // All-day events have only the day, and an event at several branches
+        // lists each on its own line.
+        feed += item("Holiday Closure",
+                     calendarDay(today) + "\nCentral Library\nNorth Branch\nWestside Branch\n<p>All branches closed.</p>",
+                     {"Closure"});
+        feed += item("Long Weekend Closure",
+                     calendarDay(today.addDays(-1)) + " -\n" + calendarDay(today.addDays(1)) + "\nWestside Branch\n<p>Back soon.</p>",
+                     {"Closure"});
+        feed += item("Staff Day", calendarDay(today.addDays(3)) + "\nCentral Library\n<p>Closed for staff training.</p>",
+                     {"Closure"});
+        feed += item("Closed Yesterday", calendarDay(today.addDays(-1)) + "\nCentral Library\n<p>Over.</p>", {"Closure"});
+        feed += item("Far Future Closure", calendarDay(today.addDays(40)) + "\nCentral Library\n<p>Later.</p>", {"Closure"});
+        // Text written without HTML after the branch is part of the description.
+        feed += item("Knitting Circle",
+                     calendarDate(QDateTime(today.addDays(2), QTime(14, 0))) + " -\n"
+                         + calendarDate(QDateTime(today.addDays(2), QTime(15, 0)))
+                         + "\nCentral Library - Meeting Room A\nCentral Library\nBring a friend and your needles.\n"
+                           "<p>Yarn provided.</p>",
+                     {"Crafts", "Adults"});
         // An ordinary RSS item: a date, a picture as an enclosure.
         feed += "<item><title>Plain RSS Talk</title><link>https://news.example.org/talk</link><pubDate>"
             + QLocale::c().toString(QDateTime(today.addDays(2), QTime(18, 30)).toUTC(), "ddd, dd MMM yyyy HH:mm:ss") + " GMT"
             + "</pubDate><enclosure url=\"https://news.example.org/talk.png\" type=\"image/png\" length=\"1\"/>"
               "<description>&lt;p&gt;A talk.&lt;/p&gt;</description></item>";
+        // Feeds also write North American zones, and the wrong weekday.
+        const QDateTime lecture = QDateTime(today.addDays(4), QTime(15, 0)).toUTC().addSecs(-5 * 3600);
+        feed += "<item><title>Plain RSS Lecture</title><link>https://news.example.org/lecture</link><pubDate>"
+            + QLocale::c().dayName(lecture.date().dayOfWeek() % 7 + 1, QLocale::ShortFormat) + ", "
+            + QLocale::c().toString(lecture, "dd MMM yyyy HH:mm:ss") + " EST"
+            + "</pubDate><description>A lecture.</description></item>";
         feed += "</channel></rss>";
 
         EventsFeed::Filter filter;
@@ -527,16 +557,24 @@ private slots:
         QStringList titles;
         for (const QVariant &event : events)
             titles.append(event.toMap().value("title").toString());
-        // Past and too-far events are left out; ongoing first, then by start.
-        QCOMPARE(titles, QStringList({"Winter Art Show", "Toddler Storytime", "Plain RSS Talk"}));
+        // Past and too-far events are left out, all-day ones too; ongoing
+        // first, then by start.
+        QCOMPARE(titles, QStringList({"Winter Art Show", "Long Weekend Closure", "Holiday Closure", "Toddler Storytime",
+                                      "Knitting Circle", "Plain RSS Talk", "Staff Day", "Plain RSS Lecture"}));
+        const auto titled = [](const QVariantList &list, const QString &title) {
+            for (const QVariant &event : list)
+                if (event.toMap().value("title").toString() == title)
+                    return event.toMap();
+            return QVariantMap();
+        };
 
-        const QVariantMap art = events.at(0).toMap();
+        const QVariantMap art = titled(events, "Winter Art Show");
         QCOMPARE(art.value("day").toString(), today.toString(Qt::ISODate));
         QVERIFY2(art.value("timeText").toString().startsWith("Ongoing until"), qPrintable(art.value("timeText").toString()));
         QCOMPARE(art.value("location").toString(), QString("Westside Branch"));
         QCOMPARE(art.value("ages").toStringList(), QStringList({"All Ages"}));
 
-        const QVariantMap story = events.at(1).toMap();
+        const QVariantMap story = titled(events, "Toddler Storytime");
         QCOMPARE(story.value("day").toString(), today.addDays(1).toString(Qt::ISODate));
         QVERIFY(story.value("timeText").toString().contains("10:00"));
         QVERIFY(story.value("timeText").toString().contains("11:00"));
@@ -550,15 +588,48 @@ private slots:
         QVERIFY(!body.contains("<a") && body.contains("Register"));
         QCOMPARE(story.value("summary").toString(), QString("Songs & stories for little ones. Ages 2–3. Register"));
 
-        const QVariantMap talk = events.at(2).toMap();
+        const QVariantMap talk = titled(events, "Plain RSS Talk");
         QCOMPARE(talk.value("image").toString(), QString("https://news.example.org/talk.png"));
         QCOMPARE(talk.value("summary").toString(), QString("A talk."));
+        QCOMPARE(talk.value("start").toString(), QDateTime(today.addDays(2), QTime(18, 30)).toString(Qt::ISODate));
+        QCOMPARE(talk.value("day").toString(), today.addDays(2).toString(Qt::ISODate));
+        QCOMPARE(titled(events, "Plain RSS Lecture").value("start").toString(),
+                 QDateTime(today.addDays(4), QTime(15, 0)).toString(Qt::ISODate));
 
-        // Only some branches.
+        // All day: today, a few days ahead, and one already going.
+        const QVariantMap holiday = titled(events, "Holiday Closure");
+        QCOMPARE(holiday.value("day").toString(), today.toString(Qt::ISODate));
+        QCOMPARE(holiday.value("timeText").toString(), QString("All day"));
+        QCOMPARE(holiday.value("places").toStringList(), QStringList({"Central Library", "North Branch", "Westside Branch"}));
+        QCOMPARE(holiday.value("location").toString(), QString()); // several, and no filter to pick one
+        QCOMPARE(holiday.value("room").toString(), QString());
+        const QVariantMap staff = titled(events, "Staff Day");
+        QCOMPARE(staff.value("day").toString(), today.addDays(3).toString(Qt::ISODate));
+        QCOMPARE(staff.value("timeText").toString(), QString("All day"));
+        QCOMPARE(staff.value("location").toString(), QString("Central Library"));
+        const QVariantMap weekend = titled(events, "Long Weekend Closure");
+        QCOMPARE(weekend.value("day").toString(), today.toString(Qt::ISODate));
+        QCOMPARE(weekend.value("timeText").toString(),
+                 QString("Ongoing until %1").arg(today.addDays(1).toString("MMM d")));
+
+        const QVariantMap knitting = titled(events, "Knitting Circle");
+        QCOMPARE(knitting.value("location").toString(), QString("Central Library"));
+        QCOMPARE(knitting.value("room").toString(), QString("Meeting Room A"));
+        QVERIFY(knitting.value("body").toString().startsWith("<p>Bring a friend and your needles.</p>"));
+        QCOMPARE(knitting.value("summary").toString(), QString("Bring a friend and your needles. Yarn provided."));
+
+        // Only some branches: an event at several shows the one asked for.
         filter.locations = {"westside"};
         const QVariantList westside = EventsFeed::parse(feed.toUtf8(), now, filter);
-        QCOMPARE(westside.size(), 1);
-        QCOMPARE(westside.first().toMap().value("title").toString(), QString("Winter Art Show"));
+        titles.clear();
+        for (const QVariant &event : westside)
+            titles.append(event.toMap().value("title").toString());
+        for (const QVariant &e : events) qDebug() << e.toMap().value("title") << e.toMap().value("start");
+        QCOMPARE(titles, QStringList({"Winter Art Show", "Long Weekend Closure", "Holiday Closure"}));
+        QCOMPARE(titled(westside, "Holiday Closure").value("location").toString(), QString("Westside Branch"));
+        filter.locations = {"North Branch", "Central"};
+        QCOMPARE(titled(EventsFeed::parse(feed.toUtf8(), now, filter), "Holiday Closure").value("location").toString(),
+                 QString("Central Library"));
 
         // Long descriptions are cut at a word for the list.
         QVERIFY(EventsFeed::cleanHtml("<iframe src=x>bad</iframe><p style='x'>ok<img src=y></p>") == "<p>ok</p>");

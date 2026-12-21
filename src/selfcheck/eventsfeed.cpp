@@ -67,15 +67,47 @@ const QRegularExpression &calendarDate() {
     return pattern;
 }
 
-QDateTime dateFrom(const QRegularExpressionMatch &match) {
+// LibraryCalendar's all-day events: a line with only the day, "12/25/26"
+// ("12/24/26 -" then "12/26/26" for several days).
+const QRegularExpression &calendarDay() {
+    static const QRegularExpression pattern(QStringLiteral("^(\\d{1,2})/(\\d{1,2})/(\\d{2,4})\\s*-?$"));
+    return pattern;
+}
+
+QDate dayFrom(const QRegularExpressionMatch &match) {
     int year = match.captured(3).toInt();
     if (year < 100)
         year += 2000;
+    return QDate(year, match.captured(1).toInt(), match.captured(2).toInt());
+}
+
+QDateTime dateFrom(const QRegularExpressionMatch &match) {
     int hour = match.captured(4).toInt() % 12;
     if (match.captured(6).compare(QStringLiteral("pm"), Qt::CaseInsensitive) == 0)
         hour += 12;
-    return QDateTime(QDate(year, match.captured(1).toInt(), match.captured(2).toInt()),
-                     QTime(hour, match.captured(5).toInt()));
+    return QDateTime(dayFrom(match), QTime(hour, match.captured(5).toInt()));
+}
+
+// An RSS pubDate. Qt reads RFC 2822 dates only with a numeric zone and the
+// right weekday, but feeds often write "GMT" or "EST", and get the weekday wrong.
+QDateTime rssDate(const QString &text) {
+    static const QHash<QString, QString> zones{
+        {"GMT", "+0000"}, {"UT", "+0000"}, {"UTC", "+0000"}, {"Z", "+0000"}, {"EST", "-0500"}, {"EDT", "-0400"},
+        {"CST", "-0600"}, {"CDT", "-0500"}, {"MST", "-0700"}, {"MDT", "-0600"}, {"PST", "-0800"}, {"PDT", "-0700"}};
+    static const QRegularExpression weekday(QStringLiteral("^[A-Za-z]+,\\s*"));
+    static const QRegularExpression zone(QStringLiteral("\\s([A-Za-z]{1,3})$"));
+    QString date = text.trimmed();
+    date.remove(weekday);
+    if (const auto match = zone.match(date); match.hasMatch())
+        date.replace(match.capturedStart(1), match.capturedLength(1),
+                     zones.value(match.captured(1).toUpper(), QStringLiteral("+0000")));
+    return QDateTime::fromString(date, Qt::RFC2822Date).toLocalTime();
+}
+
+// A line of an event's description written as text rather than HTML: a
+// sentence, not a branch name.
+bool proseLine(const QString &line) {
+    return line.size() > 80 || line.endsWith(u'.') || line.endsWith(u'!') || line.endsWith(u'?');
 }
 
 QString firstImage(const QString &html) {
@@ -114,47 +146,64 @@ QString summaryOf(const QString &text) {
 QString timeOf(const QDateTime &time) { return time.time().toString(QStringLiteral("h:mm ap")); }
 
 QVariantMap eventFrom(const RawItem &item, const QDateTime &now) {
-    QString description = item.description;
     QDateTime start, end;
     QString location, room, body;
-    QList<QRegularExpressionMatch> dates;
-    for (auto it = calendarDate().globalMatch(description); it.hasNext() && dates.size() < 2;)
-        dates.append(it.next());
-    if (!dates.isEmpty()) {
-        // LibraryCalendar: picture, dates, location lines, then the HTML.
-        start = dateFrom(dates.first());
-        if (dates.size() > 1)
-            end = dateFrom(dates.at(1));
-        static const QRegularExpression img(QStringLiteral("<img\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
-        description.remove(img);
-        QStringList meta;
-        QStringList html;
-        for (const QString &raw : description.split(u'\n')) {
-            const QString line = raw.trimmed();
-            if (line.isEmpty())
-                continue;
-            if (!html.isEmpty() || line.startsWith(u'<')) {
-                html.append(line);
-                continue;
-            }
-            if (!calendarDate().match(line).hasMatch())
-                meta.append(textOf(line));
+    QStringList places;
+
+    // LibraryCalendar: picture, the start and end, the room and branch
+    // lines, then the HTML.
+    static const QRegularExpression img(QStringLiteral("<img\\b[^>]*>"), QRegularExpression::CaseInsensitiveOption);
+    QList<QDateTime> times;
+    QList<QDate> days;
+    QStringList meta, html;
+    for (const QString &raw : QString(item.description).remove(img).split(u'\n')) {
+        const QString line = raw.trimmed();
+        if (line.isEmpty())
+            continue;
+        if (!html.isEmpty() || line.startsWith(u'<')) {
+            html.append(line);
+        } else if (const auto time = calendarDate().match(line); time.hasMatch()) {
+            if (times.size() < 2)
+                times.append(dateFrom(time));
+        } else if (const auto day = calendarDay().match(line); day.hasMatch()) {
+            if (days.size() < 2)
+                days.append(dayFrom(day));
+        } else {
+            meta.append(textOf(line));
         }
-        if (meta.size() >= 2) {
-            // "Branch - Room", then "Branch".
-            location = meta.at(1);
-            room = meta.first();
-            if (room.startsWith(location + QStringLiteral(" - ")))
-                room = room.mid(location.size() + 3);
-            else if (room == location)
-                room.clear();
-        } else if (!meta.isEmpty()) {
-            location = meta.first();
+    }
+    if (!times.isEmpty() || !days.isEmpty()) {
+        if (!times.isEmpty()) {
+            start = times.first();
+            if (times.size() > 1)
+                end = times.at(1);
+        } else {
+            // All day: to the end of the last day.
+            start = QDateTime(days.first(), QTime(0, 0));
+            end = QDateTime(days.last(), QTime(23, 59));
         }
-        body = html.join(u'\n');
+        // "Branch - Room" then "Branch"; or one line per branch (an event at
+        // several, such as a closure); then any text written without HTML.
+        qsizetype next = 0;
+        if (meta.size() >= 2 && meta.at(0).startsWith(meta.at(1) + QStringLiteral(" - "))) {
+            room = meta.at(0).mid(meta.at(1).size() + 3);
+            places.append(meta.at(1));
+            next = 2;
+        } else {
+            for (; next < meta.size() && !proseLine(meta.at(next)); ++next)
+                if (!places.contains(meta.at(next)))
+                    places.append(meta.at(next));
+        }
+        // One of several branches is named once a filter picks it.
+        if (places.size() == 1)
+            location = places.first();
+        QStringList paragraphs;
+        for (const QString &text : meta.mid(next))
+            paragraphs.append(QStringLiteral("<p>%1</p>").arg(text.toHtmlEscaped()));
+        body = (paragraphs + html).join(u'\n');
     } else {
         body = item.content.isEmpty() ? item.description : item.content;
-        start = QDateTime::fromString(item.pubDate.trimmed(), Qt::RFC2822Date).toLocalTime();
+        start = rssDate(item.pubDate);
     }
     if (!item.content.isEmpty() && body.trimmed().isEmpty())
         body = item.content;
@@ -204,6 +253,7 @@ QVariantMap eventFrom(const RawItem &item, const QDateTime &now) {
             {"day", day},
             {"timeText", timeText},
             {"location", location},
+            {"places", places},
             {"room", room},
             {"image", image},
             {"summary", summaryOf(EventsFeed::plainText(clean))},
@@ -378,10 +428,22 @@ QVariantList EventsFeed::parse(const QByteArray &xml, const QDateTime &now, cons
                 continue;
         }
         if (!filter.locations.isEmpty()) {
-            const QString where = event.value("location").toString() + u' ' + event.value("room").toString();
-            if (std::none_of(filter.locations.begin(), filter.locations.end(),
-                             [&](const QString &place) { return where.contains(place.trimmed(), Qt::CaseInsensitive); }))
+            // The first of the event's branches the filter names, with its room.
+            const QString room = event.value("room").toString();
+            QStringList places = event.value("places").toStringList();
+            if (places.isEmpty())
+                places.append(QString());
+            const auto wanted = [&](const QString &place) {
+                const QString where = place + u' ' + room;
+                return std::any_of(filter.locations.begin(), filter.locations.end(), [&](const QString &name) {
+                    return where.contains(name.trimmed(), Qt::CaseInsensitive);
+                });
+            };
+            const auto found = std::find_if(places.cbegin(), places.cend(), wanted);
+            if (found == places.cend())
                 continue;
+            if (event.value("location").toString().isEmpty())
+                event.insert("location", *found);
         }
         events.append(event);
     }
