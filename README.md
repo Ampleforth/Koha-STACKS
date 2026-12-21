@@ -303,7 +303,7 @@ Out of place means out of the longest run of scans that's already in call number
 
 ## Self Check
 
-**Start Kiosk Mode** fills the screen with Self Check, for patrons. They sign in by scanning their library card (or typing it on the screen) and entering their PIN, then check items out by placing them on the reader, which turns each one's security off, or by scanning their barcodes. Items Koha refuses say why, and are retried if they're lifted and put back. **My account** shows their loans, which they can renew, their holds ready to pick up and what they owe. **I'm done** offers a printed or emailed receipt, or none; a session nobody touches asks if they're still there, then signs them out without one.
+**Start Kiosk Mode** fills the screen with Self Check, for patrons. They sign in by scanning their library card (or typing it on the screen) and entering their PIN, then check items out by placing them on the reader, which turns each one's security off, or by scanning their barcodes. Items Koha refuses say why, and are retried if they're lifted and put back; so is an item whose security didn't go off. **My account** shows their loans, which they can renew, their holds ready to pick up and what they owe. **I'm done** offers a printed or emailed receipt, or none; a session nobody touches asks if they're still there, then signs them out without one.
 
 While nobody is signed in, the welcome screen lists the library's upcoming events from its RSS feed, with their pictures, by day; a tap opens an event in full. After a few idle minutes a screensaver shows the events as a full-screen slideshow, with a different transition each time, or the pictures in a folder of your choosing. Your library's name and logo head the screen; the logo is shown at a set height, so square and wide logos both fit.
 
@@ -320,7 +320,7 @@ Kiosk Mode leaves nothing else within reach. The kiosk covers the whole screen a
 - **Kiosk**: your library's name and logo, the heading and welcome, the kiosk's name for its reports, whether patrons enter a PIN, how many seconds an idle session lasts, the exit keys (one key with at least two of Ctrl, Alt and Shift) and the staff PIN, kept only as a salted hash. On Windows, whether to take the options off the Ctrl+Alt+Delete screen.
 - **SIP2**: Koha's SIP2 server, port, institution, username, password, location, TLS (on by default) and checksums. **Save and test** logs in and asks the server for its status.
 - **Email**: the mail server receipts and reports go through: address, STARTTLS, TLS or none, port, login and the From address. **Save and send test** sends a test message.
-- **Receipts**: printed receipts and the printer, emailed receipts and their subject, and text for the top and bottom of each receipt.
+- **Receipts**: printed receipts, the printer and whether the logo goes at the top, emailed receipts and their subject, and text for the top and bottom of each receipt. A printed receipt is only as long as its text; if a receipt printer still feeds a whole page, choose its roll paper size (such as 80 × 3276 mm) in the printer's preferences.
 - **Events and screensaver**: the events feed's address (LibraryCalendar feeds and ordinary RSS both work), which branches to show and how many days ahead, how often to refresh, and the screensaver: after how many minutes, the events or a folder of pictures, and how long each slide shows.
 - **Reports**: report emails: to whom, daily, weekly or monthly, and at what hour.
 

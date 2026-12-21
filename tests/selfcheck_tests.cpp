@@ -4,6 +4,7 @@
 
 #include <QGuiApplication>
 #include <QPainter>
+#include <QPrinter>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
@@ -815,16 +816,30 @@ private slots:
         QCOMPARE(book2.value("message").toString(), QString("This item is on hold for another patron."));
 
         // A scanned barcode: checked out, no security change while it isn't
-        // on the pad; put on the pad, its security goes off, here failing.
+        // on the pad; put on the pad, its security goes off, here failing:
+        // tried again while it's there, then it fails.
         sc.itemEntered("BOOK3");
         QTRY_COMPARE(sc.items().first().toMap().value("status").toString(), QString("out"));
         QCOMPARE(security.size(), 1);
         sc.setPad({QVariantMap{{"uid", "E001"}, {"itemId", "BOOK1"}}, QVariantMap{{"uid", "E003"}, {"itemId", "BOOK3"}}});
-        QCOMPARE(security.size(), 2);
-        QCOMPARE(security.last().at(1).toString(), QString("BOOK3"));
-        sc.securitySet({{"id", security.last().at(0)}, {"outcome", "failed"}});
+        for (int attempt = 1; attempt <= 3; ++attempt) {
+            QTRY_COMPARE(security.size(), 1 + attempt);
+            QCOMPARE(security.last().at(1).toString(), QString("BOOK3"));
+            QVERIFY(sc.busy());
+            sc.securitySet({{"id", security.last().at(0)}, {"outcome", "failed"}, {"message", "Fictional RF trouble."}});
+        }
         QCOMPARE(sc.items().first().toMap().value("security").toString(), QString("failed"));
+        QVERIFY(sc.items().first().toMap().value("message").toString().contains("Put it back on the pad"));
+        QTest::qWait(700);
+        QCOMPARE(security.size(), 4); // no more tries
         QCOMPARE(sc.checkedOut(), 2);
+        // Lifted and put back: tried again, and this time it works.
+        sc.setPad({QVariantMap{{"uid", "E001"}, {"itemId", "BOOK1"}}});
+        sc.setPad({QVariantMap{{"uid", "E001"}, {"itemId", "BOOK1"}}, QVariantMap{{"uid", "E003"}, {"itemId", "BOOK3"}}});
+        QCOMPARE(security.size(), 5);
+        sc.securitySet({{"id", security.last().at(0)}, {"outcome", "unsecured"}});
+        QCOMPARE(sc.items().first().toMap().value("security").toString(), QString("off"));
+        QVERIFY(sc.items().first().toMap().value("message").toString().isEmpty());
 
         // The account: loans with titles and due dates, holds ready, fines.
         sc.loadAccount();
@@ -896,6 +911,7 @@ private slots:
         QVERIFY(!logged.contains("9991"));
         QVERIFY(!logged.contains("Avery"));
         QVERIFY(!logged.contains("4321"));
+        QVERIFY(logged.contains("securityFailed") && logged.contains("Fictional RF trouble.")); // why, for staff
         QVERIFY(!logged.contains("avery@"));
         QVERIFY(logged.contains("kioskStarted"));
         QVERIFY(logged.contains("kioskStopped"));
@@ -912,6 +928,49 @@ private slots:
     }
 
     // Emailed receipts, and the reports staff get by email.
+    // A printed receipt is as wide as the roll and only as long as its text
+    // (receipt printers' drivers often default to a long page), with the
+    // logo on top when there is one.
+    void receiptPrintsToLength() {
+        QTemporaryDir dir;
+        MemoryCredentials credentials;
+        SelfCheck sc(dir.path(), nullptr, &credentials);
+        QStringList header{"Example Public Library", "100 Example Street", "Example City"};
+        for (int i = 1; i <= 9; ++i)
+            header << QStringLiteral("Open day %1, 9 to 5").arg(i);
+        QVERIFY(sc.saveSettings({{"receiptHeader", header.join('\n')}}));
+        const auto print = [&](const QString &name) {
+            QPrinter printer(QPrinter::HighResolution);
+            printer.setOutputFormat(QPrinter::PdfFormat);
+            printer.setOutputFileName(dir.filePath(name));
+            printer.setPageSize(QPageSize(QSizeF(58, 297), QPageSize::Millimeter, "Roll 58 x 297", QPageSize::ExactMatch));
+            return sc.printReceiptOn(printer) ? printer.pageLayout().fullRect(QPageLayout::Millimeter).size() : QSizeF();
+        };
+        const QSizeF plain = print("plain.pdf");
+        QCOMPARE(qRound(plain.width()), 58);
+        QVERIFY2(plain.height() > 59 && plain.height() < 150, qPrintable(QString::number(plain.height())));
+
+        // A wide logo with a clear background.
+        QImage logo(800, 200, QImage::Format_ARGB32);
+        logo.fill(Qt::transparent);
+        QPainter painter(&logo);
+        painter.fillRect(100, 40, 600, 120, QColor(26, 95, 180));
+        painter.end();
+        const QString file = dir.filePath("logo.png");
+        QVERIFY(logo.save(file));
+        QVERIFY(sc.setLogo(QUrl::fromLocalFile(file)));
+        const QSizeF withLogo = print("logo.pdf");
+        QCOMPARE(qRound(withLogo.width()), 58);
+        QVERIFY2(withLogo.height() > plain.height() + 5, qPrintable(QString::number(withLogo.height())));
+        if (const QString shots = qEnvironmentVariable("STACKS_TEST_SHOTS"); !shots.isEmpty())
+            QFile::copy(dir.filePath("logo.pdf"), QDir(shots).filePath("receipt.pdf"));
+        QVERIFY(sc.receiptHtml(QSizeF(100, 25)).startsWith(
+            QStringLiteral("<html><body style=\"font-size:9pt\"><p align=\"center\"><img src=\"%1\"").arg(SelfCheck::ReceiptLogo)));
+
+        QVERIFY(sc.saveSettings({{"receiptLogo", false}}));
+        QVERIFY(qAbs(print("off.pdf").height() - plain.height()) < 0.5);
+    }
+
     void selfCheckEmails() {
         QTemporaryDir dir;
         FakeSip koha;

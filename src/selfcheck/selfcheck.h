@@ -8,11 +8,13 @@
 #include <QHash>
 #include <QObject>
 #include <QSet>
+#include <QSizeF>
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
 
 class CredentialStore;
+class QPrinter;
 
 // Self Check: the reader and a barcode scanner as a self-checkout kiosk.
 // Patrons sign in with their library card (and PIN), check items out over
@@ -171,8 +173,14 @@ public:
     void securitySet(const QVariantMap &result);
 
     // The receipt, as text (email) and HTML (print); exposed for the tests.
+    // `logoSize` (in 96 dpi pixels), when valid, puts the picture named
+    // ReceiptLogo at the top.
     QString receiptText() const;
-    QString receiptHtml() const;
+    QString receiptHtml(const QSizeF &logoSize = {}) const;
+    static constexpr const char *ReceiptLogo = "stacks-receipt-logo";
+    // Prints the receipt on `printer`, as wide as its paper and only as long
+    // as the receipt, so a roll printer doesn't feed a whole page.
+    bool printReceiptOn(QPrinter &printer) const;
     SipClient *sip() { return &m_sip; }
     KioskLock *lock() { return &m_lock; }
     // Tests: shorter waits.
@@ -211,6 +219,7 @@ private:
         QString message;
         bool rfid = false;
         QString security;
+        int securityTries = 0;
     };
 
     bool writeSettings(const QVariantMap &settings);
@@ -223,7 +232,8 @@ private:
     void signIn();
     void checkout(const QString &itemId, bool rfid);
     void processPad();
-    void requestSecurity(const QString &itemId);
+    // `again`: another try after a failure, not a fresh start.
+    void requestSecurity(const QString &itemId, bool again = false);
     void endSession(bool timedOut = false);
     void log(const QString &action, const QString &item = {}, const QString &title = {}, const QString &detail = {});
     void sendReport(const QDate &from, const QDate &to, const QString &grouping, const QString &key);

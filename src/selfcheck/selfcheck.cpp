@@ -15,6 +15,8 @@
 #include <QJsonObject>
 #include <QLocale>
 #include <QPasswordDigestor>
+#include <QAbstractTextDocumentLayout>
+#include <QPainter>
 #include <QPrinter>
 #include <QPrinterInfo>
 #include <QRandomGenerator>
@@ -50,6 +52,9 @@ QString checkedOutLine(int count) {
 
 // How long the reader has to turn an item's security off.
 constexpr int SecurityTimeoutMs = 15000;
+// Tries at an item's security while it's on the pad, and the wait between them.
+constexpr int SecurityTries = 3;
+constexpr int SecurityRetryMs = 500;
 
 QString sipAccount(const QVariantMap &sip) { return accountKey(sip, {"host", "port", "institution", "username", "tls"}); }
 
@@ -145,6 +150,7 @@ QVariantMap SelfCheck::defaultSettings() {
         // Receipts
         {"printReceipts", true},
         {"printer", QString()},       // empty: the default printer
+        {"receiptLogo", true},        // the kiosk's logo at the top of printed receipts
         {"emailReceipts", false},
         {"receiptHeader", QString()},
         {"receiptFooter", QObject::tr("Thank you for visiting the library.")},
@@ -302,7 +308,7 @@ bool SelfCheck::saveSettings(const QVariantMap &changes) {
         setStatus(tr("The email subject must be one line, and the kiosk name at most 100 characters."));
         return false;
     }
-    for (const char *key : {"requirePin", "policies", "printReceipts", "emailReceipts"})
+    for (const char *key : {"requirePin", "policies", "printReceipts", "receiptLogo", "emailReceipts"})
         next.insert(key, next.value(key).toBool());
     if (!writeSettings(next))
         return false;
@@ -993,12 +999,13 @@ void SelfCheck::checkout(const QString &itemId, bool rfid) {
     });
 }
 
-void SelfCheck::requestSecurity(const QString &itemId) {
+void SelfCheck::requestSecurity(const QString &itemId, bool again) {
     Item *item = itemNamed(itemId);
     if (!item)
         return;
     item->rfid = true;
     item->security = QStringLiteral("pending");
+    item->securityTries = again ? item->securityTries + 1 : 1;
     const int id = m_nextSecurityId++;
     m_securityRequests.insert(id, itemId);
     emit itemsChanged();
@@ -1019,12 +1026,26 @@ void SelfCheck::securitySet(const QVariantMap &result) {
     Item *item = itemNamed(itemId);
     if (!item)
         return;
-    if (result.value("outcome").toString() == u"unsecured") {
+    const QString outcome = result.value("outcome").toString();
+    if (outcome == u"unsecured") {
         item->security = QStringLiteral("off");
+        item->message.clear();
+    } else if (outcome != u"no answer" && item->securityTries < SecurityTries && m_onPad.contains(itemId)) {
+        // A tag at the edge of the field, or RF noise: try again while it's
+        // on the pad. It stays pending, so the session can't end meanwhile.
+        QTimer::singleShot(SecurityRetryMs, this, [this, itemId, generation = m_generation] {
+            if (generation != m_generation)
+                return;
+            if (const Item *waiting = itemNamed(itemId); waiting && waiting->security == u"pending")
+                requestSecurity(itemId, true);
+        });
+        return;
     } else {
         item->security = QStringLiteral("failed");
-        item->message = tr("It's checked out, but its security couldn't be turned off. Please show it to staff before you leave.");
-        log(QStringLiteral("securityFailed"), itemId, item->title);
+        item->message = tr("It's checked out, but its security couldn't be turned off. Put it back on the pad to try "
+                           "again, or show it to staff before you leave.");
+        const QString reason = result.value("message").toString();
+        log(QStringLiteral("securityFailed"), itemId, item->title, reason.isEmpty() ? outcome : reason);
         emit sound(QStringLiteral("error"));
     }
     emit itemsChanged();
@@ -1059,7 +1080,9 @@ void SelfCheck::setPad(const QVariantList &tags) {
                 // Lifted and put back: try again.
                 removeItem(itemId);
                 checkout(itemId, true);
-            } else if (item->status == u"out" && item->security.isEmpty()) {
+            } else if (item->status == u"out" && (item->security.isEmpty() || item->security == u"failed")) {
+                // Scanned before it was on the pad, or put back after its
+                // security failed: (try to) turn it off now.
                 requestSecurity(itemId);
             }
         } else {
@@ -1348,9 +1371,14 @@ QString SelfCheck::receiptText() const {
     return lines.join(u'\n') + u'\n';
 }
 
-QString SelfCheck::receiptHtml() const {
+QString SelfCheck::receiptHtml(const QSizeF &logoSize) const {
     const auto escaped = [](const QString &text) { return text.toHtmlEscaped().replace(u'\n', QStringLiteral("<br>")); };
     QString html = QStringLiteral("<html><body style=\"font-size:9pt\">");
+    if (logoSize.isValid())
+        html += QStringLiteral("<p align=\"center\"><img src=\"%1\" width=\"%2\" height=\"%3\"></p>")
+                    .arg(QLatin1String(ReceiptLogo))
+                    .arg(qRound(logoSize.width()))
+                    .arg(qRound(logoSize.height()));
     const QString header = m_settings.value("receiptHeader").toString().trimmed();
     if (!header.isEmpty())
         html += QStringLiteral("<p align=\"center\"><b>%1</b></p>").arg(escaped(header));
@@ -1391,14 +1419,69 @@ bool SelfCheck::printReceipt() {
         return false;
     QPrinter printer(info, QPrinter::HighResolution);
     printer.setDocName(tr("Library receipt"));
-    printer.setPageMargins(QMarginsF(3, 3, 3, 3), QPageLayout::Millimeter);
+    return printReceiptOn(printer);
+}
+
+bool SelfCheck::printReceiptOn(QPrinter &printer) const {
+    constexpr qreal MarginMm = 3;
+    // Below the text, so the cutter doesn't clip the last line.
+    constexpr qreal FeedMm = 5;
+    constexpr qreal LogoHeightMm = 18;
+    // The paper's width, as the printer's driver has it (a roll: 80 or 58 mm).
+    printer.setPageOrientation(QPageLayout::Portrait);
+    const qreal paperMm = printer.pageLayout().fullRect(QPageLayout::Millimeter).width();
+    const qreal dpi = printer.resolution();
+    const qreal textWidth = (paperMm - 2 * MarginMm) / 25.4 * dpi;
+
     QTextDocument document;
     document.setDocumentMargin(0);
     QFont font = document.defaultFont();
     font.setPointSizeF(9);
     document.setDefaultFont(font);
-    document.setHtml(receiptHtml());
-    document.print(&printer);
+    // Laid out in the printer's own pixels, so lines break where they'll print.
+    document.documentLayout()->setPaintDevice(&printer);
+
+    QSizeF logoSize;
+    const QString logoFile = m_settings.value("logoFile").toString();
+    if (m_settings.value("receiptLogo").toBool() && !logoFile.isEmpty()) {
+        // At most 18 mm tall and 60% of the width, in the printer's pixels.
+        QImageReader reader(QDir(m_dataFolder).filePath(logoFile));
+        QSizeF size = reader.size();
+        if (size.isEmpty())
+            size = QSizeF(400, 100);
+        size.scale(QSizeF(textWidth * 0.6, LogoHeightMm / 25.4 * dpi), Qt::KeepAspectRatio);
+        reader.setScaledSize(size.toSize()); // sharp, for SVG logos
+        if (const QImage image = reader.read(); !image.isNull()) {
+            // On white, then grey: a clear background must print as paper,
+            // and receipt printers print in one colour.
+            QImage flat(image.size(), QImage::Format_RGB32);
+            flat.fill(Qt::white);
+            QPainter painter(&flat);
+            painter.drawImage(0, 0, image);
+            painter.end();
+            document.addResource(QTextDocument::ImageResource, QUrl(QLatin1String(ReceiptLogo)),
+                                 flat.convertToFormat(QImage::Format_Grayscale8));
+            // The HTML's sizes are in 96 dpi pixels; the layout scales them.
+            logoSize = QSizeF(image.size()) * (96.0 / dpi);
+        }
+    }
+    document.setHtml(receiptHtml(logoSize));
+    document.setTextWidth(textWidth);
+
+    // As long as the receipt, but never wider than long: a page that's wider
+    // turns sideways.
+    const qreal heightMm = document.size().height() / dpi * 25.4 + 2 * MarginMm + FeedMm;
+    printer.setPageSize(QPageSize(QSizeF(paperMm, std::max(heightMm, paperMm + 1)), QPageSize::Millimeter,
+                                  tr("Receipt"), QPageSize::ExactMatch));
+    printer.setPageMargins(QMarginsF(MarginMm, MarginMm, MarginMm, MarginMm), QPageLayout::Millimeter);
+    QPainter painter;
+    if (!painter.begin(&printer))
+        return false;
+    // Black on the paper, whatever the screen's theme.
+    QAbstractTextDocumentLayout::PaintContext context;
+    context.palette.setColor(QPalette::Text, Qt::black);
+    document.documentLayout()->draw(&painter, context);
+    painter.end();
     return printer.printerState() != QPrinter::Error && printer.printerState() != QPrinter::Aborted;
 }
 

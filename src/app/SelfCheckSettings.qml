@@ -457,6 +457,7 @@ Item {
                     const s = page.selfCheck.settings
                     printReceipts.checked = s.printReceipts
                     printer.currentIndex = Math.max(0, printerNames.indexOf(s.printer) + 1)
+                    receiptLogo.checked = s.receiptLogo
                     emailReceipts.checked = s.emailReceipts
                     subject.text = s.emailSubject
                     header.text = s.receiptHeader
@@ -465,6 +466,7 @@ Item {
                 function save() {
                     page.save({printReceipts: printReceipts.checked,
                                printer: printer.currentIndex > 0 ? printerNames[printer.currentIndex - 1] : "",
+                               receiptLogo: receiptLogo.checked,
                                emailReceipts: emailReceipts.checked, emailSubject: subject.text,
                                receiptHeader: header.text, receiptFooter: footer.text})
                 }
@@ -484,6 +486,18 @@ Item {
                             Layout.fillWidth: true
                             model: [qsTr("The default printer")].concat(receiptEditor.printerNames)
                         }
+                    }
+                    CheckBox {
+                        id: receiptLogo
+                        objectName: "receiptLogo"
+                        enabled: printReceipts.checked
+                        text: qsTr("Print the logo at the top")
+                    }
+                    Caption {
+                        Layout.fillWidth: true
+                        text: page.selfCheck.logo.toString().length > 0
+                              ? qsTr("The logo on the Kiosk page, in shades of grey. The receipt is only as long as its text: if your printer still feeds a whole page, choose its roll paper size (such as 80 × 3276 mm) in the printer's preferences.")
+                              : qsTr("Choose a logo on the Kiosk page first. The receipt is only as long as its text: if your printer still feeds a whole page, choose its roll paper size (such as 80 × 3276 mm) in the printer's preferences.")
                     }
                 }
                 SettingsGroup {
