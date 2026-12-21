@@ -5939,7 +5939,7 @@ ApplicationWindow {
                     }
                     Caption {
                         Layout.fillWidth: true
-                        text: qsTr("Library RFID tools for FEIG readers and wands, and spine labels from Koha. Staff Circ lets Koha check items in and out with the reader; Tag Writer writes barcodes to new tags; Retagger rewrites older library tags as ISO 28560-2; Inventory and Shelf Order check shelves against a report from Koha; Inspector shows everything on a tag; and Spine Labels prints spine labels from your branches' templates.")
+                        text: qsTr("Library RFID tools for FEIG readers and wands, spine labels from Koha, and a self-checkout kiosk. Staff Circ lets Koha check items in and out with the reader; Tag Writer writes barcodes to new tags; Retagger rewrites older library tags as ISO 28560-2; Inventory and Shelf Order check shelves against a report from Koha; Inspector shows everything on a tag; Spine Labels prints spine labels from your branches' templates; and Self Check lets patrons check items out themselves, through Koha's SIP2 server.")
                     }
                     Rectangle {
                         objectName: "aboutDisclaimer"
