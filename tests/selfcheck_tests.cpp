@@ -30,6 +30,10 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <initguid.h>
+#include <propkey.h>
+#include <propsys.h>
+#include <shellapi.h>
 
 #include <QMutex>
 #include <QThread>
@@ -1129,6 +1133,39 @@ private slots:
         QVERIFY2(!KeyWatcher::seen().contains(VK_LWIN), "The Windows key got through");
         QVERIFY2(!KeyWatcher::seen().contains(VK_RWIN), "The Windows key got through after a busy spell");
         lock.release();
+#else
+        QSKIP("Windows only.");
+#endif
+    }
+
+    // The kiosk's window takes Windows' edge swipes off while it's full
+    // screen: the property Windows reads for that is set and cleared.
+    void kioskTakesEdgeSwipesOff() {
+#ifdef Q_OS_WIN
+        const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        HWND window = CreateWindowExW(0, L"STATIC", L"STACKS test", WS_OVERLAPPEDWINDOW, 0, 0, 200, 200, nullptr,
+                                      nullptr, GetModuleHandleW(nullptr), nullptr);
+        QVERIFY(window);
+        const auto edgeSwipesOff = [window]() -> int {
+            IPropertyStore *store = nullptr;
+            if (FAILED(SHGetPropertyStoreForWindow(window, IID_PPV_ARGS(&store))))
+                return -1;
+            PROPVARIANT value;
+            PropVariantInit(&value);
+            int off = -1;
+            if (SUCCEEDED(store->GetValue(PKEY_EdgeGesture_DisableTouchWhenFullscreen, &value)) && value.vt == VT_BOOL)
+                off = value.boolVal == VARIANT_TRUE ? 1 : 0;
+            PropVariantClear(&value);
+            store->Release();
+            return off;
+        };
+        QVERIFY(KioskLock::setEdgeSwipesOff(quintptr(window), true));
+        QCOMPARE(edgeSwipesOff(), 1);
+        QVERIFY(KioskLock::setEdgeSwipesOff(quintptr(window), false));
+        QCOMPARE(edgeSwipesOff(), 0);
+        DestroyWindow(window);
+        if (SUCCEEDED(com))
+            CoUninitialize();
 #else
         QSKIP("Windows only.");
 #endif

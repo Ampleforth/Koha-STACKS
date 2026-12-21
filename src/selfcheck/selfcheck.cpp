@@ -634,13 +634,14 @@ void SelfCheck::setWindowsOptionsOff(bool off) {
     else if (now != (off ? KioskLock::WindowsOptions : 0))
         setStatus(tr("Windows didn't change them all. Try again."));
     else if (off)
-        setStatus(tr("Windows+L, the Windows key's other shortcuts and Ctrl+Alt+Delete's Lock, Switch user, Sign out, "
-                     "Change password and Task Manager are off until you restore them here. Some only go once you "
-                     "sign out of Windows and back in."));
+        setStatus(tr("The Windows key's shortcuts (Windows+L too), Ctrl+Alt+Delete's Lock, Switch user, Sign out, "
+                     "Change password and Task Manager, and touchscreen swipes from the edges and with three or four "
+                     "fingers are off until you restore them here. Some only go once you sign out of Windows and "
+                     "back in, or restart."));
     else
-        setStatus(tr("Windows+L, the Windows key's other shortcuts and Ctrl+Alt+Delete's Lock, Switch user, Sign out, "
-                     "Change password and Task Manager are back. Some only return once you sign out of Windows and "
-                     "back in."));
+        setStatus(tr("The Windows key's shortcuts (Windows+L too), Ctrl+Alt+Delete's Lock, Switch user, Sign out, "
+                     "Change password and Task Manager, and touchscreen swipes from the edges and with three or four "
+                     "fingers are back. Some only return once you sign out of Windows and back in, or restart."));
 }
 
 QString SelfCheck::keyText(int key, int modifiers) const {

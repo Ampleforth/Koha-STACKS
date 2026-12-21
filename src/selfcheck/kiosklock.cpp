@@ -9,11 +9,16 @@
 
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+// PKEY_EdgeGesture_DisableTouchWhenFullscreen's definition, not only its name.
+#include <initguid.h>
+#include <propkey.h>
+#include <propsys.h>
 #include <sddl.h>
 #include <shellapi.h>
 
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -87,6 +92,10 @@ struct Policy {
     const wchar_t *name;
     // The computer's, for every Windows user; else the Windows user's own.
     bool computer = false;
+    // The value that turns the option off, and the one that restores it
+    // (-1: none, Windows' default).
+    DWORD off = 1;
+    qint64 restore = -1;
 };
 
 // The per-user policies behind Group Policy's "Ctrl+Alt+Del Options"
@@ -103,6 +112,13 @@ constexpr Policy Policies[] = {
     // reads it when the Windows user signs in.
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer", L"NoWinKeys"},
     {L"Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System", L"HideFastUserSwitching", true},
+    // "Allow edge swipe", off: no touchscreen swipes in from the edges, for
+    // every Windows user (Windows offers it for no single user); after a
+    // restart. In the kiosk, setEdgeSwipesOff covers its window anyway.
+    {L"Software\\Policies\\Microsoft\\Windows\\EdgeUI", L"AllowEdgeSwipe", true, 0},
+    // Settings > Bluetooth & devices > Touch > "Three- and four-finger touch
+    // gestures" (Task View, other desktops), not a policy: on is restored.
+    {L"Control Panel\\Desktop", L"TouchGestureSetting", false, 0, 1},
 };
 static_assert(std::size(Policies) == std::size_t(KioskLock::WindowsOptions));
 
@@ -114,23 +130,24 @@ bool policyOn(const Policy &policy) {
     return RegGetValueW(policy.computer ? HKEY_LOCAL_MACHINE : HKEY_CURRENT_USER, policy.key, policy.name,
                         RRF_RT_REG_DWORD, nullptr, &value, &size)
                == ERROR_SUCCESS
-        && value != 0;
+        && value == policy.off;
 }
 
-// Turns every policy on (off: the options are off) or clears it: the
-// computer's, and those of the Windows user whose hive is HKEY_USERS\sid.
-// Returns the first error.
+// Turns every option off (off) or restores it: the computer's, and those of
+// the Windows user whose hive is HKEY_USERS\sid. Returns the first error.
 LSTATUS writePolicies(const std::wstring &sid, bool off) {
     for (const Policy &policy : Policies) {
         const HKEY root = policy.computer ? HKEY_LOCAL_MACHINE : HKEY_USERS;
         const std::wstring path = policy.computer ? std::wstring(policy.key) : sid + L"\\" + policy.key;
+        const qint64 value = off ? qint64(policy.off) : policy.restore;
         HKEY key = nullptr;
         LSTATUS status;
-        if (off) {
+        if (value >= 0) {
             status = RegCreateKeyExW(root, path.c_str(), 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
             if (status == ERROR_SUCCESS) {
-                const DWORD on = 1;
-                status = RegSetValueExW(key, policy.name, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&on), sizeof(on));
+                const DWORD dword = DWORD(value);
+                status = RegSetValueExW(key, policy.name, 0, REG_DWORD, reinterpret_cast<const BYTE *>(&dword),
+                                        sizeof(dword));
             }
         } else {
             status = RegOpenKeyExW(root, path.c_str(), 0, KEY_SET_VALUE, &key);
@@ -152,6 +169,25 @@ LSTATUS writePolicies(const std::wstring &sid, bool off) {
 
 } // namespace
 #endif
+
+bool KioskLock::setEdgeSwipesOff(quintptr window, bool off) {
+#ifdef Q_OS_WIN
+    IPropertyStore *store = nullptr;
+    if (FAILED(SHGetPropertyStoreForWindow(reinterpret_cast<HWND>(window), IID_PPV_ARGS(&store))))
+        return false;
+    PROPVARIANT value;
+    PropVariantInit(&value);
+    value.vt = VT_BOOL;
+    value.boolVal = off ? VARIANT_TRUE : VARIANT_FALSE;
+    const HRESULT result = store->SetValue(PKEY_EdgeGesture_DisableTouchWhenFullscreen, value);
+    store->Release();
+    return SUCCEEDED(result);
+#else
+    Q_UNUSED(window)
+    Q_UNUSED(off)
+    return false;
+#endif
+}
 
 KioskLock::KioskLock(QObject *parent) : QObject(parent) {}
 
@@ -175,6 +211,12 @@ void KioskLock::engage() {
     // The screen stays on and the computer awake, whatever the power plan
     // says, until release(); Windows drops this itself if STACKS stops.
     SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
+    // No swipes in from the screen's edges over the kiosk's full-screen
+    // window, whatever Windows' own setting says.
+    if (qobject_cast<QGuiApplication *>(QCoreApplication::instance()) && QGuiApplication::platformName() == u"windows")
+        for (QWindow *window : QGuiApplication::topLevelWindows())
+            if (window->isVisible() && setEdgeSwipesOff(window->winId(), true))
+                m_edgeSwipesOff.append(window->winId());
 #endif
 }
 
@@ -191,6 +233,9 @@ void KioskLock::release() {
         hookThread = nullptr;
     }
     SetThreadExecutionState(ES_CONTINUOUS);
+    for (const quintptr window : std::as_const(m_edgeSwipesOff))
+        setEdgeSwipesOff(window, false);
+    m_edgeSwipesOff.clear();
 #endif
 }
 

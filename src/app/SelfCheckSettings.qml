@@ -241,23 +241,23 @@ Item {
                     Caption {
                         Layout.fillWidth: true
                         visible: Qt.platform.os === "windows"
-                        text: qsTr("While the kiosk runs, STACKS blocks the Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and Alt+F4.")
+                        text: qsTr("While the kiosk runs, STACKS blocks the Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc and Alt+F4, and swipes in from a touchscreen's edges.")
                     }
                 }
                 SettingsGroup {
                     id: windowsOptions
                     readonly property int off: page.selfCheck.windowsOptionsOff
                     readonly property int all: page.selfCheck.windowsOptionsAll
-                    title: qsTr("Windows key and Ctrl+Alt+Delete")
+                    title: qsTr("Windows key, Ctrl+Alt+Delete and touch gestures")
                     visible: Qt.platform.os === "windows"
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         color: windowsOptions.off === windowsOptions.all ? page.colors.text : page.colors.edit
                         text: windowsOptions.off === windowsOptions.all
-                              ? qsTr("Off: Windows+L and the Windows key's other shortcuts do nothing, and Ctrl+Alt+Delete offers no Lock, Switch user, Sign out, Change password or Task Manager.")
+                              ? qsTr("Off: the Windows key's shortcuts (Windows+L too) do nothing, Ctrl+Alt+Delete offers no Lock, Switch user, Sign out, Change password or Task Manager, and the touchscreen takes no swipes from the edges or with three or four fingers.")
                               : windowsOptions.off === 0
-                                ? qsTr("On: Windows+L locks the computer, even in the kiosk, the Windows key's other shortcuts work outside it, and Ctrl+Alt+Delete offers Lock, Switch user, Sign out, Change password and Task Manager.")
+                                ? qsTr("On: Windows+L locks the computer even in the kiosk, Ctrl+Alt+Delete offers Lock, Switch user, Sign out, Change password and Task Manager, and swipes with three or four fingers on a touchscreen can leave the kiosk.")
                                 : qsTr("Some are off and some aren't: turn them all off, or restore them all.")
                     }
                     RowLayout {
@@ -277,7 +277,7 @@ Item {
                     }
                     Caption {
                         Layout.fillWidth: true
-                        text: qsTr("No program can block Windows+L or Ctrl+Alt+Delete: only Windows' own policies can, and only an administrator can set them. So Windows asks for administrator permission (on a standard account, an administrator's name and password), and they stay off, kiosk or not, until you restore them here. Meanwhile nobody can lock the computer, open Task Manager or use the Windows key's shortcuts as this Windows user. Switch user goes for every Windows user of this computer, as Windows can only hide it for the whole computer; the others go for this Windows user. Some only take effect once you sign out of Windows and back in. The power button stays, and doesn't open this Windows session to anyone.")
+                        text: qsTr("No program can block Windows+L, Ctrl+Alt+Delete or a touchscreen's three- and four-finger swipes: only Windows' own settings can, and only an administrator can change most of them. So Windows asks for administrator permission (on a standard account, an administrator's name and password), and they stay off, kiosk or not, until you restore them here. Meanwhile nobody can lock the computer, open Task Manager or use the Windows key's shortcuts as this Windows user. Switch user and edge swipes go for every Windows user of this computer, as Windows only offers those for the whole computer; the rest go for this Windows user. Some only take effect once you sign out of Windows and back in, or restart. The power button stays, and doesn't open this Windows session to anyone.")
                     }
                 }
                 StatusLine {}

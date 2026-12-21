@@ -2,6 +2,7 @@
 
 #include <QElapsedTimer>
 #include <QKeySequence>
+#include <QList>
 #include <QObject>
 #include <QString>
 
@@ -11,15 +12,17 @@
 //
 // On Windows it blocks the keys that leave a full-screen program (the
 // Windows key, Alt+Tab, Alt+Esc, Ctrl+Esc, Ctrl+Shift+Esc, Alt+F4 and
-// Alt+Space), with a keyboard hook on a thread of its own, and keeps the
-// screen on and the computer awake (engage() and release() run on one
-// thread, which stays alive). Elsewhere only the activity is watched.
+// Alt+Space), with a keyboard hook on a thread of its own, turns off the
+// touchscreen's swipes in from the edges over its full-screen window, and
+// keeps the screen on and the computer awake (engage() and release() run on
+// one thread, which stays alive). Elsewhere only the activity is watched.
 //
 // No program can block Windows+L or Ctrl+Alt+Delete. Only Windows' per-user
 // policies take Lock (and with it Windows+L), Sign out, Change password,
 // Task Manager and the Windows key's shortcuts away, and only the computer's
-// own takes Switch user away, for every Windows user. Only an administrator
-// can set either, even for their own Windows user. So Self Check Settings
+// own take Switch user and edge swipes away, for every Windows user. Only an
+// administrator can set either, even for their own Windows user. Three- and
+// four-finger touchscreen gestures are a per-user setting, set with them. So Self Check Settings
 // turns them off, or restores them, for good rather than with the kiosk:
 // setWindowsOptionsOff asks Windows for administrator permission and runs
 // STACKS.exe as windowsOptionsHelper. The power button stays, and doesn't
@@ -39,7 +42,7 @@ public:
     // How many of the policies are set, for this Windows user and the
     // computer: 0 (all of Windows' options there) to WindowsOptions (all
     // off); -1 off Windows.
-    static constexpr int WindowsOptions = 6;
+    static constexpr int WindowsOptions = 8;
     static int windowsOptionsOff();
     // Turns them all off (off) or restores them all, as an administrator:
     // directly if STACKS is one already, or else through an elevated copy of
@@ -54,6 +57,9 @@ public:
     static int windowsOptionsHelper(const QString &action, const QString &sid);
     // This Windows user's SID; empty off Windows.
     static QString windowsUserSid();
+    // Windows' edge swipes off (off) or on again for a window (an HWND)
+    // while it's full screen and in front. Returns whether Windows took it.
+    static bool setEdgeSwipesOff(quintptr window, bool off);
 
 signals:
     // A key, click, touch or wheel turn; at most twice a second.
@@ -64,6 +70,7 @@ protected:
 
 private:
     QKeySequence m_exitKeys;
+    QList<quintptr> m_edgeSwipesOff;
     QElapsedTimer m_lastActivity;
     bool m_engaged = false;
 };
