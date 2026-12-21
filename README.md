@@ -49,6 +49,8 @@ Inside a module, the menus become tabs along the top, with a ribbon underneath, 
 3. For the modules that use Koha, [set up Koha](#setting-up-koha).
 4. Open `STACKS.exe`. `STACKS demo (no reader or Koha).cmd` opens it with the simulated reader and a made-up Koha report instead.
 
+STACKS isn't code-signed yet, so Windows 11's **Smart App Control** may block it. Smart App Control can't allow a single program: turn it off in **Windows Security → App & browser control → Smart App Control settings**. Up-to-date Windows 11 can turn it back on there later; older versions can't without reinstalling Windows. On a computer your IT department manages, ask them.
+
 The reader connects when a module opens and is released on the start screen, so other programs can use it in between.
 
 Settings, `retag-log.csv` (every tag Retagger and Staff Circ rewrote), `tag-writer-log.csv` (every tag Tag Writer wrote), the inventory in progress, `spine-labels.json` and any custom `theme.xml` live in `%LOCALAPPDATA%\STACKS`; **Data folder** in the ribbon opens it. STACKS used to be called GIFT and, before that, Tag Magic: the first time it opens, it copies everything from `%LOCALAPPDATA%\GIFT` or `%LOCALAPPDATA%\TagMagic` (or from Wanddex 0.3 or Retagger 0.2) and leaves the old folder as it was. Chiroprinter's settings aren't brought across; export its templates there and import them into Spine Labels.

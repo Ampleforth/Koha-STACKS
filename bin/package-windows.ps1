@@ -94,6 +94,14 @@ such as the ID ISC.PRH200 wand.
 Help (F1) has step-by-step setup pages for USB readers and feusb.dll, PRH200
 wands and Koha, and a page for each module with its settings.
 
+If Windows blocks STACKS
+STACKS isn't code-signed yet, so Windows 11's Smart App Control may block
+STACKS.exe. Smart App Control can't allow a single program: turn it off in
+Windows Security > App & browser control > Smart App Control settings.
+Up-to-date Windows 11 can turn it back on there later; older versions can't
+without reinstalling Windows. On a computer your IT department manages, ask
+them.
+
 Reader setup
 1. Download "FEIG ID USB Driver for Windows 10/11" (v3.26 or later) from the
    HF Readers / UHF Readers section of FEIG's drivers page:
