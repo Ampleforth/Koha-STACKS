@@ -215,6 +215,10 @@ QByteArray SimulatedTransport::isoCommand(quint8 address, const QByteArray &data
             return reply(0x81);
         if (tag->afiLocked || (tag->icodeSli && m_writeOption == feig::WriteOptionOne))
             return isoError(lockedError);
+        if (m_afiWriteFailures > 0) {
+            --m_afiWriteFailures;
+            return reply(feig::RfCommunicationError);
+        }
         tag->afi = quint8(args[0]);
         return reply(feig::Ok);
     case feig::WriteDsfid:

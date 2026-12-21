@@ -1919,6 +1919,18 @@ private slots:
         station.setSecurity(4, Barcode, true); // checked in
         QCOMPARE(answer().value("outcome").toString(), QString("secured"));
         QCOMPARE(sim->tags()[0].afi, quint8(0x07));
+        // RF noise fails a write now and then: it's tried again.
+        sim->failAfiWrites(2);
+        station.setSecurity(41, Barcode, false);
+        QCOMPARE(answer().value("outcome").toString(), QString("unsecured"));
+        QCOMPARE(sim->tags()[0].afi, quint8(0xC2));
+        sim->failAfiWrites(3);
+        station.setSecurity(42, Barcode, true);
+        QCOMPARE(answer().value("outcome").toString(), QString("failed"));
+        QCOMPARE(sim->tags()[0].afi, quint8(0xC2));
+        sim->failAfiWrites(0);
+        station.setSecurity(43, Barcode, true);
+        QCOMPARE(sim->tags()[0].afi, quint8(0x07));
         station.setSecurity(5, QStringLiteral("31234000000000"), true);
         QCOMPARE(answer().value("outcome").toString(), QString("failed"));
         QCOMPARE(answer().value("message").toString(), QString("Item 31234000000000 isn't on the reader."));
@@ -1932,10 +1944,16 @@ private slots:
         QCOMPARE(sim->tags()[0].afi, quint8(0xC2));
         QCOMPARE(sim->tags()[2].afi, quint8(0xC2));
 
-        // A locked AFI can't change.
+        // A tag the reader misses for a poll stays listed (readers miss one
+        // now and then); gone for about a second, it's off the list.
         sim->clearTags();
         station.pollOnce();
-        station.pollOnce();
+        QCOMPARE(pad.last().first().toList().size(), 3);
+        for (int i = 0; i < 3; ++i)
+            station.pollOnce();
+        QVERIFY(pad.last().first().toList().isEmpty());
+
+        // A locked AFI can't change.
         auto locked = SimulatedTransport::makeTag("iso", 54, Barcode);
         locked.afiLocked = true;
         sim->addTag(locked);

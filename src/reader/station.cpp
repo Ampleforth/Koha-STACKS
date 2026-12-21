@@ -26,6 +26,18 @@ constexpr int MaxInspectBlocks = 256;
 constexpr int Attempts = 3;
 // Polls a tag can be missing before it counts as removed.
 constexpr int AbsentPolls = 2;
+// A failure that trying again can get past: no tag answered (it was at the
+// edge of the field), RF noise, or a write the tag didn't finish. A locked
+// AFI or a refused option fails the same way every time.
+bool transient(const FeigReader::Error &error) {
+    return !error.lost
+        && (error.status == feig::NoTransponder || error.status == feig::RfCommunicationError
+            || error.status == feig::WriteError);
+}
+// Staff Circ and Self Check: how long a tag the reader stops seeing stays on
+// the list Koha reads. Readers miss a tag now and then (RF noise, a tag at the
+// edge of the field), and the item mustn't blink off the list.
+constexpr int PadGraceMs = 1000;
 
 quint8 hexByte(const QVariant &value, quint8 fallback) {
     bool ok = false;
@@ -444,9 +456,10 @@ void Station::logExchange(const QByteArray &request, const QByteArray &response,
     m_lastResponse = response;
     if (!m_log.isOpen())
         return;
-    // Skip the steady stream of empty inventories.
+    // Skip the steady stream of empty inventories, but not the first after
+    // one with tags: it shows when a tag was lifted, or missed.
     const auto sent = feig::parseRequest(request);
-    if (sent && sent->command == feig::IsoCommand && sent->data == QByteArray::fromHex("0100")) {
+    if (sent && sent->command == feig::IsoCommand && sent->data == QByteArray::fromHex("0100") && m_fieldCount == 0) {
         if (const auto frame = feig::parseResponse(response); frame && frame->status == feig::NoTransponder)
             return;
     }
@@ -478,13 +491,17 @@ void Station::pollOnce() {
         return;
     }
     setReaderState(QStringLiteral("ready"), m_readyText.isEmpty() ? m_transport->name() : m_readyText);
-    emit fieldChanged(int(found->size()));
+    m_fieldCount = int(found->size());
+    emit fieldChanged(m_fieldCount);
 
     QSet<QByteArray> present;
     for (const auto &tag : *found)
         present.insert(tag.uid);
+    const int absentPolls = m_settings.task == u"circulate"
+        ? std::max(AbsentPolls, (PadGraceMs + m_settings.pollInterval - 1) / m_settings.pollInterval)
+        : AbsentPolls;
     for (auto it = m_handled.begin(); it != m_handled.end();) {
-        if (!present.contains(it.key()) && ++it.value() >= AbsentPolls) {
+        if (!present.contains(it.key()) && ++it.value() >= absentPolls) {
             m_written.remove(it.key());
             m_pad.remove(it.key());
             it = m_handled.erase(it);
@@ -565,11 +582,11 @@ void Station::pollOnce() {
 }
 
 void Station::emitPad() {
-    // Only tags seen in the latest inventory: Koha shouldn't take up an item
-    // that was just lifted.
+    // Tags seen in about the last second (PadGraceMs): an item lifted off
+    // leaves the list soon after, and one the reader missed once stays on it.
     QList<QVariantMap> tags;
     for (auto it = m_pad.cbegin(); it != m_pad.cend(); ++it)
-        if (m_handled.value(it.key(), 1) == 0)
+        if (m_handled.contains(it.key()))
             tags.append(it.value());
     std::sort(tags.begin(), tags.end(), [](const QVariantMap &a, const QVariantMap &b) {
         return a.value("serial").toLongLong() < b.value("serial").toLongLong();
@@ -714,7 +731,11 @@ void Station::setSecurity(int id, const QString &itemId, bool secure) {
             continue;
         emit phaseChanged(QStringLiteral("writing"), tag.value("uid").toString());
         FeigReader::Error error;
-        if (!m_reader->writeAfi(uid, target, &error)) {
+        bool written = false;
+        for (int attempt = 0; attempt < Attempts && !written; ++attempt)
+            if (!(written = m_reader->writeAfi(uid, target, &error)) && !transient(error))
+                break;
+        if (!written) {
             emit phaseChanged(QStringLiteral("idle"), {});
             if (error.lost) {
                 closeReader(QStringLiteral("offline"), error.text);
@@ -737,7 +758,9 @@ void Station::setSecurity(int id, const QString &itemId, bool secure) {
             return finish(QStringLiteral("failed"), tr("Couldn't change the security of item %1: %2.").arg(itemId, error.text));
         }
         // Read it back: gates only see what the tag holds.
-        const auto info = m_reader->systemInfo(uid, &error);
+        auto info = m_reader->systemInfo(uid, &error);
+        for (int attempt = 1; attempt < Attempts && !info && transient(error); ++attempt)
+            info = m_reader->systemInfo(uid, &error);
         emit phaseChanged(QStringLiteral("idle"), {});
         if (!info || info->afi != target)
             return finish(QStringLiteral("failed"),

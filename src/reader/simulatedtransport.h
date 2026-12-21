@@ -39,6 +39,9 @@ public:
     // The block write after `count` successful ones fails once with an RF
     // error, as when an item is lifted part way.
     void failWritesAfter(int count) { m_writesBeforeFailure = count; }
+    // The next `count` AFI writes fail with an RF error, as with a tag at the
+    // edge of the reader's field.
+    void failAfiWrites(int count) { m_afiWriteFailures = count; }
     // Like readers that only answer their own bus address (00), not FF.
     void setAnswersBroadcast(bool answers) { m_answersBroadcast = answers; }
     // The reader's WR-OPTION (feig::WriteOption) in CFG4.
@@ -65,6 +68,7 @@ private:
     bool m_reverse = true;
     int m_latency = 0;
     int m_writesBeforeFailure = -1;
+    int m_afiWriteFailures = 0;
     bool m_answersBroadcast = true;
     quint8 m_writeOption = feig::WriteOptionAutomatic;
 };

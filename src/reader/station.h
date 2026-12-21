@@ -112,6 +112,7 @@ private:
     QByteArray m_lastRequest;
     QByteArray m_lastResponse;
     QHash<QByteArray, int> m_handled;         // UID -> polls since last seen
+    int m_fieldCount = 0;                     // tags in the latest inventory
     QHash<QByteArray, int> m_attempts;        // UID -> failed attempts so far
     QSet<QByteArray> m_finished;              // Retagger: UIDs done this session (any outcome but failed)
     // Tag Writer: the last request whose barcode is on a tag, and the tags
