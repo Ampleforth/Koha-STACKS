@@ -65,7 +65,7 @@ foreach ($license in @("LGPL-3.0-only.txt", "GPL-3.0-only.txt")) {
 }
 "@echo off`r`nstart `"`" `"%~dp0STACKS.exe`" --demo`r`n" | Set-Content (Join-Path $package "STACKS demo (no reader or Koha).cmd") -Encoding ascii -NoNewline
 @"
-STACKS (Staff Toolkit for Automated Circulation, Koha and Shelving) $version for Windows x64
+STACKS (Staff Toolkit for Automated Circulation, Koha and Self Check Out) $version for Windows x64
 
 UNOFFICIAL AND EXPERIMENTAL. STACKS is an independent project. It isn't part
 of the Koha project, and isn't affiliated with, endorsed by or supported by

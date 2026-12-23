@@ -6114,7 +6114,7 @@ ApplicationWindow {
                             }
                             Label {
                                 Layout.fillWidth: true
-                                text: qsTr("Staff Toolkit for Automated Circulation, Koha and Shelving")
+                                text: qsTr("Staff Toolkit for Automated Circulation, Koha and Self Check Out")
                                 wrapMode: Text.Wrap
                             }
                             Label {

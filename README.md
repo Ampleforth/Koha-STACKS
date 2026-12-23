@@ -1,4 +1,4 @@
-# STACKS: Staff Toolkit for Automated Circulation, Koha and Shelving
+# STACKS: Staff Toolkit for Automated Circulation, Koha and Self Check Out
 
 > **Unofficial and experimental.** STACKS is an independent project. It is not part of the Koha project, and it is not affiliated with, endorsed by or supported by the Koha community, ByWater Solutions, FEIG or MK Solutions. Their names appear here only to say what STACKS works with. STACKS comes with no warranty (see the [license](LICENSE)): try it with test items and a test Koha before relying on it.
 
@@ -12,6 +12,8 @@ STACKS puts library RFID tools behind one FEIG reader or wand, prints spine labe
 - **Inventory** pulls a shelf list from Koha once, then checks every scan against it: what's missing, which items on the shelf need attention, and which scanned items aren't in the report. It saves CSV reports, and can update each scanned item's Last seen date in Koha.
 - **Shelf Order** pulls the call numbers for a run of shelves, then follows the wand along them and flags each item that's out of call number order, saying where it belongs.
 - **Self Check** turns the computer and its reader into a self-checkout kiosk: patrons sign in with their card and PIN, check items out on the reader or with a barcode scanner, see and renew their loans, and take a printed or emailed receipt, all through Koha's SIP2 server. **Kiosk Mode** fills the screen and locks the computer down until staff leave with the exit keys and staff PIN. Between patrons it shows the library's upcoming events, and a slideshow screensaver; **Kiosk Stats** reports what the kiosk did.
+
+**STACKS no longer needs a Koha API key.** Since version 1.3, librarians sign in to Koha from STACKS with their own staff accounts: see [Setting up Koha](#setting-up-koha). Self Check still uses its own SIP2 account.
 
 It is a portable Windows x64 app built with Qt Quick. A Linux build with a simulated reader and a made-up Koha report shows the whole interface without hardware or Koha.
 
