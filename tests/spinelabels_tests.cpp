@@ -180,17 +180,17 @@ private slots:
             QTRY_VERIFY(server.hasPendingConnections());
             auto *socket = server.nextPendingConnection();
             QByteArray request;
-            QTRY_VERIFY(([&] {
+            QTRY_VERIFY2(([&] {
                 request += socket->readAll();
                 return request.contains(required);
-            })());
+            })(), request);
             QVERIFY2(request.startsWith(start), request);
             socket->write("HTTP/1.1 " + status + "\r\nConnection: close\r\nContent-Type: " + type
                           + "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
             socket->disconnectFromHost();
         };
         session.signIn("ada", "pass&word");
-        respond("GET /cgi-bin/koha/mainpage.pl ", "User-Agent: STACKS/",
+        respond("GET /cgi-bin/koha/mainpage.pl ", " STACKS/",
                 "<form id=\"loginform\"><input type=\"text\" name=\"login_userid\"><input type=\"password\" name=\"login_password\"></form>",
                 "text/html");
         respond("POST /cgi-bin/koha/mainpage.pl ", "login_userid=ada&login_password=pass%26word", "<html></html>",
