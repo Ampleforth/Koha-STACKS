@@ -1,16 +1,24 @@
 #pragma once
 
-#include <QDateTime>
-#include <QNetworkAccessManager>
+#include <QNetworkRequest>
+#include <QObject>
+#include <QPointer>
 #include <QVariantMap>
+#include <functional>
 
+class KohaSession;
+class QNetworkReply;
+
+// Looks items up for Spine Labels in Koha's REST API, as the librarian signed
+// in to the KohaSession.
 class KohaApi : public QObject {
     Q_OBJECT
 
 public:
     explicit KohaApi(QObject *parent = nullptr);
-    void lookup(const QVariantMap &settings, const QString &secret, const QString &barcode);
-    void invalidateToken() { m_token.clear(); }
+    void setSession(KohaSession *session) { m_session = session; }
+    KohaSession *session() const { return m_session; }
+    void lookup(const QString &barcode);
     bool busy() const { return m_busy; }
 
 signals:
@@ -18,15 +26,14 @@ signals:
 
 private:
     QNetworkRequest request(const QString &route) const;
-    void fetchItem();
+    // Starts the request on its turn among every module's.
+    void send(const QNetworkRequest &request, const std::function<void(QNetworkReply *)> &done);
     void fetchMarc(QVariantMap item);
+    // Whether Koha refused the session (HTTP 401), which ends it.
+    bool sessionEnded(QNetworkReply *reply, int serial);
     void finish(const QVariantMap &item, const QString &message);
 
-    QNetworkAccessManager m_network;
-    QUrl m_base;
-    QString m_clientId;
+    QPointer<KohaSession> m_session;
     QString m_barcode;
-    QByteArray m_token;
-    QDateTime m_expiry;
     bool m_busy = false;
 };

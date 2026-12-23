@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file alias="Main.qml">Main.qml</file>
         <file alias="SpineLabels.qml">SpineLabels.qml</file>
+        <file alias="KohaBrowser.qml">KohaBrowser.qml</file>
         <file alias="Kiosk.qml">Kiosk.qml</file>
         <file alias="KioskStats.qml">KioskStats.qml</file>
         <file alias="SelfCheckSettings.qml">SelfCheckSettings.qml</file>
@@ -29,6 +30,7 @@
         <file alias="icons/other.svg">icons/other.svg</file>
         <file alias="icons/pause.svg">icons/pause.svg</file>
         <file alias="icons/pencil.svg">icons/pencil.svg</file>
+        <file alias="icons/person.svg">icons/person.svg</file>
         <file alias="icons/play.svg">icons/play.svg</file>
         <file alias="icons/trash.svg">icons/trash.svg</file>
         <file alias="icons/wand.svg">icons/wand.svg</file>
@@ -67,6 +69,7 @@
         <file alias="icons/color/save.svg">icons/color/save.svg</file>
         <file alias="icons/color/security.svg">icons/color/security.svg</file>
         <file alias="icons/color/settings.svg">icons/color/settings.svg</file>
+        <file alias="icons/color/signed-in.svg">icons/color/signed-in.svg</file>
         <file alias="icons/color/sound.svg">icons/color/sound.svg</file>
         <file alias="icons/color/sweep.svg">icons/color/sweep.svg</file>
         <file alias="icons/color/test.svg">icons/color/test.svg</file>

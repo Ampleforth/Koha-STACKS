@@ -55,6 +55,11 @@ StaffCirc::StaffCirc(bool demo, QObject *parent) : QObject(parent), m_demo(demo)
     });
 }
 
+void StaffCirc::setSession(KohaSession *session) {
+    m_koha.setSession(session);
+    connect(session, &KohaSession::changed, this, &StaffCirc::kohaChanged);
+}
+
 void StaffCirc::configure(const QVariantMap &settings) {
     m_kohaSettingsSite = StaffService::originOf(QUrl(settings.value("kohaUrl").toString().trimmed()));
     QStringList allowed;
@@ -64,18 +69,6 @@ void StaffCirc::configure(const QVariantMap &settings) {
             allowed.append(origin);
     }
     m_allowed = allowed;
-    const KohaClient::Config config{settings.value("kohaUrl").toString(), settings.value("kohaClientId").toString(),
-                                    settings.value("kohaClientSecret").toString()};
-    const KohaClient::Config previous = m_koha.config();
-    if (previous.baseUrl != config.baseUrl || previous.clientId != config.clientId
-        || previous.clientSecret != config.clientSecret) {
-        m_koha.cancel();
-        m_koha.setConfig(config);
-        // Ask again, of the Koha now set up.
-        if (!m_checking.isEmpty())
-            m_checkQueue.prepend(std::exchange(m_checking, QString()));
-        askKoha();
-    }
     updateService();
     emit kohaChanged();
 }
@@ -405,7 +398,7 @@ void StaffCirc::startCheck(const QString &itemId, const QString &action, bool si
     check.generation = ++m_generation;
     check.simulated = simulated;
     m_checkQueue.removeAll(itemId);
-    if (!simulated && !m_koha.configured()) {
+    if (!simulated && !m_koha.signedIn()) {
         check.state = QStringLiteral("unchecked");
         check.done = true;
         m_checks.insert(itemId, check);

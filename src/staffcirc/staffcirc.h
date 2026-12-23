@@ -55,7 +55,7 @@ class StaffCirc : public QObject {
     // of them), held (hidden from Koha), action ("checkout", "checkin" or
     // "manual": the last security change), actionOutcome, actionMessage, and
     // Koha's answer: koha ("checking", "out", "notOut", "in", "stillOut",
-    // "error", or "unchecked" without an API key) with kohaText.
+    // "error", or "unchecked" when nobody is signed in to Koha) with kohaText.
     Q_PROPERTY(QVariantList items READ items NOTIFY itemsChanged)
     // The Manual security toggle window is open.
     Q_PROPERTY(bool manual READ manual WRITE setManual NOTIFY manualChanged)
@@ -65,8 +65,9 @@ public:
     // `demo` shows Koha as connected from an example site, for --demo.
     explicit StaffCirc(bool demo = false, QObject *parent = nullptr);
 
-    // The app's settings: kohaUrl, kohaClientId, kohaClientSecret (plain)
-    // and staffCircSites.
+    // Koha, as whoever is signed in there, for checking its answer.
+    void setSession(KohaSession *session);
+    // The app's settings: kohaUrl (always allowed) and staffCircSites.
     void configure(const QVariantMap &settings);
     // Staff Circ opened or closed: the service runs only while it's open.
     void open();
@@ -89,7 +90,7 @@ public:
     QString kohaSettingsSite() const { return m_kohaSettingsSite; }
     QString problem() const { return m_problem; }
     int port() const;
-    bool kohaChecks() const { return m_demo || m_koha.configured(); }
+    bool kohaChecks() const { return m_demo || m_koha.signedIn(); }
     QVariantList items() const { return m_items; }
     bool manual() const { return m_manual; }
     void setManual(bool manual);

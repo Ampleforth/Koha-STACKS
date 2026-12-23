@@ -80,26 +80,29 @@ For Retagger, hold the wand on the tag until the chime; writing takes a moment l
 
 ### Setting up Koha
 
-Inventory, Shelf Order and Spine Labels need Koha; Tag Writer and Staff Circ can use it. They all share one connection, **Koha settings**: the staff interface's address and an API key.
+Inventory, Shelf Order and Spine Labels need Koha; Tag Writer and Staff Circ can use it. You sign in once with your own Koha staff account, as in the staff interface, and every module uses that session. No API key is needed.
 
-1. In Koha, turn on the `RESTOAuth2ClientCredentials` system preference.
-2. Choose a staff user for STACKS with the `catalogue` permission. For [Last seen updates](#last-seen-in-koha), it also needs `edit_items`.
-3. On that user's page, choose **More → Manage API keys** and create a key.
-4. In **Koha settings**, enter the staff interface's address (for example `https://koha-staff.example.org`), the client ID and the secret, and press **Save and test**. The address must be https://. The secret is kept in Windows Credential Manager, not in STACKS's files: see [Security](#security).
-5. For Staff Circ, also install ByWater Solutions' [Koha RFID plugin](https://github.com/bywatersolutions/koha-plugin-rfid) in Koha under **Administration → Plugins** (tested with version 0.10.1, for Koha 25.11 and later), and enable it.
+1. In **Koha settings**, enter the staff interface's address (for example `https://koha-staff.example.org`) and press **Save and sign in**. The address must be https://. You can also enter or change it in the sign-in window.
+2. Enter your Koha username and password, and the two-factor code if your account uses one. Later, sign in from the top right of a module or from the start screen; STACKS also asks when something first needs Koha.
+3. Each account needs the `catalogue` permission. For [Last seen updates](#last-seen-in-koha), it also needs `edit_items`.
+4. For Staff Circ, also install ByWater Solutions' [Koha RFID plugin](https://github.com/bywatersolutions/koha-plugin-rfid) in Koha under **Administration → Plugins** (tested with version 0.10.1, for Koha 25.11 and later), and enable it.
+
+STACKS signs in through the staff interface's own login page and uses the session cookie Koha gives it (`CGISESSID`) for Koha's REST API. You stay signed in until you sign out, close STACKS, or Koha ends the session (its `timeout` system preference); then sign in again to carry on. If a firewall such as Cloudflare stops that, or your library uses single sign-on, STACKS shows Koha's own login page in a browser view instead: sign in there, and STACKS takes over the session. It remembers to do that for that address, and keeps nothing the browser view stored.
+
+STACKS 1.2 and earlier used a Koha API key. This version removes the saved key from the computer the first time it opens; delete the key in Koha too (**More → Manage API keys** on its user's page) if nothing else uses it.
 
 Apart from the optional Last seen updates, STACKS only reads from Koha. It sends one request at a time, at least a second apart, pages through items by item number rather than by page offsets, and waits and retries when Koha or a firewall in front of it (such as Cloudflare) asks it to slow down. Code and status names come from a few short lists fetched before the pull rather than from Koha's `+strings` embed, which halves the time each page takes. A pull runs at roughly 500 items every 5 to 6 seconds, so a 25,000-item collection takes about 5 minutes.
 
 ## Staff Circ
 
-Staff Circ lets Koha's staff interface use the reader as its RFID pad, through ByWater Solutions' Koha RFID plugin. The work happens in Koha: on Check out and Check in, the plugin reads the barcodes of the items on the reader, enters them for you, and asks STACKS to turn each item's security off as it's checked out and on as it's checked in. **On the reader** lists each item on the reader with its format and security and, with an API key, whether Koha really checked it out or in.
+Staff Circ lets Koha's staff interface use the reader as its RFID pad, through ByWater Solutions' Koha RFID plugin. The work happens in Koha: on Check out and Check in, the plugin reads the barcodes of the items on the reader, enters them for you, and asks STACKS to turn each item's security off as it's checked out and on as it's checked in. **On the reader** lists each item on the reader with its format and security and, while you're signed in to Koha in STACKS, whether Koha really checked it out or in.
 
 ![Staff Circ with three items just checked out in Koha](docs/screenshots/staff-circ.png)
 
 ### Settings
 
 - **Rewrite older tags** (on the page, off by default): rewrites ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as they're read, before Koha sees their barcodes, and logs them in `retag-log.csv`. Their security stays as it was until Koha changes it.
-- **Koha settings**: the staff address there may use the reader without asking, and the API key lets Staff Circ check Koha's answer.
+- **Koha settings**: the staff address there may use the reader without asking, and signing in lets Staff Circ check Koha's answer.
 - **ISO output**: the AFI for items in the library, set at check in, and for items on loan, set at check out; the owner institution goes on rewritten tags.
 - **Tag formats**: which older formats Rewrite older tags reads, and the barcode rules.
 - **Forget** (on the Koha card): asks again before other sites you allowed use the reader.
@@ -108,7 +111,7 @@ Staff Circ lets Koha's staff interface use the reader as its RFID pad, through B
 ### Setting up
 
 1. Set up the reader: [USB readers and feusb.dll](#usb-readers-and-feusbdll).
-2. Set up the API key and install the RFID plugin: [Setting up Koha](#setting-up-koha).
+2. Enter Koha's address, sign in, and install the RFID plugin: [Setting up Koha](#setting-up-koha).
 3. Close any other RFID staff program. STACKS answers as MK Solutions' StaffStation does, on `127.0.0.1` port 4039, so Koha needs no other setting; only one program can use the port.
 4. Open Staff Circ, then open Check out or Check in in Koha, or reload it. The first time, STACKS asks whether the Koha site may use the reader: **Allow** it, and reload the page. Browsers may also ask whether the site may reach devices on the local network; allow that too.
 
@@ -139,7 +142,7 @@ Every tag written is listed with what it held before and saved in `tag-writer-lo
 ### Setting up
 
 1. Set up the reader: [USB readers and feusb.dll](#usb-readers-and-feusbdll).
-2. For the Koha lookup, set up the API key: [Setting up Koha](#setting-up-koha).
+2. For the Koha lookup, sign in to Koha: [Setting up Koha](#setting-up-koha).
 
 ## Retagger
 
@@ -199,7 +202,7 @@ Each branch has as many templates as it needs. A template lays out the label lin
 
 ### Setting up
 
-1. Set up the API key, with the `catalogue` permission: [Setting up Koha](#setting-up-koha). Or choose SIP2 in **Item lookup**.
+1. Sign in to Koha with an account that has the `catalogue` permission: [Setting up Koha](#setting-up-koha). Or choose SIP2 in **Item lookup**.
 2. In **Print settings**, choose the printer and the label size.
 3. On **Branches**, add each branch by the exact library code Koha gives as an item's home library. Spine Labels offers only that branch's templates for its items.
 4. On **Templates**, choose a branch and **New template**: set the size, add the lines, and add the rules for the items it's for. Or **Import templates** from another computer or Chiroprinter.
@@ -247,7 +250,7 @@ Each tag is read when it's placed on the reader; **Read again** (F5) reads the t
 
 ### Setting up
 
-1. Set up the API key: [Setting up Koha](#setting-up-koha). Last seen updates also need the `edit_items` permission.
+1. Sign in to Koha: [Setting up Koha](#setting-up-koha). Last seen updates also need the `edit_items` permission.
 2. Set up the wand or reader: [PRH200 wands](#prh200-wands) or [USB readers and feusb.dll](#usb-readers-and-feusbdll).
 3. Check **Inventory rules**, then use **New inventory** and **Pull report**.
 
@@ -276,7 +279,7 @@ The security check reads each tag's AFI as it's scanned. An item whose tag says 
 
 ### Last seen in Koha
 
-**Update each scanned item's Last seen date in Koha**, in **Inventory rules**, is off by default. When it's on, each item in the report that you scan gets its Koha Last seen date set to when it was scanned, through `PUT /api/v1/biblios/{biblio_id}/items/{item_id}` with only `last_seen_date` in the body (Koha 23.05 and later). That is the only change STACKS makes in Koha. Updates go one at a time, a second apart, while you carry on scanning, and are remembered with the inventory, so closing STACKS doesn't send any twice. The API key's staff user needs the `edit_items` permission as well as `catalogue`.
+**Update each scanned item's Last seen date in Koha**, in **Inventory rules**, is off by default. When it's on, each item in the report that you scan gets its Koha Last seen date set to when it was scanned, through `PUT /api/v1/biblios/{biblio_id}/items/{item_id}` with only `last_seen_date` in the body (Koha 23.05 and later). That is the only change STACKS makes in Koha. Updates go one at a time, a second apart, while you carry on scanning, and are remembered with the inventory, so closing STACKS doesn't send any twice. The account signed in needs the `edit_items` permission as well as `catalogue`.
 
 Koha's item update sets `extended_subfields` (the item's extra 952 subfields) to empty whenever it changes an item, so STACKS skips items that have any, and the scanned report lists them as skipped. If updates stop, because the key lacks the permission or the network is down, the inventory says why and **Try again** carries on.
 
@@ -295,7 +298,7 @@ Koha's item update sets `extended_subfields` (the item's extra 952 subfields) to
 
 ### Setting up
 
-1. Set up the API key: [Setting up Koha](#setting-up-koha).
+1. Sign in to Koha: [Setting up Koha](#setting-up-koha).
 2. Set up the wand: [PRH200 wands](#prh200-wands).
 3. Use **New report** and **Pull report** for the shelves you're checking.
 
@@ -343,9 +346,9 @@ Every kiosk logs what it does, item by item but never by patron: sign-ins, check
 
 ### Passwords and secrets
 
-STACKS keeps the Koha client secret, the SIP2 passwords and Self Check's mail server password only in the system's credential store, never in its own files: Windows Credential Manager, encrypted for the Windows user, or on Linux the desktop keyring (through `secret-tool`). If the store can't take a secret, nothing is saved.
+STACKS never saves a Koha password or session: the password is only sent to your Koha to sign in, and the session cookie is only in memory. It keeps the SIP2 passwords and Self Check's mail server password only in the system's credential store, never in its own files: Windows Credential Manager, encrypted for the Windows user, or on Linux the desktop keyring (through `secret-tool`). If the store can't take a secret, nothing is saved.
 
-- Each secret is saved under the server and user it's for, and only sent there: change the Koha address or client ID, or the SIP server or username, and STACKS asks for it again.
+- Each secret is saved under the server and user it's for, and only sent there: change the SIP server or username, and STACKS asks for it again.
 - **Forget secret** in **Koha settings** and **Forget password** in **Item lookup** remove them from the store.
 - STACKS 1.0.0 kept the Koha secret in `settings.json`, encrypted for the Windows user. STACKS now moves it to Credential Manager the first time it opens, and takes it out of the file.
 - Only the modules that use Koha get the secret. It isn't written to logs, reports or exports, and **Export templates** leaves all credentials behind.
@@ -361,7 +364,7 @@ STACKS keeps the Koha client secret, the SIP2 passwords and Self Check's mail se
 
 ### In Koha
 
-- STACKS only reads from Koha, except the optional [Last seen updates](#last-seen-in-koha). Give its API key's staff user only the `catalogue` permission, and `edit_items` only if you use Last seen updates.
+- STACKS only reads from Koha, except the optional [Last seen updates](#last-seen-in-koha). It works with the permissions of whoever is signed in, and Koha records Last seen updates as theirs.
 - Staff Circ keeps nothing about what was checked in or out. The logs and reports in the data folder hold barcodes, call numbers and tag data, never patron details.
 - Self Check's log holds items, never patrons. Receipts show only the last four characters of the card, and the kiosk shows patrons' email addresses only in part. Give its SIP2 account only what self-checkout needs.
 
@@ -379,7 +382,7 @@ A custom theme is saved as `theme.xml` in the data folder. To use it on other co
 
 ## Build
 
-Linux, with Qt 6.5 or later (`qt6-base qt6-declarative qt6-svg`):
+Linux, with Qt 6.5 or later (`qt6-base qt6-declarative qt6-svg qt6-webengine`):
 
 ```bash
 bin/test     # build and run the tests
@@ -388,7 +391,7 @@ bin/demo     # open STACKS with the simulated reader and a made-up Koha report
 
 The simulated reader answers the same FEIG protocol frames as a real one, so the preview and the tests exercise the real reader code. In Retagger and Inspector, **Ctrl+1** to **Ctrl+9** place fictional tags on it; in Inventory, **Ctrl+1** to **Ctrl+5** scan an item on the list, a problem item, an item not in the report, a blank tag and an item whose tag says on loan; in Shelf Order, **Ctrl+1** to **Ctrl+4** scan the next item along, one out of place, one not in the report and a blank tag; in Staff Circ, **Ctrl+1** to **Ctrl+3** place an ISO, ITG 16 or 3M tag, and **Ctrl+4** and **Ctrl+5** check everything on the reader out or in as Koha would. **Ctrl+0** takes them away. The demo keeps its inventory and shelf report in `inventory-demo` and `shelf-order-demo`, apart from real ones, and pretends to update Last seen. The tests run the Koha client against a small fake Koha server on a local port, and Self Check against a fake SIP2 server and mail server; `STACKS_TEST_SHOTS=folder build/selfcheck_tests kioskScreenshots` saves pictures of the kiosk, Kiosk Stats and Self Check's settings.
 
-Windows, with Qt 6.8 for MSVC 2022, the Visual Studio C++ Build Tools and CMake, from a developer prompt with Qt's `bin` on `PATH`:
+Windows, with Qt 6.8 for MSVC 2022 and its Qt WebEngine, Web Channel and Positioning modules, the Visual Studio C++ Build Tools and CMake, from a developer prompt with Qt's `bin` on `PATH`:
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64

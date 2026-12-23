@@ -53,7 +53,9 @@ if ($FeusbDll) {
 }
 
 foreach ($file in @("Qt6Core.dll", "Qt6Quick.dll", "Qt6Svg.dll", "Qt6Network.dll", "platforms/qwindows.dll", "imageformats/qsvg.dll", "tls/qschannelbackend.dll",
-                    "msvcp140.dll", "qml/QtQuick/Controls/qmldir", "qml/QtQuick/Dialogs/qmldir")) {
+                    "msvcp140.dll", "qml/QtQuick/Controls/qmldir", "qml/QtQuick/Dialogs/qmldir",
+                    "Qt6WebEngineCore.dll", "QtWebEngineProcess.exe", "resources/icudtl.dat", "resources/qtwebengine_resources.pak",
+                    "qml/QtWebEngine/qmldir")) {
     if (-not (Test-Path (Join-Path $package $file))) { throw "The package is missing $file." }
 }
 
@@ -120,10 +122,10 @@ FEIG network reader in Reader settings and enter its IP address and port
 (usually 10001). FEIG's driver and feusb.dll are only needed for USB readers.
 
 Koha setup (Inventory, Shelf Order, Spine Labels, Tag Writer's lookup)
-In Koha, create an API key for a staff user with the catalogue permission
-(the user's page > More > Manage API keys; the RESTOAuth2ClientCredentials
-system preference must be on). Enter the staff interface's address, the
-client ID and the secret in Koha settings; the address must be https://.
+Enter the staff interface's address in Koha settings (it must be https://),
+then sign in with your own Koha username and password. The account needs the
+catalogue permission. STACKS never saves the password. If a firewall such as
+Cloudflare stops that sign-in, STACKS shows Koha's own login page instead.
 Apart from Inventory's optional Last seen updates, STACKS only reads from
 Koha.
 
@@ -148,8 +150,7 @@ back in, or restarting.
 Keep the DLLs and subfolders with the executable; the folder can live
 anywhere, including a USB drive. Settings, logs, the inventory in progress,
 spine label templates and any custom theme are stored for the current user in
-%LOCALAPPDATA%\STACKS. The Koha client secret and the SIP and mail server
-passwords are kept in Windows Credential Manager for that Windows user, never
+%LOCALAPPDATA%\STACKS. The SIP and mail server passwords are kept in Windows Credential Manager for that Windows user, never
 in that folder.
 The first time STACKS opens, it copies the settings, logs and inventories from
 its old names, GIFT and Tag Magic, or from Wanddex 0.3 or Retagger 0.2.
@@ -159,7 +160,8 @@ To look around without a reader or Koha, open
 
 STACKS is licensed under GPLv3 (LICENSE-STACKS.txt).
 Qt 6.8.3 is dynamically linked under LGPL v3.
-Corresponding Qt source, including Qt Base, Declarative, and SVG:
+Corresponding Qt source, including Qt Base, Declarative, SVG and
+WebEngine (which contains Chromium):
 https://download.qt.io/archive/qt/6.8/6.8.3/submodules/
 You can replace the Qt libraries with compatible builds. See the included
 license texts for terms.

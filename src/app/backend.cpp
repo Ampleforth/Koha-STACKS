@@ -5,7 +5,6 @@
 #include "credentials.h"
 #include "feusbtransport.h"
 #include "inventory.h"
-#include "secrets.h"
 #include "sounds.h"
 #include "station.h"
 #include "taginspection.h"
@@ -138,12 +137,7 @@ QVariantMap Backend::defaultSettings() {
         {"logCommunication", false},
         {"theme", "system"},
         {"kohaUrl", ""},
-        {"kohaClientId", ""},
-        // The secret itself is in the credential store; settings.json only says
-        // whether one is saved. kohaClientSecret is where STACKS 1.0.0 and
-        // earlier kept it, read once to move it.
-        {"kohaSecretSaved", false},
-        {"kohaClientSecret", ""},
+        {"kohaBrowserUrl", ""}, // the Koha that needs its sign-in in a browser
         {"inventoryTick", true},
         {"kohaUpdateLastSeen", false},
         {"shelfRightToLeft", false},
@@ -174,17 +168,18 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
     }
     // Match Windows follows Windows' light or dark mode as it changes.
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Backend::colorsChanged);
+    QVariantMap saved;
     {
-        // Closed before loadKohaSecret may rewrite it: Windows can't replace an open file.
+        // Closed before removeApiKey may rewrite it: Windows can't replace an open file.
         QFile file(QDir(m_dataFolder).filePath("settings.json"));
         if (file.open(QIODevice::ReadOnly)) {
-            const QVariantMap saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+            saved = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
             for (auto it = saved.begin(); it != saved.end(); ++it)
                 if (m_settings.contains(it.key()))
                     m_settings.insert(it.key(), it.value());
         }
     }
-    loadKohaSecret();
+    removeApiKey(saved);
     for (const char *key : {"converted", "already", "readonly", "skipped", "failed"})
         m_counts.insert(key, 0);
 
@@ -243,6 +238,10 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
     m_thread.start();
     configureStation();
 
+    m_koha = new KohaSession(this);
+    m_koha->setLogPath(QDir(m_dataFolder).filePath("koha-sign-in.log"));
+    m_koha->setBaseUrl(m_settings.value("kohaUrl").toString());
+    m_kohaBrowser = new KohaBrowser(m_koha, this);
     m_inventory = new Inventory(m_dataFolder, m_demo, this);
     m_shelf = new Inventory(m_dataFolder, m_demo, this, Inventory::Mode::ShelfOrder);
     m_writer = new TagWriter(m_dataFolder, m_demo, this);
@@ -275,11 +274,16 @@ Backend::Backend(const QString &dataFolder, bool demo, QObject *parent)
         if (m_settings.value("sounds").toBool())
             playSound(kind);
     });
-    // Spine Labels looks items up with the same Koha settings, and tints its
+    // Spine Labels looks items up with the same Koha session, and tints its
     // previews with the theme's colours.
     m_labels = new SpineLabels(QDir(m_dataFolder).filePath("spine-labels.json"), this);
     m_labels->setPreviewTheme(colors());
     connect(this, &Backend::colorsChanged, m_labels, [this] { m_labels->setPreviewTheme(colors()); });
+    m_inventory->setSession(m_koha);
+    m_shelf->setSession(m_koha);
+    m_writer->setSession(m_koha);
+    m_staffCirc->setSession(m_koha);
+    m_labels->setSession(m_koha);
     configureInventory();
     connect(m_inventory, &Inventory::scanned, this, &Backend::inventoryScanned);
     connect(m_shelf, &Inventory::scanned, this, &Backend::shelfScanned);
@@ -350,14 +354,6 @@ QVariantMap Backend::colors() const {
 
 bool Backend::simulator() const { return effectiveSettings().value("reader").toString() == u"simulator"; }
 
-QVariantMap Backend::settings() const {
-    QVariantMap settings = m_settings;
-    settings.insert("kohaSecretSaved", m_settings.value("kohaSecretSaved").toBool()
-                                           || !m_settings.value("kohaClientSecret").toString().isEmpty());
-    settings.remove("kohaClientSecret");
-    return settings;
-}
-
 QVariantMap Backend::effectiveSettings() const {
     QVariantMap settings = m_settings;
     settings.insert("task", pageInventory()            ? "inventory"
@@ -374,7 +370,6 @@ QVariantMap Backend::effectiveSettings() const {
         settings.insert("circRetag", false);
     // The security check needs each tag's AFI; Shelf Order sweeps faster without.
     settings.insert("readAfi", m_page == u"inventory" && m_settings.value("problemSecurity").toBool());
-    settings.remove("kohaClientSecret");
     if (m_demo)
         settings.insert("reader", "simulator");
     if (settings.value("logCommunication").toBool())
@@ -428,12 +423,9 @@ bool Backend::writeSettings(const QVariantMap &settings) {
         report(tr("Couldn't create %1.").arg(QDir::toNativeSeparators(m_dataFolder)));
         return false;
     }
-    QVariantMap saved = settings;
-    if (saved.value("kohaClientSecret").toString().isEmpty())
-        saved.remove("kohaClientSecret");
     QSaveFile file(QDir(m_dataFolder).filePath("settings.json"));
     if (!file.open(QIODevice::WriteOnly)
-        || file.write(QJsonDocument(QJsonObject::fromVariantMap(saved)).toJson()) < 0 || !file.commit()) {
+        || file.write(QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson()) < 0 || !file.commit()) {
         report(tr("Couldn't save the settings."));
         return false;
     }
@@ -445,15 +437,11 @@ void Backend::configureStation() {
 }
 
 void Backend::configureInventory() {
-    QVariantMap settings = m_settings;
-    // The secret never goes to a Koha over plain http.
-    settings.insert("kohaClientSecret", KohaClient::normalizeBaseUrl(m_settings.value("kohaUrl").toString()).isEmpty()
-                                            ? QString() : m_kohaSecret);
-    m_inventory->configure(settings);
-    m_shelf->configure(settings);
-    m_writer->configure(settings);
-    m_staffCirc->configure(settings);
-    m_labels->configure(settings);
+    m_koha->setBaseUrl(m_settings.value("kohaUrl").toString());
+    m_inventory->configure(m_settings);
+    m_shelf->configure(m_settings);
+    m_writer->configure(m_settings);
+    m_staffCirc->configure(m_settings);
 }
 
 void Backend::openPage(const QString &page) {
@@ -533,47 +521,29 @@ void Backend::shelfScanned(const QString &list, bool repeat) {
     }
 }
 
-QString Backend::kohaAccount(const QVariantMap &settings) {
-    const QString url = KohaClient::normalizeBaseUrl(settings.value("kohaUrl").toString());
-    const QString clientId = settings.value("kohaClientId").toString().trimmed();
-    if (url.isEmpty() || clientId.isEmpty())
-        return {};
-    const QByteArray name = QJsonDocument(QJsonArray{QStringLiteral("koha"), url, clientId}).toJson(QJsonDocument::Compact);
-    return QString::fromLatin1(QCryptographicHash::hash(name, QCryptographicHash::Sha256).toHex());
+void Backend::removeApiKey(const QVariantMap &saved) {
+    if (!saved.contains("kohaClientId") && !saved.contains("kohaSecretSaved") && !saved.contains("kohaClientSecret"))
+        return;
+    if (saved.value("kohaSecretSaved").toBool()) {
+        // The secret's name in the store, as those versions made it.
+        const QByteArray name = QJsonDocument(QJsonArray{QStringLiteral("koha"),
+                                                         KohaClient::normalizeBaseUrl(saved.value("kohaUrl").toString()),
+                                                         saved.value("kohaClientId").toString().trimmed()})
+                                    .toJson(QJsonDocument::Compact);
+        const QString account = QString::fromLatin1(QCryptographicHash::hash(name, QCryptographicHash::Sha256).toHex());
+        if (!systemCredentials().remove(QStringLiteral("Koha"), account)) {
+            // Try again next time, unless the file holds a secret itself.
+            report(tr("STACKS no longer uses a Koha API key, but couldn't remove the saved one from %1.")
+                       .arg(credentialStoreName()));
+            if (!saved.contains("kohaClientSecret"))
+                return;
+        }
+    }
+    writeSettings(m_settings); // without the API key's settings
 }
 
-void Backend::loadKohaSecret() {
-    const QString legacy = m_settings.value("kohaClientSecret").toString();
-    const QString account = kohaAccount(m_settings);
-    if (legacy.isEmpty()) {
-        if (!m_settings.value("kohaSecretSaved").toBool() || account.isEmpty())
-            return;
-        if (const auto secret = systemCredentials().read(QStringLiteral("Koha"), account))
-            m_kohaSecret = *secret;
-        else
-            report(tr("Couldn't read the Koha client secret from %1. Unlock it and restart STACKS, or enter the "
-                      "secret again in Koha settings.").arg(credentialStoreName()));
-        return;
-    }
-    const QString secret = secrets::unprotect(legacy);
-    m_kohaSecret = secret;
-    if (!secret.isEmpty() && !account.isEmpty() && systemCredentials().write(QStringLiteral("Koha"), account, secret)) {
-        m_settings.insert("kohaSecretSaved", true);
-    } else if (!secret.isEmpty() && legacy.startsWith(QStringLiteral("dpapi:"))) {
-        return; // Still encrypted for this Windows user: try again next time.
-    } else {
-        // Plain text, or encrypted for another Windows user or computer: it
-        // doesn't stay in the file either way.
-        m_settings.insert("kohaSecretSaved", false);
-        report(secret.isEmpty()
-                   ? tr("The saved Koha client secret belongs to another Windows user or computer. Enter it again in "
-                        "Koha settings.")
-                   : tr("The Koha client secret was saved as plain text and %1 couldn't take it, so it's been removed "
-                        "from settings.json. It works until STACKS closes; enter it again in Koha settings to keep it.")
-                         .arg(credentialStoreName()));
-    }
-    m_settings.insert("kohaClientSecret", QString());
-    writeSettings(m_settings);
+void Backend::rememberKohaBrowser(bool use) {
+    saveSetting(QStringLiteral("kohaBrowserUrl"), use ? m_koha->baseUrl() : QString());
 }
 
 bool Backend::saveSettings(const QVariantMap &changes) {
@@ -581,14 +551,10 @@ bool Backend::saveSettings(const QVariantMap &changes) {
     for (auto it = changes.begin(); it != changes.end(); ++it)
         if (next.contains(it.key()))
             next.insert(it.key(), it.value());
-    // Never taken from the caller: the secret itself, and whether one is saved.
-    const QString secret = changes.value("kohaClientSecret").toString().trimmed();
-    next.insert("kohaClientSecret", m_settings.value("kohaClientSecret"));
-    next.insert("kohaSecretSaved", m_settings.value("kohaSecretSaved"));
     if (changes.contains("kohaUrl")) {
         const QString kohaUrl = next.value("kohaUrl").toString().trimmed();
         if (KohaClient::plainHttp(kohaUrl)) {
-            report(tr("Use Koha's https:// address: over http://, the client secret would cross the network "
+            report(tr("Use Koha's https:// address: over http://, passwords would cross the network "
                       "unencrypted."));
             return false;
         }
@@ -598,7 +564,6 @@ bool Backend::saveSettings(const QVariantMap &changes) {
         }
         next.insert("kohaUrl", KohaClient::normalizeBaseUrl(kohaUrl));
     }
-    next.insert("kohaClientId", next.value("kohaClientId").toString().trimmed());
 
     for (const char *key : {"busAddress", "afiSecured", "afiLoan"}) {
         if (!isHexByte(next.value(key).toString())) {
@@ -638,47 +603,8 @@ bool Backend::saveSettings(const QVariantMap &changes) {
         report(tr("Barcode length must be between 0 (any) and 32."));
         return false;
     }
-    // The Koha client secret: an empty field keeps the saved one, which is only
-    // sent to the Koha address and client ID it was saved with.
-    const QString oldAccount = kohaAccount(m_settings);
-    const QString newAccount = kohaAccount(next);
-    QString kohaSecret = m_kohaSecret;
-    QString staleAccount;
-    if (changes.value("forgetKohaSecret").toBool()) {
-        for (const QString &account : {oldAccount, newAccount}) {
-            if (!account.isEmpty() && !systemCredentials().remove(QStringLiteral("Koha"), account)) {
-                report(tr("Couldn't remove the client secret from %1.").arg(credentialStoreName()));
-                return false;
-            }
-        }
-        kohaSecret.clear();
-        next.insert("kohaSecretSaved", false);
-        next.insert("kohaClientSecret", QString());
-    } else if (!secret.isEmpty()) {
-        if (newAccount.isEmpty()) {
-            report(tr("Enter Koha's address and the client ID with the secret."));
-            return false;
-        }
-        if (!systemCredentials().write(QStringLiteral("Koha"), newAccount, secret)) {
-            report(tr("Couldn't save the client secret in %1, so nothing was saved. STACKS never keeps it "
-                      "anywhere else.").arg(credentialStoreName()));
-            return false;
-        }
-        if (oldAccount != newAccount)
-            staleAccount = oldAccount;
-        kohaSecret = secret;
-        next.insert("kohaSecretSaved", true);
-        next.insert("kohaClientSecret", QString());
-    } else if (newAccount != oldAccount && (!m_kohaSecret.isEmpty() || next.value("kohaSecretSaved").toBool())) {
-        report(tr("The client secret is only sent to the Koha address and client ID it was saved with. Enter it "
-                  "again for these, or forget it."));
-        return false;
-    }
     if (!writeSettings(next))
         return false;
-    if (!staleAccount.isEmpty())
-        systemCredentials().remove(QStringLiteral("Koha"), staleAccount);
-    m_kohaSecret = kohaSecret;
     const bool readerChanged = next.value("reader") != m_settings.value("reader");
     m_settings = next;
     emit settingsChanged();

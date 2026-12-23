@@ -1,5 +1,10 @@
 #include <algorithm>
 
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#ifdef Q_OS_UNIX
+#include <unistd.h>
+#endif
+#include <QCryptographicHash>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QJsonArray>
@@ -230,16 +235,26 @@ private:
     quint16 m_port = 0;
 };
 
-// Koha's REST API, as much of it as STACKS uses, on a local port.
+// Koha's staff login page and REST API, as much of them as STACKS uses, on a
+// local port.
 class FakeKoha : public QObject {
     Q_OBJECT
 public:
     QList<QJsonObject> items;
     int throttle = 0;          // answer this many item requests with 429 first
-    int tokenRequests = 0;
+    int logins = 0;            // login forms received
     int itemRequests = 0;
-    QString clientSecret;      // as the token request sent it
-    QString expectedSecret;    // when set, any other secret is refused
+    QString password = "p+ss/= &wörd";
+    QString otp;               // when set, the login asks for this code
+    bool oldForm = false;      // field names from before Koha 24.05, no token
+    bool noPermission = false; // the account isn't staff
+    bool singleSignOn = false; // the login page redirects elsewhere
+    QByteArray blocks;         // Cloudflare blocks requests with this method
+    int tooFast = 0;           // Cloudflare answers this many login forms with its rate limit's challenge
+    QList<qint64> times;       // when each request came
+    bool apiRefuses = false;   // the REST API doesn't take the session
+    QString session;           // the signed-in cookie's value; clear it to end the session
+    QStringList loggedOut;     // sessions ended with logout.x
     QStringList filters;       // each item request's q
     QStringList locationLibraries; // x-koha-library on each LOC request
     QStringList embeds;        // x-koha-embed on each item request
@@ -296,20 +311,91 @@ private:
         socket->disconnectFromHost();
     }
 
+    void sendPage(QTcpSocket *socket, const QByteArray &html, const QByteArray &cookie = {}) {
+        socket->write("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Length: "
+                      + QByteArray::number(html.size()) + "\r\nConnection: close\r\n"
+                      + (cookie.isEmpty() ? QByteArray() : "Set-Cookie: CGISESSID=" + cookie + "; path=/; HttpOnly; SameSite=Lax\r\n")
+                      + "\r\n" + html);
+        socket->disconnectFromHost();
+    }
+
+    // The markup of Koha's auth.tt, cut down.
+    QByteArray loginPage(const QByteArray &error, bool code = false) const {
+        const QByteArray hidden = oldForm ? QByteArray()
+            : QByteArray("<input type=\"hidden\" name=\"csrf_token\" value=\"tok+en,1\" />\n<input type=\"hidden\" name=\"login_op\" value=\"cud-login\" />");
+        const QByteArray prefix = oldForm ? "" : "login_";
+        return "<html><body id=\"main_auth\" class=\"main_main-auth\"><div id=\"login\">"
+             + (error.isEmpty() ? QByteArray() : "<div id=\"login_error\"><strong>Error: </strong>" + error + "</div>")
+             + "<form action=\"/cgi-bin/koha/mainpage.pl\" method=\"post\" name=\"loginform\" id=\"loginform\">" + hidden
+             + "<input type=\"hidden\" name=\"koha_login_context\" value=\"intranet\" />"
+             + (code ? QByteArray("<input type=\"text\" name=\"otp_token\" id=\"otp_token\" value=\"\" />")
+                     : "<input type=\"text\" name=\"" + prefix + "userid\" id=\"userid\" value=\"\" />"
+                       "<input type=\"password\" name=\"" + prefix + "password\" id=\"password\" value=\"\" />"
+                       "<select name=\"branch\"><option value=\"\">My library</option></select>")
+             + "<input type=\"submit\" value=\"Log in\" /></form></div></body></html>";
+    }
+
+    void staffPage(QTcpSocket *socket, const QByteArray &method, const QUrl &url, const QByteArray &cookies, const QByteArray &body) {
+        if (singleSignOn) {
+            socket->write("HTTP/1.1 303 See Other\r\nLocation: https://login.example.org/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return socket->disconnectFromHost();
+        }
+        if (url.query() == u"logout.x=1") {
+            loggedOut << QString::fromLatin1(cookies).section("CGISESSID=", 1).section(';', 0, 0);
+            session.clear();
+            return sendPage(socket, loginPage({}), "anon-2");
+        }
+        if (method == "GET")
+            return sendPage(socket, loginPage({}), "anon-1");
+        ++logins;
+        QHash<QString, QString> form;
+        for (const QByteArray &field : body.split('&')) {
+            const auto decode = [](QByteArray text) { return QUrl::fromPercentEncoding(text.replace('+', ' ')); };
+            form.insert(decode(field.left(field.indexOf('='))), decode(field.mid(field.indexOf('=') + 1)));
+        }
+        // As Koha::Middleware::CSRF.
+        if (!oldForm && (form.value("csrf_token") != u"tok+en,1" || form.value("login_op") != u"cud-login" || !cookies.contains("CGISESSID=")))
+            return send(socket, 403, QJsonObject{});
+        const QByteArray home = "<html><body id=\"main_intranet-main\"><span class=\"loggedinusername 0\" data-loggedinusername=\"ada\">ada</span>"
+                                "<span class=\"logged-in-branch-name\" data-logged-in-branch-name=\"Main\">Main Library</span></body></html>";
+        if (form.contains("otp_token")) {
+            if (form.value("otp_token") != otp || !cookies.contains("CGISESSID=waiting"))
+                return sendPage(socket, loginPage("Invalid two-factor code", true));
+            session = QStringLiteral("staff-%1").arg(logins);
+            return sendPage(socket, home, session.toLatin1());
+        }
+        const QString prefix = oldForm ? QString() : QStringLiteral("login_");
+        if (form.value(prefix + "userid") != u"ada" || form.value(prefix + "password") != password)
+            return sendPage(socket, loginPage("Invalid username or password"), "anon-3");
+        if (noPermission)
+            return sendPage(socket, loginPage("You do not have permission to access this page."), "patron-1");
+        if (!otp.isEmpty())
+            return sendPage(socket, loginPage({}, true), "waiting");
+        session = QStringLiteral("staff-%1").arg(logins);
+        sendPage(socket, home, session.toLatin1());
+    }
+
     void respond(QTcpSocket *socket, const QByteArray &method, const QUrl &url, const QHash<QByteArray, QByteArray> &headers,
                  const QByteArray &body) {
         const QString path = url.path();
-        if (path == u"/api/v1/oauth/token") {
-            ++tokenRequests;
-            const QUrlQuery form(QString::fromLatin1(body));
-            clientSecret = QUrl::fromPercentEncoding(form.queryItemValue("client_secret", QUrl::PrettyDecoded).toLatin1());
-            if (form.queryItemValue("grant_type") != u"client_credentials")
-                return send(socket, 400, QJsonObject{{"error", "unsupported_grant_type"}});
-            if (!expectedSecret.isEmpty() && clientSecret != expectedSecret)
-                return send(socket, 403, QJsonObject{{"error", "unauthorized_client"}});
-            return send(socket, 200, QJsonObject{{"access_token", "token-1"}, {"expires_in", 3600}, {"token_type", "Bearer"}});
+        const QByteArray cookies = headers.value("cookie");
+        times << QDateTime::currentMSecsSinceEpoch();
+        if (method == "POST" && tooFast > 0) {
+            --tooFast;
+            socket->write("HTTP/1.1 429 X\r\nServer: cloudflare\r\nCF-RAY: slow1-XYZ\r\ncf-mitigated: challenge\r\nContent-Type: text/html\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return socket->disconnectFromHost();
         }
-        if (headers.value("authorization") != "Bearer token-1")
+        if (method == blocks) {
+            const QByteArray page = "<html><title>Attention Required! | Cloudflare</title><div id=\"cf-wrapper\"><div id=\"cf-error-details\"></div></div></html>";
+            socket->write("HTTP/1.1 403 X\r\nServer: cloudflare\r\nCF-RAY: abc123-XYZ\r\nContent-Type: text/html\r\nContent-Length: "
+                          + QByteArray::number(page.size()) + "\r\nConnection: close\r\n\r\n" + page);
+            return socket->disconnectFromHost();
+        }
+        if (path == u"/cgi-bin/koha/mainpage.pl")
+            return staffPage(socket, method, url, cookies, body);
+        if (path == u"/api/v1/auth/otp/token_delivery")
+            return send(socket, 200, QJsonObject{{"access_token", "x"}});
+        if (apiRefuses || session.isEmpty() || !cookies.contains("CGISESSID=" + session.toLatin1()) || headers.contains("authorization"))
             return send(socket, 401, QJsonObject{{"error", "Authentication failure."}});
         const QUrlQuery query(url);
         static const QRegularExpression itemPath(QStringLiteral("^/api/v1/biblios/(\\d+)/items/(\\d+)$"));
@@ -379,6 +465,13 @@ private:
     QHash<QTcpSocket *, QByteArray> m_buffers;
 };
 
+// Signs in to the fake Koha, as a librarian would.
+bool signInTo(KohaSession &session, const FakeKoha &koha) {
+    session.setBaseUrl(koha.url());
+    session.signIn("ada", koha.password);
+    return QTest::qWaitFor([&session] { return session.signedIn(); }, 5000);
+}
+
 class StacksTests : public QObject {
     Q_OBJECT
 
@@ -389,9 +482,9 @@ private slots:
         setSystemCredentialsForTests(&testCredentials());
     }
 
-    // The Koha client secret lives only in the credential store, and is only
-    // sent to the https:// Koha and client ID it was saved with.
-    void kohaSecretInCredentialStore() {
+    // STACKS 1.2 and earlier kept a Koha API key: it's removed, from the
+    // credential store and from settings.json (1.0.0).
+    void removesOldApiKey() {
         MemoryCredentials &store = testCredentials();
         store.secrets.clear();
         store.available = true;
@@ -405,80 +498,43 @@ private slots:
             QFile file(settingsPath);
             return file.open(QIODevice::WriteOnly) && file.write(json) == json.size();
         };
-        const QVariantMap koha{{"kohaUrl", "https://koha.example.org"}, {"kohaClientId", "stacks"}};
-        {
-            Backend backend(dir.path());
-            QVariantMap http = koha;
-            http.insert("kohaUrl", "http://koha.example.org");
-            http.insert("kohaClientSecret", "s3cret-one");
-            QVERIFY(!backend.saveSettings(http));
-            QVERIFY(backend.status().contains("https"));
-            QVERIFY(store.secrets.isEmpty());
-
-            QVariantMap first = koha;
-            first.insert("kohaClientSecret", " s3cret-one ");
-            QVERIFY(backend.saveSettings(first));
-            QCOMPARE(store.secrets.size(), 1);
-            QVERIFY(store.secrets.firstKey().startsWith("Koha/"));
-            QCOMPARE(store.secrets.first(), QString("s3cret-one"));
-            QVERIFY(!fileText().contains("s3cret"));
-            QVERIFY(fileText().contains("kohaSecretSaved"));
-            QVERIFY(backend.settings().value("kohaSecretSaved").toBool());
-            QVERIFY(!backend.settings().contains("kohaClientSecret"));
-            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("s3cret-one"));
-            QVERIFY(backend.saveSettings({{"sounds", false}}));
-            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("s3cret-one"));
-        }
-        {
-            Backend backend(dir.path());
-            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("s3cret-one"));
-            QVERIFY(backend.labels()->kohaConfigured());
-            // Another address or client ID needs the secret again.
-            QVERIFY(!backend.saveSettings({{"kohaUrl", "https://other.example.org"}, {"kohaClientId", "stacks"}}));
-            QVERIFY(backend.status().contains("only sent"));
-            QVERIFY(!backend.saveSettings({{"kohaUrl", "https://koha.example.org"}, {"kohaClientId", "other"}}));
-            QCOMPARE(backend.settings().value("kohaUrl").toString(), QString("https://koha.example.org"));
-            QVERIFY(backend.saveSettings({{"kohaUrl", "https://other.example.org"}, {"kohaClientId", "stacks"},
-                                          {"kohaClientSecret", "s3cret-two"}}));
-            QCOMPARE(store.secrets.size(), 1); // the old one is gone
-            QCOMPARE(store.secrets.first(), QString("s3cret-two"));
-            // With no store, nothing is saved anywhere.
-            store.available = false;
-            QVERIFY(!backend.saveSettings({{"kohaClientSecret", "s3cret-three"}}));
-            QVERIFY(backend.status().contains("nothing was saved"));
-            QVERIFY(!fileText().contains("s3cret"));
-            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("s3cret-two"));
-            store.available = true;
-            QVERIFY(backend.saveSettings({{"forgetKohaSecret", true}}));
-            QVERIFY(store.secrets.isEmpty());
-            QVERIFY(!backend.settings().value("kohaSecretSaved").toBool());
-            QVERIFY(backend.inventory()->client()->config().clientSecret.isEmpty());
-        }
-        // STACKS 1.0.0 kept the secret in settings.json: it moves to the store.
-        const QByteArray old = R"({"kohaUrl": "https://koha.example.org", "kohaClientId": "stacks", "kohaClientSecret": "old-secret"})";
+        const QByteArray name = R"(["koha","https://koha.example.org","stacks"])";
+        const QString account = QString::fromLatin1(QCryptographicHash::hash(name, QCryptographicHash::Sha256).toHex());
+        const QByteArray old = R"({"kohaUrl": "https://koha.example.org", "kohaClientId": "stacks", "kohaSecretSaved": true, "sounds": false})";
+        QVERIFY(store.write("Koha", account, "s3cret"));
+        QVERIFY(store.write("SIP", "other", "kept"));
         QVERIFY(writeFile(old));
-        {
-            Backend backend(dir.path());
-            QCOMPARE(store.secrets.size(), 1);
-            QCOMPARE(store.secrets.first(), QString("old-secret"));
-            QVERIFY(!fileText().contains("kohaClientSecret"));
-            QVERIFY(!fileText().contains("old-secret"));
-            QVERIFY(backend.settings().value("kohaSecretSaved").toBool());
-            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("old-secret"));
-        }
-        // ... and a plain one leaves the file even when the store can't take it.
-        store.secrets.clear();
+        // Not while the store is locked: next time.
         store.available = false;
-        QVERIFY(writeFile(old));
         {
             Backend backend(dir.path());
-            QVERIFY(!fileText().contains("old-secret"));
-            QVERIFY(backend.status().contains("plain text"));
-            QVERIFY(!backend.settings().value("kohaSecretSaved").toBool());
-            QCOMPARE(backend.inventory()->client()->config().clientSecret, QString("old-secret")); // until it closes
+            QVERIFY(backend.status().contains("API key"));
+            QVERIFY(fileText().contains("kohaSecretSaved"));
         }
         store.available = true;
-        // A Koha reached over plain http never gets the secret.
+        {
+            Backend backend(dir.path());
+            QCOMPARE(store.secrets.size(), 1);
+            QVERIFY(store.secrets.firstKey().startsWith("SIP/"));
+            QVERIFY(!fileText().contains("kohaClientId"));
+            QVERIFY(!fileText().contains("kohaSecretSaved"));
+            // The address and the other settings stay.
+            QCOMPARE(backend.settings().value("kohaUrl").toString(), QString("https://koha.example.org"));
+            QCOMPARE(backend.settings().value("sounds").toBool(), false);
+            QCOMPARE(backend.koha()->state(), QString("out"));
+            QVERIFY(backend.inventory()->kohaConfigured());
+            QVERIFY(backend.labels()->kohaConfigured());
+            QVERIFY(!backend.saveSettings({{"kohaUrl", "http://koha.example.org"}}));
+            QVERIFY(backend.status().contains("https"));
+        }
+        const QByteArray plain = R"({"kohaUrl": "https://koha.example.org", "kohaClientId": "stacks", "kohaClientSecret": "old-secret"})";
+        QVERIFY(writeFile(plain));
+        {
+            Backend backend(dir.path());
+            QVERIFY(!fileText().contains("old-secret"));
+        }
+        store.secrets.clear();
+        // A Koha reached over plain http never gets a password.
         QVERIFY(KohaClient::plainHttp("http://koha.example.org"));
         QVERIFY(KohaClient::plainHttp("HTTP://koha.example.org:8080/cgi-bin/koha/mainpage.pl"));
         QVERIFY(!KohaClient::plainHttp("https://koha.example.org"));
@@ -487,6 +543,211 @@ private slots:
         QVERIFY(KohaClient::normalizeBaseUrl("http://koha.example.org").isEmpty());
         QCOMPARE(KohaClient::normalizeBaseUrl("koha.example.org/cgi-bin"), QString("https://koha.example.org"));
         QCOMPARE(KohaClient::normalizeBaseUrl("http://127.0.0.1:8080"), QString("http://127.0.0.1:8080"));
+    }
+
+    void kohaSignsIn() {
+        FakeKoha koha;
+        KohaSession session;
+        QCOMPARE(session.state(), QString("none"));
+        session.signIn("ada", "x");
+        QVERIFY(session.message().contains("address"));
+        session.setBaseUrl(koha.url() + "/cgi-bin/koha/mainpage.pl");
+        QCOMPARE(session.state(), QString("out"));
+        QSignalSpy signedIn(&session, &KohaSession::signedInChanged);
+
+        // A wrong password is sent once, and Koha's own words are shown.
+        session.signIn("ada", "wrong");
+        QCOMPARE(session.state(), QString("working"));
+        QTRY_COMPARE_WITH_TIMEOUT(session.state(), QString("out"), 5000);
+        QCOMPARE(session.message(), QString("Koha didn't accept the sign-in: Invalid username or password"));
+        QCOMPARE(koha.logins, 1);
+        QVERIFY(signedIn.isEmpty());
+
+        // Every character of the password arrives, and Koha names the user.
+        session.signIn(" ada ", koha.password);
+        QTRY_VERIFY_WITH_TIMEOUT(session.signedIn(), 5000);
+        QCOMPARE(session.user(), QString("ada"));
+        QCOMPARE(session.library(), QString("Main Library"));
+        QVERIFY(session.message().isEmpty());
+        QCOMPARE(signedIn.size(), 1);
+
+        // Signing out ends Koha's session too.
+        const QString cookie = koha.session;
+        session.signOut();
+        QVERIFY(!session.signedIn());
+        QTRY_COMPARE_WITH_TIMEOUT(koha.loggedOut, QStringList{cookie}, 5000);
+
+        // Two-factor codes: a wrong one can be tried again.
+        koha.otp = "123456";
+        session.signIn("ada", koha.password);
+        QTRY_COMPARE_WITH_TIMEOUT(session.state(), QString("code"), 5000);
+        session.emailCode();
+        QTRY_VERIFY_WITH_TIMEOUT(session.message().contains("emailed"), 5000);
+        session.submitCode("000000");
+        QTRY_COMPARE_WITH_TIMEOUT(session.state(), QString("code"), 5000);
+        QCOMPARE(session.message(), QString("Invalid two-factor code"));
+        session.submitCode("123 456");
+        QTRY_VERIFY_WITH_TIMEOUT(session.signedIn(), 5000);
+        koha.otp.clear();
+
+        // An answer to an earlier sign-in's request doesn't end this one.
+        session.expire(session.serial() - 1);
+        QVERIFY(session.signedIn());
+        session.expire(session.serial());
+        QCOMPARE(session.state(), QString("out"));
+        QCOMPARE(session.user(), QString("ada")); // to sign in again
+        QVERIFY(session.message().contains("ended"));
+
+        // Given up on the way.
+        session.signIn("ada", koha.password);
+        session.cancelSignIn();
+        QCOMPARE(session.state(), QString("out"));
+        QTest::qWait(100);
+        QVERIFY(!session.signedIn());
+
+        // Koha before 24.05 has other field names and no token.
+        koha.oldForm = true;
+        QVERIFY(signInTo(session, koha));
+        koha.oldForm = false;
+        // Another address is another Koha.
+        session.setBaseUrl("https://other.example.org");
+        QCOMPARE(session.state(), QString("out"));
+        QVERIFY(session.user().isEmpty());
+
+        // Accounts and sites it can't sign in to.
+        session.setBaseUrl(koha.url());
+        auto refusal = [&] {
+            session.signIn("ada", koha.password);
+            return QTest::qWaitFor([&session] { return session.state() == u"out"; }, 5000) ? session.message() : QString("still " + session.state());
+        };
+        koha.noPermission = true;
+        QVERIFY(refusal().contains("permission"));
+        koha.noPermission = false;
+        koha.apiRefuses = true;
+        QVERIFY(refusal().contains("REST API"));
+        koha.apiRefuses = false;
+        koha.singleSignOn = true;
+        QVERIFY(refusal().contains("single sign-on"));
+        koha.singleSignOn = false;
+
+        // A firewall's block says where it happened, and isn't tried again.
+        koha.blocks = "POST";
+        koha.times.clear();
+        QTemporaryDir logs;
+        session.setLogPath(logs.filePath("log"));
+        const QString blocked = refusal();
+        QFile log(logs.filePath("log"));
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        const QString noted = QString::fromUtf8(log.readAll());
+        QCOMPARE(noted.count(u'\n'), 2);
+        QVERIFY2(noted.contains("HTTP 403") && noted.contains("cf-ray=abc123-XYZ"), qPrintable(noted));
+        for (const QString &secret : {koha.password, QString("ada"), QString("anon-1"), QString("tok+en")})
+            QVERIFY2(!noted.contains(secret), qPrintable(noted));
+        QVERIFY2(blocked.contains("sending the sign-in") && blocked.contains("abc123-XYZ"), qPrintable(blocked));
+        QCOMPARE(koha.times.size(), 2);
+        koha.blocks.clear();
+
+        // Its rate limit: not tried again, and Koha's own page is the way in.
+        koha.tooFast = 5;
+        QVERIFY(refusal().contains("slow1-XYZ"));
+        QCOMPARE(koha.tooFast, 4);
+        QVERIFY(session.needsBrowser());
+        koha.tooFast = 0;
+        QVERIFY(signInTo(session, koha));
+        QVERIFY(!session.needsBrowser());
+        session.signOut();
+        // A session from the browser: only a cookie Koha takes counts.
+        session.adopt("not-a-session", "ada", "Main Library");
+        QTRY_COMPARE_WITH_TIMEOUT(session.state(), QString("out"), 5000);
+        koha.session = "from-browser";
+        session.adopt("from-browser", "ada", "Main Library");
+        QTRY_VERIFY_WITH_TIMEOUT(session.signedIn(), 5000);
+        QCOMPARE(session.library(), QString("Main Library"));
+        session.signOut();
+        QTRY_VERIFY_WITH_TIMEOUT(koha.loggedOut.contains("from-browser"), 5000);
+
+        // Every request to Koha, from any module, keeps its distance.
+        session.setGap(300);
+        koha.times.clear();
+        KohaClient client;
+        client.setSession(&session);
+        client.setPacing(0, 10);
+        QVERIFY(signInTo(session, koha));
+        client.lookupBarcode("123");
+        QTRY_VERIFY_WITH_TIMEOUT(koha.times.size() >= 4, 5000);
+        for (int i = 1; i < koha.times.size(); ++i)
+            QVERIFY2(koha.times[i] - koha.times[i - 1] >= 250, qPrintable(QString::number(koha.times[i] - koha.times[i - 1])));
+        QVERIFY(koha.times[1] - koha.times[0] >= 850); // the form waits longer
+    }
+
+    // The whole way: the form is stopped by Cloudflare, the browser opens on
+    // Koha's page, someone signs in there, and STACKS carries on.
+    void windowSignsInWithBrowser() {
+#ifdef Q_OS_UNIX
+        if (geteuid() == 0)
+            QSKIP("Chromium doesn't run as root.");
+#endif
+        FakeKoha koha;
+        QTemporaryDir folder;
+        Backend backend(folder.path());
+        QVERIFY(backend.saveSettings({{"reader", "simulator"}, {"kohaUrl", koha.url()}}));
+        ReleaseUpdates updates;
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("updates", &updates);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+        auto *dialog = window->findChild<QObject *>("signInDialog");
+        const auto find = [&](const QString &name) { return window->findChild<QObject *>(name); };
+        const auto view = [&]() -> QObject * {
+            QList<QQuickItem *> items{window->contentItem()};
+            while (!items.isEmpty()) {
+                QQuickItem *item = items.takeFirst();
+                if (item->objectName() == u"kohaView")
+                    return item;
+                items += item->childItems();
+            }
+            return nullptr;
+        };
+        QMetaObject::invokeMethod(dialog, "start", Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant()));
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(!dialog->property("browser").toBool());
+        koha.tooFast = 1;
+        find("signInUser")->setProperty("text", "ada");
+        find("signInPassword")->setProperty("text", koha.password);
+        QMetaObject::invokeMethod(find("signInButton"), "clicked");
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("browser").toBool(), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(view(), 10000);
+        const auto submit = [&](const QString &password) {
+            const QString script = QStringLiteral("document.getElementById('userid').value='ada';"
+                "document.getElementById('password').value='%1';document.getElementById('loginform').submit();").arg(password);
+            QMetaObject::invokeMethod(view(), "runJavaScript", Q_ARG(QString, script));
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(view()->property("loadProgress").toInt() == 100 && !view()->property("loading").toBool(), 20000);
+        QCOMPARE(koha.logins, 0);
+        submit("wrong");
+        QTRY_COMPARE_WITH_TIMEOUT(koha.logins, 1, 10000);
+        QTest::qWait(1000);
+        QVERIFY(!backend.koha()->signedIn());
+        QVERIFY(dialog->property("opened").toBool());
+        if (const QString shots = qEnvironmentVariable("STACKS_TEST_SHOTS"); !shots.isEmpty())
+            window->grabWindow().save(QDir(shots).filePath("browser.png"));
+        submit(koha.password);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.koha()->signedIn(), 10000);
+        QCOMPARE(backend.koha()->user(), QString("ada"));
+        QCOMPARE(backend.koha()->library(), QString("Main Library"));
+        QTRY_VERIFY(!dialog->property("opened").toBool());
+        QTRY_VERIFY(!view()); // the browser is gone
+        // Next time it opens on that page at once; another server doesn't.
+        QCOMPARE(backend.settings().value("kohaBrowserUrl").toString(), koha.url());
+        backend.koha()->signOut();
+        QMetaObject::invokeMethod(dialog, "start", Q_ARG(QVariant, QVariant()), Q_ARG(QVariant, QVariant()));
+        QTRY_VERIFY(dialog->property("browser").toBool());
+        QMetaObject::invokeMethod(find("browserChangeServer"), "clicked");
+        QVERIFY(!dialog->property("browser").toBool());
+        QVERIFY(dialog->property("editServer").toBool());
+        QMetaObject::invokeMethod(dialog, "close");
     }
 
     // The real store: Windows Credential Manager, or the desktop keyring on
@@ -2128,8 +2389,11 @@ private slots:
         const quint16 port = freePort();
         qputenv("STACKS_STAFFCIRC_PORT", QByteArray::number(port));
         StaffCirc circ;
-        QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "stacks-test"}, {"kohaClientSecret", "secret"}};
-        circ.configure(settings);
+        KohaSession session;
+        circ.setSession(&session);
+        circ.configure({{"kohaUrl", koha.url()}});
+        QVERIFY(!circ.kohaChecks());
+        QVERIFY(signInTo(session, koha));
         QVERIFY(circ.kohaChecks());
         circ.koha()->setPacing(0, 10);
         circ.setCheckDelays({30, 30, 30, 30});
@@ -2246,7 +2510,7 @@ private slots:
         QCOMPARE(item.value("action").toString(), QString("checkout"));
         QCOMPARE(item.value("actionOutcome").toString(), QString("unsecured"));
         QCOMPARE(item.value("secured").toBool(), false);
-        // Without Koha's API key, Koha's answer isn't known.
+        // With nobody signed in to Koha, its answer isn't known.
         QCOMPARE(item.value("koha").toString(), QString("unchecked"));
         QCOMPARE(item.value("kohaText").toString(), QString("Sent to Check out"));
         QVERIFY(circ->status().contains(Barcode));
@@ -2330,13 +2594,15 @@ private slots:
         QTemporaryDir dir;
         TagWriter writer(dir.path());
         QVariantMap settings = Backend::defaultSettings();
-        settings.insert("kohaUrl", koha.url());
-        settings.insert("kohaClientId", "stacks-test");
-        settings.insert("kohaClientSecret", "secret");
         settings.insert("writerLookup", true);
+        KohaSession session;
+        writer.setSession(&session);
         writer.configure(settings);
         writer.koha()->setPacing(0, 10);
         QVERIFY(writer.setBarcode(Barcode));
+        QCOMPARE(writer.lookup().value("state").toString(), QString("off"));
+        // Signing in looks up the barcode that was waiting.
+        QVERIFY(signInTo(session, koha));
         QCOMPARE(writer.lookup().value("state").toString(), QString("looking"));
         QTRY_COMPARE_WITH_TIMEOUT(writer.lookup().value("state").toString(), QString("found"), 5000);
         QCOMPARE(writer.lookup().value("title").toString(), QString("The Quiet Harbor: a novel"));
@@ -2439,8 +2705,9 @@ private slots:
         KohaClient client;
         client.setPacing(0, 10);
         client.setPageSize(2);
-        client.setConfig({koha.url() + "/cgi-bin/koha/mainpage.pl", "stacks-test", "s3cret+/= &x"});
-        QCOMPARE(client.config().baseUrl, koha.url());
+        KohaSession session;
+        client.setSession(&session);
+        QVERIFY(!client.configured());
 
         QList<inventory::Item> items;
         QString failure;
@@ -2452,6 +2719,13 @@ private slots:
         inventory::Scope scope;
         scope.library = "MAIN";
         scope.locations = {"FIC"};
+        session.setBaseUrl(koha.url());
+        client.pullItems(scope);
+        QVERIFY(done);
+        QVERIFY(failure.contains("Sign in"));
+        failure.clear();
+        done = false;
+        QVERIFY(signInTo(session, koha));
         client.pullItems(scope);
         QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
@@ -2468,8 +2742,6 @@ private slots:
         QCOMPARE(koha.locationLibraries, QStringList{"MAIN"});
         QCOMPARE(items.last().itemId, 50);
         QCOMPARE(progress, (QList<int>{2, 4, 5}));
-        QCOMPARE(koha.tokenRequests, 1);
-        QCOMPARE(koha.clientSecret, QString("s3cret+/= &x"));
         QCOMPARE(koha.itemRequests, 4); // one refused with 429, then three pages
         QCOMPARE(koha.filters.size(), 3);
         QVERIFY(koha.filters.first().contains(R"("home_library_id":"MAIN")"));
@@ -2486,23 +2758,14 @@ private slots:
         QCOMPARE(locations.first().toMap().value("id").toString(), QString("AFIC"));
         QCOMPARE(options.value("itemTypes").toList().first().toMap().value("name").toString(), QString("Book"));
         QCOMPARE(koha.locationLibraries, (QStringList{"MAIN", "EAST"}));
-        QCOMPARE(koha.tokenRequests, 1);
 
-        // The connection test, with the right secret and a wrong one.
-        koha.expectedSecret = "s3cret+/= &x";
-        QSignalSpy tested(&client, &KohaClient::tested);
-        client.test();
-        QTRY_VERIFY_WITH_TIMEOUT(!tested.isEmpty(), 10000);
-        QVERIFY2(tested.first().at(0).toBool(), qPrintable(tested.first().at(1).toString()));
-        QVERIFY(tested.first().at(1).toString().contains("2 libraries"));
-        KohaClient wrong;
-        wrong.setPacing(0, 10);
-        wrong.setConfig({koha.url(), "stacks-test", "s3cret"});
-        QSignalSpy refused(&wrong, &KohaClient::tested);
-        wrong.test();
-        QTRY_VERIFY_WITH_TIMEOUT(!refused.isEmpty(), 10000);
-        QVERIFY(!refused.first().at(0).toBool());
-        QVERIFY(refused.first().at(1).toString().contains("didn't accept"));
+        // Koha ends the session: the next request says so, and signs out.
+        koha.session.clear();
+        done = false;
+        client.pullItems(scope);
+        QTRY_VERIFY_WITH_TIMEOUT(done, 10000);
+        QVERIFY(failure.contains("Sign in again"));
+        QVERIFY(!session.signedIn());
     }
 
     void inventoryScansAndExports() {
@@ -2832,12 +3095,14 @@ private slots:
         koha.items[2].insert("extended_subfields", "<collection><record><datafield tag=\"952\"/></record></collection>");
         koha.refuseUpdates = true;
         QTemporaryDir dir;
-        const QVariantMap settings{{"kohaUrl", koha.url()}, {"kohaClientId", "stacks-test"},
-                                   {"kohaClientSecret", "s3cret"}, {"kohaUpdateLastSeen", true}};
+        const QVariantMap settings{{"kohaUpdateLastSeen", true}};
+        KohaSession session;
+        QVERIFY(signInTo(session, koha));
         {
             Inventory inv(dir.path());
             inv.client()->setPacing(0, 10);
             inv.updater()->setPacing(0, 10);
+            inv.setSession(&session);
             inv.configure(settings);
             QVERIFY(inv.lastSeenStatus().value("enabled").toBool());
             QSignalSpy ready(&inv, &Inventory::reportReady);
@@ -2854,7 +3119,11 @@ private slots:
             koha.refuseUpdates = false;
             inv.addBarcode("39999002 39999003 39999009"); // the last isn't in the report
             QCOMPARE(inv.lastSeenStatus().value("waiting").toInt(), 3);
+            // Koha ended the session meanwhile: signing in again carries on.
+            koha.session.clear();
             inv.retryLastSeen();
+            QTRY_VERIFY_WITH_TIMEOUT(inv.lastSeenStatus().value("problem").toString().contains("Sign in again"), 10000);
+            QVERIFY(signInTo(session, koha));
             QTRY_COMPARE_WITH_TIMEOUT(inv.lastSeenStatus().value("updated").toInt(), 2, 10000);
             QCOMPARE(inv.lastSeenStatus().value("skipped").toInt(), 1); // extended subfields
             QCOMPARE(inv.lastSeenStatus().value("waiting").toInt(), 0);
@@ -2885,6 +3154,7 @@ private slots:
         // Reopened, nothing is sent twice.
         Inventory again(dir.path());
         again.updater()->setPacing(0, 10);
+        again.setSession(&session);
         again.configure(settings);
         QCOMPARE(again.lastSeenStatus().value("updated").toInt(), 2);
         QCOMPARE(again.lastSeenStatus().value("skipped").toInt(), 1);
@@ -2925,6 +3195,165 @@ private slots:
         station.simulate("clear");
         station.simulateItem(Barcode);
         QCOMPARE(pollForResult(station).value("itemId").toString(), Barcode);
+    }
+
+    // New inventory asks for a sign-in first, then carries on to its form.
+    void windowSignsInToKoha() {
+        FakeKoha koha;
+        QTemporaryDir dir;
+        Backend backend(dir.path());
+        QVERIFY(backend.saveSettings({{"reader", "simulator"}}));
+        ReleaseUpdates updates(QUrl("http://127.0.0.1:9/repos/Ampleforth/Koha-STACKS/releases/latest"));
+        QStringList warnings;
+        QQmlApplicationEngine engine;
+        connect(&engine, &QQmlApplicationEngine::warnings, this, [&](const QList<QQmlError> &list) {
+            for (const auto &error : list)
+                warnings.append(error.toString());
+        });
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.rootContext()->setContextProperty("updates", &updates);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *signIn = window->findChild<QObject *>("signInDialog");
+        auto *pull = window->findChild<QObject *>("pullDialog");
+        QVERIFY(signIn && pull);
+        auto item = [window](const char *name) { return findItem(window->contentItem(), name); };
+        QCOMPARE(item("railKoha")->property("text").toString(), QString("Sign in to Koha"));
+
+        // No address yet: the sign-in form asks for it, and refuses http.
+        QMetaObject::invokeMethod(item("railKoha"), "clicked");
+        QTRY_VERIFY(signIn->property("opened").toBool());
+        QVERIFY(item("signInServer")->isVisible());
+        QMetaObject::invokeMethod(item("signInButton"), "clicked");
+        QVERIFY(item("signInMessage")->property("text").toString().contains("address"));
+        item("signInServer")->setProperty("text", "http://koha.example.org");
+        QMetaObject::invokeMethod(item("signInButton"), "clicked");
+        QVERIFY(item("signInMessage")->property("text").toString().contains("https"));
+        item("signInServer")->setProperty("text", koha.url() + "/cgi-bin/koha/mainpage.pl");
+        QMetaObject::invokeMethod(item("signInButton"), "clicked");
+        QCOMPARE(backend.settings().value("kohaUrl").toString(), koha.url());
+        QVERIFY(!item("signInServer")->isVisible());
+        QMetaObject::invokeMethod(signIn, "close");
+        QTRY_VERIFY(!signIn->property("opened").toBool());
+
+        backend.openPage("inventory");
+        QMetaObject::invokeMethod(item("newInventory"), "clicked");
+        QTRY_VERIFY(signIn->property("opened").toBool());
+        QVERIFY(!pull->property("opened").toBool());
+        item("signInUser")->setProperty("text", "ada");
+        item("signInPassword")->setProperty("text", "wrong");
+        QMetaObject::invokeMethod(item("signInButton"), "clicked");
+        QVERIFY(item("signInPassword")->property("text").toString().isEmpty());
+        QTRY_VERIFY_WITH_TIMEOUT(item("signInMessage")->property("text").toString().contains("Invalid username"), 5000);
+        QVERIFY(signIn->property("opened").toBool());
+        // STACKS_TEST_SHOTS=<folder> saves a picture of the form.
+        if (const QString shots = qEnvironmentVariable("STACKS_TEST_SHOTS"); !shots.isEmpty()) {
+            QTest::qWait(300);
+            window->grabWindow().save(QDir(shots).filePath("sign-in.png"));
+        }
+        koha.otp = "123456";
+        item("signInPassword")->setProperty("text", koha.password);
+        QMetaObject::invokeMethod(item("signInButton"), "clicked");
+        QTRY_VERIFY_WITH_TIMEOUT(item("signInCode")->isVisible(), 5000);
+        item("signInCode")->setProperty("text", "123456");
+        QMetaObject::invokeMethod(item("signInButton"), "clicked");
+        QTRY_VERIFY_WITH_TIMEOUT(pull->property("opened").toBool(), 5000);
+        QTRY_VERIFY(!signIn->property("opened").toBool());
+        QVERIFY(backend.koha()->signedIn());
+        QTRY_COMPARE_WITH_TIMEOUT(backend.inventory()->optionsState(), QString("ready"), 15000);
+        QMetaObject::invokeMethod(pull, "close");
+        QTRY_VERIFY(!pull->property("opened").toBool());
+        QCOMPARE(item("kohaAccount")->property("text").toString(), QString("ada"));
+
+        backend.openPage("home");
+        QCOMPARE(item("railKoha")->property("text").toString(), QString("ada"));
+        QVERIFY(item("railKoha")->property("checkMark").toBool());
+        if (const QString shots = qEnvironmentVariable("STACKS_TEST_SHOTS"); !shots.isEmpty()) {
+            QTest::qWait(300);
+            window->grabWindow().save(QDir(shots).filePath("home.png"));
+        }
+        backend.openPage("inventory");
+
+        // Signed out from the same place.
+        QMetaObject::invokeMethod(item("kohaAccount"), "clicked");
+        QTRY_VERIFY(signIn->property("opened").toBool());
+        QCOMPARE(item("signedInName")->property("text").toString(), QString("ada"));
+        if (const QString shots = qEnvironmentVariable("STACKS_TEST_SHOTS"); !shots.isEmpty()) {
+            QTest::qWait(300);
+            window->grabWindow().save(QDir(shots).filePath("signed-in.png"));
+        }
+        // Another server, while signed in: the session goes on if it's given
+        // up, and ends when the new address is used.
+        QMetaObject::invokeMethod(item("changeServer"), "clicked");
+        QVERIFY(item("signInServer")->isVisible());
+        QCOMPARE(item("signInServer")->property("text").toString(), koha.url());
+        if (const QString shots = qEnvironmentVariable("STACKS_TEST_SHOTS"); !shots.isEmpty()) {
+            QTest::qWait(300);
+            window->grabWindow().save(QDir(shots).filePath("change-server.png"));
+        }
+        QMetaObject::invokeMethod(signIn, "close");
+        QTRY_VERIFY(!signIn->property("opened").toBool());
+        QVERIFY(backend.koha()->signedIn());
+        FakeKoha second;
+        QMetaObject::invokeMethod(item("kohaAccount"), "clicked");
+        QTRY_VERIFY(signIn->property("opened").toBool());
+        QMetaObject::invokeMethod(item("changeServer"), "clicked");
+        item("signInServer")->setProperty("text", second.url());
+        item("signInUser")->setProperty("text", "ada");
+        item("signInPassword")->setProperty("text", second.password);
+        QMetaObject::invokeMethod(item("signInButton"), "clicked");
+        QTRY_COMPARE_WITH_TIMEOUT(second.logins, 1, 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(backend.koha()->signedIn(), 5000);
+        QCOMPARE(backend.koha()->baseUrl(), second.url());
+        QTRY_COMPARE_WITH_TIMEOUT(koha.loggedOut.size(), 1, 5000);
+        QTRY_VERIFY(!signIn->property("opened").toBool());
+        // The settings page, signed in and out.
+        auto *settings = window->findChild<QObject *>("settingsEditor");
+        QMetaObject::invokeMethod(settings, "editOne", Q_ARG(QVariant, 1));
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QCOMPARE(item("kohaSignedIn")->property("text").toString(), QString("ada"));
+        if (const QString shots = qEnvironmentVariable("STACKS_TEST_SHOTS"); !shots.isEmpty()) {
+            QTest::qWait(300);
+            window->grabWindow().save(QDir(shots).filePath("koha-settings-in.png"));
+            backend.saveTheme("windows-dark");
+            QTest::qWait(300);
+            window->grabWindow().save(QDir(shots).filePath("koha-settings-dark.png"));
+            backend.saveTheme("system");
+        }
+        QMetaObject::invokeMethod(settings, "close");
+        QTRY_VERIFY(!settings->property("opened").toBool());
+        QMetaObject::invokeMethod(item("kohaAccount"), "clicked");
+        QTRY_VERIFY(signIn->property("opened").toBool());
+        QMetaObject::invokeMethod(item("signOut"), "clicked");
+        QTRY_VERIFY(!signIn->property("opened").toBool());
+        QVERIFY(!backend.koha()->signedIn());
+
+        // Spine Labels: a barcode waits for the sign-in. Given up, it says why.
+        backend.openPage("labels");
+        QQuickItem *labels = item("labelsPage");
+        QVERIFY(labels);
+        labels->setProperty("queued", QVariantList{"123"});
+        QMetaObject::invokeMethod(labels, "submit");
+        QTRY_VERIFY(signIn->property("opened").toBool());
+        QMetaObject::invokeMethod(signIn, "close");
+        QTRY_VERIFY(!signIn->property("opened").toBool());
+        const QVariantList rows = labels->property("results").toList();
+        QCOMPARE(rows.size(), 1);
+        QVERIFY(rows.first().toMap().value("error").toString().contains("Sign in"));
+
+        QMetaObject::invokeMethod(settings, "editOne", Q_ARG(QVariant, 1));
+        QTRY_VERIFY(settings->property("opened").toBool());
+        if (const QString shots = qEnvironmentVariable("STACKS_TEST_SHOTS"); !shots.isEmpty()) {
+            QTest::qWait(300);
+            window->grabWindow().save(QDir(shots).filePath("koha-settings.png"));
+        }
+        QMetaObject::invokeMethod(item("kohaSignIn"), "clicked");
+        QTRY_VERIFY(signIn->property("opened").toBool());
+        QMetaObject::invokeMethod(signIn, "close");
+        QMetaObject::invokeMethod(settings, "close");
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     }
 
     void windowLoads() {
@@ -3276,5 +3705,11 @@ private slots:
     }
 };
 
-QTEST_MAIN(StacksTests)
+int main(int argc, char *argv[]) {
+    QtWebEngineQuick::initialize(); // before the app, as in main.cpp
+    QApplication app(argc, argv);
+    StacksTests tests;
+    QTEST_SET_MAIN_SOURCE_PATH
+    return QTest::qExec(&tests, argc, argv);
+}
 #include "stacks_tests.moc"

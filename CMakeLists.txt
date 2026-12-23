@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets PrintSupport Network Qml Quick QuickControls2 Svg Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets PrintSupport Network Qml Quick QuickControls2 Svg WebEngineQuick Test)
 
 # src/app: the window, settings and sounds; src/reader: FEIG readers and tag
 # data; src/retagger: converting tags; src/inventory: Koha reports and shelf
@@ -31,9 +31,10 @@ list(TRANSFORM source_dirs PREPEND "${CMAKE_SOURCE_DIR}/src/" OUTPUT_VARIABLE in
 target_include_directories(stacks_core PUBLIC ${include_dirs})
 target_compile_definitions(stacks_core PUBLIC STACKS_VERSION="${PROJECT_VERSION}")
 target_link_libraries(stacks_core PUBLIC
-  Qt6::Core Qt6::Gui Qt6::Widgets Qt6::PrintSupport Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg)
+  Qt6::Core Qt6::Gui Qt6::Widgets Qt6::PrintSupport Qt6::Network Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Svg
+  Qt6::WebEngineQuick)
 if(WIN32)
-  target_link_libraries(stacks_core PUBLIC winmm crypt32 Advapi32 Comdlg32 Gdi32 Ole32 Shell32 User32 Winspool)
+  target_link_libraries(stacks_core PUBLIC winmm Advapi32 Comdlg32 Gdi32 Ole32 Shell32 User32 Winspool)
 endif()
 if(MSVC)
   target_compile_options(stacks_core PUBLIC /W4 /utf-8)

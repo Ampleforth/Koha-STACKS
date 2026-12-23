@@ -1,20 +1,22 @@
 #pragma once
 
 #include "inventorydata.h"
+#include "kohasession.h"
 
 #include <QElapsedTimer>
 #include <QHash>
 #include <QJsonDocument>
-#include <QNetworkAccessManager>
+#include <QNetworkRequest>
 #include <QObject>
+#include <QPointer>
 #include <QUrlQuery>
 #include <functional>
 #include <memory>
 
 class QNetworkReply;
 
-// Koha's REST API: an OAuth2 client-credentials key, the lists the inventory
-// form offers, one paged pull of items, and the one write STACKS makes, an
+// Koha's REST API, as the librarian signed in to the KohaSession: the lists the
+// inventory form offers, one paged pull of items, and the one write STACKS makes, an
 // item's Last seen date (only when the inventory setting asks for it).
 // Requests go one at a time with a pause between them, and are retried when
 // Koha or a firewall in front of it asks the client to slow down (HTTP 429).
@@ -24,25 +26,22 @@ class KohaClient : public QObject {
     Q_OBJECT
 
 public:
-    struct Config {
-        QString baseUrl; // the staff interface, e.g. https://staff.example.org
-        QString clientId;
-        QString clientSecret;
-    };
-
     explicit KohaClient(QObject *parent = nullptr);
 
     // The scheme, host and port of whatever was pasted: a staff page's
     // address works too. Empty when it isn't a web address.
     static QString normalizeBaseUrl(const QString &text);
     // An http:// address of a Koha on another computer: refused, since the
-    // client secret would cross the network unencrypted. Only this computer
+    // password would cross the network unencrypted. Only this computer
     // (localhost, as the tests use) may be reached over http.
     static bool plainHttp(const QString &text);
 
-    void setConfig(const Config &config);
-    Config config() const { return m_config; }
+    // The sign-in shared by every module; it must outlive its requests.
+    void setSession(KohaSession *session) { m_session = session; }
+    KohaSession *session() const { return m_session; }
+    // Whether there's a Koha address, and whether someone is signed in there.
     bool configured() const;
+    bool signedIn() const;
     bool busy() const { return m_busy; }
     // Tests shorten the waits between requests and before retries.
     void setPacing(int gapMs, int retryDelayMs) {
@@ -51,7 +50,6 @@ public:
     }
     void setPageSize(int size) { m_pageSize = size; }
 
-    void test();
     // Libraries, shelving locations (as `library` sees them), collections and
     // item types for the inventory form; with `locationsOnly` just the
     // locations, after another library is chosen.
@@ -67,7 +65,6 @@ public:
     void cancel();
 
 signals:
-    void tested(bool ok, const QString &message);
     void optionsReady(const QVariantMap &options);
     void progress(int done, int total);
     void itemsReady(const QList<inventory::Item> &items);
@@ -88,20 +85,20 @@ private:
     };
     using Callback = std::function<void(const Reply &)>;
     using Finished = std::function<void(int status, const QByteArray &body, QNetworkReply *reply)>;
-    enum class Operation { None, Test, Options, Pull, Update, Lookup };
+    enum class Operation { None, Options, Pull, Update, Lookup };
 
-    void begin(Operation operation);
+    // Starts an operation, or fails it when nobody is signed in.
+    bool begin(Operation operation);
     void finish();
     void fail(const QString &message);
     // One request at a time, at least the gap apart, with retries.
     void perform(const std::function<QNetworkReply *()> &start, const Finished &done, int attempt = 1);
-    // `refused`, when set, handles HTTP 401, 403 and 404 instead of failing
-    // the operation.
-    void get(const Request &request, const Callback &done, const std::function<void()> &refused = {},
-             bool tokenRefreshed = false);
-    void requestToken(const std::function<void()> &next);
-    bool needsToken() const;
-    void putLastSeen(qint64 biblioId, qint64 itemId, const QString &when, bool tokenRefreshed);
+    // `refused`, when set, handles HTTP 403 and 404 instead of failing the
+    // operation.
+    void get(const Request &request, const Callback &done, const std::function<void()> &refused = {});
+    // Koha no longer takes the session (HTTP 401): everyone is signed out.
+    void sessionEnded(int serial);
+    QString baseUrl() const;
     QNetworkRequest networkRequest(const QUrl &url) const;
     QString describeError(QNetworkReply *reply, int status, const QByteArray &body) const;
     // Asks again without the headers if Koha refuses them.
@@ -116,11 +113,7 @@ private:
                   const std::shared_ptr<inventory::Labels> &labels,
                   const std::shared_ptr<QList<inventory::Item>> &items);
 
-    QNetworkAccessManager m_network;
-    Config m_config;
-    QString m_token;
-    QElapsedTimer m_tokenAge;
-    int m_tokenLifetime = 0;
+    QPointer<KohaSession> m_session;
     QElapsedTimer m_lastRequest;
     QNetworkReply *m_reply = nullptr;
     Operation m_operation = Operation::None;

@@ -1,11 +1,14 @@
 #include "kohaapi.h"
 
+#include "kohasession.h"
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QXmlStreamReader>
+#include <QTimer>
 
 namespace {
 
@@ -109,88 +112,48 @@ bool addMarc(QVariantMap &item, const QByteArray &body) {
 KohaApi::KohaApi(QObject *parent) : QObject(parent) {}
 
 QNetworkRequest KohaApi::request(const QString &route) const {
-    QUrl url = m_base;
-    auto path = url.path();
-    if (!path.endsWith('/'))
-        path += '/';
-    url.setPath(path + "api/v1/" + route);
-    QNetworkRequest result(url);
+    QNetworkRequest result(QUrl(m_session->baseUrl() + "/api/v1/" + route));
+    result.setHeader(QNetworkRequest::UserAgentHeader, KohaSession::userAgent());
     result.setTransferTimeout(10000);
     result.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-    if (!m_token.isEmpty())
-        result.setRawHeader("Authorization", "Bearer " + m_token);
     return result;
 }
 
-void KohaApi::lookup(const QVariantMap &settings, const QString &secret, const QString &barcode) {
-    m_busy = true;
-    const auto base = QUrl(settings.value("url").toString());
-    const auto clientId = settings.value("clientId").toString();
-    if (base != m_base || clientId != m_clientId || m_expiry <= QDateTime::currentDateTimeUtc())
-        m_token.clear();
-    m_base = base;
-    m_clientId = clientId;
-    m_barcode = barcode;
-    if (!m_token.isEmpty()) {
-        fetchItem();
-        return;
-    }
+bool KohaApi::sessionEnded(QNetworkReply *reply, int serial) {
+    if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 401)
+        return false;
+    if (m_session)
+        m_session->expire(serial);
+    finish({}, tr("Your Koha session ended. Sign in again to carry on."));
+    return true;
+}
 
-    auto req = request("oauth/token");
-    req.setHeader(QNetworkRequest::ContentTypeHeader, "application/x-www-form-urlencoded");
-    QByteArray form = "grant_type=client_credentials&client_id=" + QUrl::toPercentEncoding(clientId)
-        + "&client_secret=" + QUrl::toPercentEncoding(secret.trimmed());
-    auto *reply = m_network.post(req, form);
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
-        const auto response = QJsonDocument::fromJson(reply->readAll()).object();
-        reply->deleteLater();
-        m_token = response.value("access_token").toString().toUtf8();
-        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        if (status != 200 || reply->error() != QNetworkReply::NoError || m_token.isEmpty()) {
-            m_token.clear();
-            const auto error = response.value("error").toString();
-            QString message;
-            if (status == 400 && error.compare("Unimplemented grant type", Qt::CaseInsensitive) == 0) {
-                message = tr("Koha has not enabled OAuth2 client credentials. Check RESTOAuth2ClientCredentials and the server’s OAuth2 module.");
-            } else if (status == 401 || status == 403) {
-                message = tr("The token request was denied (HTTP %1). Check that the client ID and secret match an active Koha API key and that the staff API is reachable.").arg(status);
-            } else if (status == 404) {
-                message = tr("The Koha token endpoint was not found (HTTP 404). Check the staff base URL and whether it exposes /api/v1/oauth/token.");
-            } else if (status >= 300 && status < 400) {
-                message = tr("The Koha token request was redirected (HTTP %1). Enter the final staff HTTPS URL in Settings.").arg(status);
-            } else if (reply->error() == QNetworkReply::SslHandshakeFailedError) {
-                message = tr("Could not establish a secure connection to Koha. Check the HTTPS address and certificate trust.");
-            } else if (reply->error() == QNetworkReply::TimeoutError) {
-                message = tr("The Koha token request timed out.");
-            } else if (status == 200) {
-                message = tr("The staff URL replied without a Koha access token. Check that it points to the Koha API server.");
-            } else if (status > 0) {
-                message = tr("The Koha token request failed (HTTP %1). Check the staff URL and OAuth2 configuration.").arg(status);
-            } else {
-                message = tr("Could not reach the Koha token endpoint. Check the staff HTTPS address and network connection.");
-            }
-            finish({}, message);
-            return;
-        }
-        m_expiry = QDateTime::currentDateTimeUtc().addSecs(qMax(0, response.value("expires_in").toInt(0) - 15));
-        fetchItem();
+void KohaApi::send(const QNetworkRequest &request, const std::function<void(QNetworkReply *)> &done) {
+    const int serial = m_session->serial();
+    QTimer::singleShot(m_session->reserve(), this, [this, request, done, serial] {
+        // Signed out, or someone else signed in, while it waited.
+        if (!m_session || m_session->serial() != serial)
+            return finish({}, tr("Sign in to Koha first."));
+        auto *reply = m_session->network()->get(request);
+        connect(reply, &QNetworkReply::finished, this, [reply, done] { done(reply); });
     });
 }
 
-void KohaApi::fetchItem() {
+void KohaApi::lookup(const QString &barcode) {
+    m_busy = true;
+    m_barcode = barcode;
+    const int serial = m_session->serial();
     auto req = request("items");
     auto url = req.url();
     url.setQuery("external_id=" + QString::fromLatin1(QUrl::toPercentEncoding(m_barcode)) + "&_match=exact&_per_page=2");
     req.setUrl(url);
     req.setRawHeader("Accept", "application/json");
     req.setRawHeader("x-koha-embed", "biblio");
-    auto *reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
-        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    send(req, [this, serial](QNetworkReply *reply) {
         const auto response = QJsonDocument::fromJson(reply->readAll());
         reply->deleteLater();
-        if (status == 401)
-            m_token.clear();
+        if (sessionEnded(reply, serial))
+            return;
         if (reply->error() != QNetworkReply::NoError || !response.isArray()) {
             finish({}, tr("Koha API item lookup failed. Check the connection and catalogue permissions."));
             return;
@@ -231,10 +194,16 @@ void KohaApi::fetchMarc(QVariantMap item) {
         finish(item, tr("Koha did not return a bibliographic record ID."));
         return;
     }
+    if (!m_session)
+        return finish(item, {});
+    const int serial = m_session->serial();
     auto req = request("biblios/" + QString::number(biblioId));
     req.setRawHeader("Accept", "application/marcxml+xml");
-    auto *reply = m_network.get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply, item = std::move(item)]() mutable {
+    send(req, [this, serial, item = std::move(item)](QNetworkReply *reply) mutable {
+        if (sessionEnded(reply, serial)) {
+            reply->deleteLater();
+            return;
+        }
         const bool loaded = reply->error() == QNetworkReply::NoError && addMarc(item, reply->readAll());
         reply->deleteLater();
         finish(item, loaded ? QString() : tr("Item found. Koha did not return MARC label fields."));

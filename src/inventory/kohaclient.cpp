@@ -1,5 +1,7 @@
 #include "kohaclient.h"
 
+#include "kohasession.h"
+
 #include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -78,22 +80,20 @@ bool KohaClient::plainHttp(const QString &text) {
     return host.compare(u"localhost", Qt::CaseInsensitive) != 0 && !QHostAddress(host).isLoopback();
 }
 
-void KohaClient::setConfig(const Config &config) {
-    const Config normalized{normalizeBaseUrl(config.baseUrl), config.clientId.trimmed(), config.clientSecret.trimmed()};
-    if (normalized.baseUrl != m_config.baseUrl || normalized.clientId != m_config.clientId
-        || normalized.clientSecret != m_config.clientSecret)
-        m_token.clear();
-    m_config = normalized;
-}
+QString KohaClient::baseUrl() const { return m_session ? m_session->baseUrl() : QString(); }
 
-bool KohaClient::configured() const {
-    return !m_config.baseUrl.isEmpty() && !m_config.clientId.isEmpty() && !m_config.clientSecret.isEmpty();
-}
+bool KohaClient::configured() const { return !baseUrl().isEmpty(); }
 
-void KohaClient::begin(Operation operation) {
+bool KohaClient::signedIn() const { return m_session && m_session->signedIn(); }
+
+bool KohaClient::begin(Operation operation) {
     cancel();
     m_operation = operation;
     m_busy = true;
+    if (signedIn())
+        return true;
+    fail(configured() ? tr("Sign in to Koha first.") : tr("Enter Koha's address in Settings → Koha first."));
+    return false;
 }
 
 void KohaClient::finish() {
@@ -102,13 +102,9 @@ void KohaClient::finish() {
 }
 
 void KohaClient::fail(const QString &message) {
-    const Operation operation = m_operation;
     ++m_generation; // drop anything still on its way
     finish();
-    if (operation == Operation::Test)
-        emit tested(false, message);
-    else
-        emit failed(message);
+    emit failed(message);
 }
 
 void KohaClient::cancel() {
@@ -120,9 +116,7 @@ void KohaClient::cancel() {
 
 QNetworkRequest KohaClient::networkRequest(const QUrl &url) const {
     QNetworkRequest request(url);
-    // An honest, specific user agent: Cloudflare in front of some Koha sites
-    // rejects generic library agents.
-    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("STACKS/%1 (Koha inventory)").arg(STACKS_VERSION));
+    request.setHeader(QNetworkRequest::UserAgentHeader, KohaSession::userAgent());
     request.setRawHeader("Accept", "application/json");
     request.setTransferTimeout(TransferTimeoutMs);
     return request;
@@ -131,7 +125,8 @@ QNetworkRequest KohaClient::networkRequest(const QUrl &url) const {
 void KohaClient::perform(const std::function<QNetworkReply *()> &start, const Finished &done, int attempt) {
     const int generation = m_generation;
     const qint64 wait = m_lastRequest.isValid() ? qMax<qint64>(0, m_gapMs - m_lastRequest.elapsed()) : 0;
-    QTimer::singleShot(int(wait), this, [=] {
+    // Its own gap, and its turn among every module's requests.
+    QTimer::singleShot(qMax(int(wait), m_session ? m_session->reserve() : 0), this, [=] {
         if (generation != m_generation)
             return;
         m_lastRequest.restart();
@@ -159,66 +154,30 @@ void KohaClient::perform(const std::function<QNetworkReply *()> &start, const Fi
     });
 }
 
-void KohaClient::requestToken(const std::function<void()> &next) {
-    const QUrl url(m_config.baseUrl + QStringLiteral("/api/v1/oauth/token"));
-    // Percent-encoded by hand: QUrlQuery leaves '+' alone, which a form body
-    // would read as a space.
-    const QByteArray body = "grant_type=client_credentials&client_id=" + QUrl::toPercentEncoding(m_config.clientId)
-                          + "&client_secret=" + QUrl::toPercentEncoding(m_config.clientSecret);
-    perform(
-        [=] {
-            QNetworkRequest request = networkRequest(url);
-            request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-www-form-urlencoded"));
-            return m_network.post(request, body);
-        },
-        [=](int status, const QByteArray &reply, QNetworkReply *network) {
-            const QJsonObject json = QJsonDocument::fromJson(reply).object();
-            if (status == 200 && json.value("access_token").isString()) {
-                m_token = json.value("access_token").toString();
-                m_tokenLifetime = json.value("expires_in").toInt(3600);
-                m_tokenAge.start();
-                next();
-                return;
-            }
-            if (status == 400 || status == 401 || status == 403) {
-                const QString reason = kohaMessage(reply);
-                fail(tr("Koha didn't accept the API key (%1). Check the client ID and secret in Settings → Koha, and "
-                        "that Koha allows API keys (the RESTOAuth2ClientCredentials system preference).")
-                         .arg(reason.isEmpty() ? tr("HTTP %1").arg(status) : reason));
-                return;
-            }
-            fail(describeError(network, status, reply));
-        });
+void KohaClient::sessionEnded(int serial) {
+    if (m_session)
+        m_session->expire(serial);
+    fail(tr("Your Koha session ended. Sign in again to carry on."));
 }
 
-bool KohaClient::needsToken() const {
-    const bool expired = m_tokenAge.isValid() && m_tokenAge.elapsed() > qint64(m_tokenLifetime - 60) * 1000;
-    return m_token.isEmpty() || expired;
-}
-
-void KohaClient::get(const Request &request, const Callback &done, const std::function<void()> &refused,
-                     bool tokenRefreshed) {
-    if (needsToken()) {
-        requestToken([=] { get(request, done, refused, tokenRefreshed); });
-        return;
-    }
-    QUrl url(m_config.baseUrl + QStringLiteral("/api/v1/") + request.path);
+void KohaClient::get(const Request &request, const Callback &done, const std::function<void()> &refused) {
+    // Someone may have signed out since the last request.
+    if (!signedIn())
+        return fail(tr("Sign in to Koha first."));
+    QUrl url(baseUrl() + QStringLiteral("/api/v1/") + request.path);
     url.setQuery(request.query);
+    const int serial = m_session->serial();
     perform(
         [=] {
             QNetworkRequest network = networkRequest(url);
-            network.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
             for (auto it = request.headers.cbegin(); it != request.headers.cend(); ++it)
                 network.setRawHeader(it.key(), it.value());
-            return m_network.get(network);
+            return m_session->network()->get(network);
         },
         [=](int status, const QByteArray &body, QNetworkReply *reply) {
-            if (status == 401 && !tokenRefreshed) {
-                m_token.clear();
-                get(request, done, refused, true);
-                return;
-            }
-            if (refused && (status == 401 || status == 403 || status == 404)) {
+            if (status == 401)
+                return sessionEnded(serial);
+            if (refused && (status == 403 || status == 404)) {
                 refused();
                 return;
             }
@@ -241,7 +200,7 @@ void KohaClient::get(const Request &request, const Callback &done, const std::fu
 }
 
 QString KohaClient::describeError(QNetworkReply *reply, int status, const QByteArray &body) const {
-    const QString host = QUrl(m_config.baseUrl).host();
+    const QString host = QUrl(baseUrl()).host();
     const bool html = reply->header(QNetworkRequest::ContentTypeHeader).toString().contains(u"html")
                    || body.trimmed().startsWith('<');
     // Negative: a 200 whose body wasn't JSON.
@@ -253,11 +212,8 @@ QString KohaClient::describeError(QNetworkReply *reply, int status, const QByteA
         return tr("Couldn't reach Koha at %1: %2").arg(host, reply->errorString());
     const QString detail = kohaMessage(body);
     switch (status) {
-    case 401:
-        return tr("Koha didn't accept the API key (%1). Check the client ID and secret in Settings → Koha.")
-            .arg(detail.isEmpty() ? tr("HTTP 401") : detail);
     case 403:
-        return tr("The API key isn't allowed to read this (%1). Its Koha staff user needs the catalogue permission.")
+        return tr("Your Koha account isn't allowed to read this (%1). It needs the catalogue permission.")
             .arg(detail.isEmpty() ? tr("HTTP 403") : detail);
     case 404:
         return tr("Koha's REST API wasn't found at %1. Enter the address of Koha's staff interface.").arg(host);
@@ -269,33 +225,21 @@ QString KohaClient::describeError(QNetworkReply *reply, int status, const QByteA
 }
 
 void KohaClient::updateLastSeen(qint64 biblioId, qint64 itemId, const QString &when) {
-    begin(Operation::Update);
-    if (!configured())
-        return fail(tr("Enter Koha's address, the client ID and the client secret first."));
-    putLastSeen(biblioId, itemId, when, false);
-}
-
-void KohaClient::putLastSeen(qint64 biblioId, qint64 itemId, const QString &when, bool tokenRefreshed) {
-    if (needsToken()) {
-        requestToken([=] { putLastSeen(biblioId, itemId, when, tokenRefreshed); });
+    if (!begin(Operation::Update))
         return;
-    }
-    const QUrl url(m_config.baseUrl + QStringLiteral("/api/v1/biblios/%1/items/%2").arg(biblioId).arg(itemId));
+    const int serial = m_session->serial();
+    const QUrl url(baseUrl() + QStringLiteral("/api/v1/biblios/%1/items/%2").arg(biblioId).arg(itemId));
     // Koha sets only the fields sent. Repeating it after a timeout is safe.
     const QByteArray body = QJsonDocument(QJsonObject{{"last_seen_date", when}}).toJson(QJsonDocument::Compact);
     perform(
         [=] {
             QNetworkRequest network = networkRequest(url);
-            network.setRawHeader("Authorization", "Bearer " + m_token.toUtf8());
             network.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-            return m_network.put(network, body);
+            return m_session->network()->put(network, body);
         },
         [=](int status, const QByteArray &reply, QNetworkReply *network) {
-            if (status == 401 && !tokenRefreshed) {
-                m_token.clear();
-                putLastSeen(biblioId, itemId, when, true);
-                return;
-            }
+            if (status == 401)
+                return sessionEnded(serial);
             if (status == 200) {
                 finish();
                 emit lastSeenUpdated(itemId);
@@ -314,26 +258,13 @@ void KohaClient::putLastSeen(qint64 biblioId, qint64 itemId, const QString &when
                 return;
             }
             if (status == 403)
-                return fail(tr("The API key isn't allowed to change items (%1). Its Koha staff user needs the edit_items "
+                return fail(tr("Your Koha account isn't allowed to change items (%1). It needs the edit_items "
                                "permission (Cataloging: edit items) to update Last seen.")
                                 .arg(detail.isEmpty() ? tr("HTTP 403") : detail));
             if (status == 404 || status == 405)
                 return fail(tr("This Koha can't update items through its API (HTTP %1). That came in Koha 23.05.").arg(status));
             fail(describeError(network, status, reply));
         });
-}
-
-void KohaClient::test() {
-    begin(Operation::Test);
-    if (!configured())
-        return fail(tr("Enter Koha's address, the client ID and the client secret first."));
-    Request request{QStringLiteral("libraries"), QUrlQuery{{QStringLiteral("_per_page"), QStringLiteral("1")}}, {}};
-    get(request, [this](const Reply &reply) {
-        const QString host = QUrl(m_config.baseUrl).host();
-        finish();
-        emit tested(true, reply.total >= 0 ? tr("Connected to Koha at %1, which has %n libraries.", nullptr, int(reply.total)).arg(host)
-                                           : tr("Connected to Koha at %1.").arg(host));
-    });
 }
 
 void KohaClient::fetchList(const QString &path, const QHash<QByteArray, QByteArray> &headers,
@@ -346,9 +277,8 @@ void KohaClient::fetchList(const QString &path, const QHash<QByteArray, QByteArr
 }
 
 void KohaClient::fetchOptions(const QString &library, bool locationsOnly) {
-    begin(Operation::Options);
-    if (!configured())
-        return fail(tr("Set up the Koha connection in Settings → Koha first."));
+    if (!begin(Operation::Options))
+        return;
     auto options = std::make_shared<QVariantMap>();
     options->insert("library", library);
     // Shelving locations can be limited to libraries; ask as that library sees them.
@@ -407,9 +337,8 @@ void KohaClient::fetchOptions(const QString &library, bool locationsOnly) {
 }
 
 void KohaClient::pullItems(const inventory::Scope &scope) {
-    begin(Operation::Pull);
-    if (!configured())
-        return fail(tr("Set up the Koha connection in Settings → Koha first."));
+    if (!begin(Operation::Pull))
+        return;
     if (scope.library.isEmpty())
         return fail(tr("Choose a library."));
     // Koha can name each item's codes and statuses itself (the +strings
@@ -423,9 +352,8 @@ void KohaClient::pullItems(const inventory::Scope &scope) {
 }
 
 void KohaClient::lookupBarcode(const QString &barcode) {
-    begin(Operation::Lookup);
-    if (!configured())
-        return fail(tr("Set up the Koha connection in Settings → Koha first."));
+    if (!begin(Operation::Lookup))
+        return;
     // Encoded by hand, like the pull's filter: QUrlQuery leaves '+' alone.
     const QJsonObject filter{{"external_id", barcode}};
     QUrlQuery query;

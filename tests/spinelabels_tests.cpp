@@ -21,6 +21,7 @@
 
 #include "appearance.h"
 #include "credentials.h"
+#include "kohasession.h"
 #include "spinelabels.h"
 #include "windowsprint.h"
 
@@ -164,11 +165,16 @@ private slots:
         const auto url = QString("http://127.0.0.1:%1/").arg(server.serverPort());
         SpineLabels setup(path, nullptr, &credentials);
         QVERIFY(setup.saveBranch({{"name", "Main"}}));
-        const QVariantMap koha{{"kohaUrl", url}, {"kohaClientId", "demo+id"}, {"kohaClientSecret", "demo&secret"}};
+        KohaSession session;
         SpineLabels backend(path, nullptr, &credentials);
-        backend.configure(koha);
-        const auto branchId = backend.branches().first().toMap().value("id").toString();
+        backend.setSession(&session);
         backend.lookup("001+2");
+        QVERIFY(backend.status().contains("Set up Koha"));
+        session.setBaseUrl(url);
+        QVERIFY(backend.kohaConfigured());
+        backend.lookup("001+2");
+        QCOMPARE(backend.status(), QString("Sign in to Koha first."));
+        const auto branchId = backend.branches().first().toMap().value("id").toString();
         auto respond = [&](const QByteArray &start, const QByteArray &required, const QByteArray &body, const QByteArray &type,
                            const QByteArray &status = "200 OK") {
             QTRY_VERIFY(server.hasPendingConnections());
@@ -183,9 +189,16 @@ private slots:
                           + "\r\nContent-Length: " + QByteArray::number(body.size()) + "\r\n\r\n" + body);
             socket->disconnectFromHost();
         };
-        respond("POST /api/v1/oauth/token ", "client_secret=demo%26secret",
-                "{\"access_token\":\"mock-token\",\"expires_in\":300}", "application/json");
-        respond("GET /api/v1/items?external_id=001%2B2&_match=exact", "Bearer mock-token",
+        session.signIn("ada", "pass&word");
+        respond("GET /cgi-bin/koha/mainpage.pl ", "User-Agent: STACKS/",
+                "<form id=\"loginform\"><input type=\"text\" name=\"login_userid\"><input type=\"password\" name=\"login_password\"></form>",
+                "text/html");
+        respond("POST /cgi-bin/koha/mainpage.pl ", "login_userid=ada&login_password=pass%26word", "<html></html>",
+                "text/html\r\nSet-Cookie: CGISESSID=staff-1; path=/; HttpOnly");
+        respond("GET /api/v1/libraries?", "CGISESSID=staff-1", "[]", "application/json");
+        QTRY_VERIFY(backend.kohaSignedIn());
+        backend.lookup("001+2");
+        respond("GET /api/v1/items?external_id=001%2B2&_match=exact", "CGISESSID=staff-1",
                 "[{\"external_id\":\"001+2\",\"biblio_id\":17,\"callnumber\":\"641.5 ADA\",\"location\":\"NONFICTION\",\n"
                 "                    \"collection_code\":\"BOOK\",\"effective_item_type_id\":\"BK\",\"copy_number\":\"2\",\n"
                 "                    \"biblio\":{\"title\":\"The kitchen guide\"}}]", "application/json");
@@ -239,22 +252,16 @@ private slots:
         QCOMPARE(byOccurrence[2].toMap().value("text").toString(), QString("The kitchen guide"));
 
         backend.lookup("unknown");
-        respond("GET /api/v1/items?external_id=unknown", "Bearer mock-token", "[]", "application/json");
+        respond("GET /api/v1/items?external_id=unknown", "CGISESSID=staff-1", "[]", "application/json");
         QTRY_VERIFY(!backend.busy());
         QVERIFY(backend.item().isEmpty());
-        SpineLabels denied(path, nullptr, &credentials);
-        denied.configure(koha);
-        denied.lookup("001+2");
-        respond("POST /api/v1/oauth/token ", "client_secret=demo%26secret",
-                "{\"error\":\"Unimplemented grant type\"}", "application/json", "400 Bad Request");
-        QTRY_VERIFY(!denied.busy());
-        QVERIFY(denied.status().contains("RESTOAuth2ClientCredentials"));
-        denied.lookup("001+2");
-        respond("POST /api/v1/oauth/token ", "client_secret=demo%26secret",
-                "{\"error\":\"private details\"}", "application/json", "403 Forbidden");
-        QTRY_VERIFY(!denied.busy());
-        QVERIFY(denied.status().contains("HTTP 403"));
-        QVERIFY(!denied.status().contains("private details"));
+        // Koha ended the session.
+        backend.lookup("001+2");
+        respond("GET /api/v1/items?external_id=001%2B2", "CGISESSID=staff-1", "{\"error\":\"Session has been expired.\"}",
+                "application/json", "401 Unauthorized");
+        QTRY_VERIFY(!backend.busy());
+        QVERIFY(backend.status().contains("Sign in again"));
+        QVERIFY(!backend.kohaSignedIn());
 
         const auto rule = QVariantMap{{"matchCode", "LOCATION"}, {"matchValue", "STACKS"}};
         QCOMPARE(backend.matchingTemplates({rule}, {{"LOCATION", "stacks"}}).size(), 1);

@@ -15,7 +15,7 @@ jobs:
     container: archlinux:latest
     steps:
       - name: Install dependencies
-        run: pacman -Syu --noconfirm --needed git base-devel cmake qt6-base qt6-declarative qt6-svg
+        run: pacman -Syu --noconfirm --needed git base-devel cmake qt6-base qt6-declarative qt6-svg qt6-webengine
       - uses: actions/checkout@v4
       - name: Build and test
         run: bin/test
@@ -28,6 +28,7 @@ jobs:
         with:
           version: '6.8.3'
           arch: win64_msvc2022_64
+          modules: qtwebengine qtwebchannel qtpositioning
       - name: Configure
         run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
       - name: Build

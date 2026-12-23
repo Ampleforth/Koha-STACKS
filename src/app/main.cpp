@@ -12,6 +12,7 @@
 #include <QStyleHints>
 #include <QTimer>
 #include <QUrl>
+#include <QtWebEngineQuick/qtwebenginequickglobal.h>
 
 #include "backend.h"
 #include "kiosklock.h"
@@ -24,6 +25,7 @@ int main(int argc, char *argv[]) {
     if (argc == 4 && qstrcmp(argv[1], KioskLock::HelperFlag) == 0)
         return KioskLock::windowsOptionsHelper(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
 
+    QtWebEngineQuick::initialize(); // before the app; no browser starts until one is shown
     QApplication app(argc, argv);
     app.setApplicationName("STACKS");
     app.setApplicationVersion(STACKS_VERSION);

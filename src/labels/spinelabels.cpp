@@ -4,6 +4,7 @@
 #include "siplookup.h"
 #include "credentials.h"
 #include "kohaapi.h"
+#include "kohasession.h"
 #include "windowsprint.h"
 
 #include <QBuffer>
@@ -329,19 +330,18 @@ SpineLabels::SpineLabels(const QString &storagePath, QObject *parent, Credential
 }
 
 bool SpineLabels::kohaConfigured() const {
-    return !m_koha.value("url").toString().isEmpty() && !m_koha.value("clientId").toString().isEmpty()
-        && !m_kohaSecret.isEmpty();
+    const KohaSession *session = m_api->session();
+    return session && !session->baseUrl().isEmpty();
 }
 
-void SpineLabels::configure(const QVariantMap &settings) {
-    const QVariantMap koha{{"url", settings.value("kohaUrl").toString()},
-                           {"clientId", settings.value("kohaClientId").toString().trimmed()}};
-    const auto secret = settings.value("kohaClientSecret").toString().trimmed();
-    if (koha == m_koha && secret == m_kohaSecret)
-        return;
-    m_koha = koha;
-    m_kohaSecret = secret;
-    m_api->invalidateToken();
+bool SpineLabels::kohaSignedIn() const {
+    const KohaSession *session = m_api->session();
+    return session && session->signedIn();
+}
+
+void SpineLabels::setSession(KohaSession *session) {
+    m_api->setSession(session);
+    connect(session, &KohaSession::changed, this, &SpineLabels::kohaChanged);
     emit kohaChanged();
 }
 
@@ -986,13 +986,14 @@ void SpineLabels::lookup(const QString &input) {
         return;
     }
     if (m_source != u"sip") {
-        if (!kohaConfigured()) {
-            report(tr("Set up Koha first: Settings, Koha, then the staff interface address, client ID and secret."));
+        if (!kohaSignedIn()) {
+            report(kohaConfigured() ? tr("Sign in to Koha first.")
+                                    : tr("Set up Koha first: Settings, Koha, then the staff interface address."));
             emit lookupFinished({}, m_status);
             return;
         }
         report(tr("Looking up %1…").arg(barcode));
-        m_api->lookup(m_koha, m_kohaSecret, barcode);
+        m_api->lookup(barcode);
         emit lookupChanged();
         return;
     }

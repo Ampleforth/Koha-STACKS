@@ -162,10 +162,22 @@ Item {
         }
     }
 
+    readonly property bool needsSignIn: labels.source === "koha" && labels.kohaConfigured && !labels.kohaSignedIn
+
     function fetchNext() {
         const pending = results.find(row => !row.done)
         if (!pending) {
             batchBusy = false
+            return
+        }
+        // Nobody signed in, or Koha ended the session on the way: carry on
+        // after signing in.
+        if (needsSignIn) {
+            batchBusy = false
+            app.signInToKoha(() => startQueries(false), () => {
+                results = results.map(row => row.done ? row
+                    : {barcode: row.barcode, record: {}, error: qsTr("Sign in to Koha first."), done: true})
+            })
             return
         }
         currentBarcode = pending.barcode
@@ -223,8 +235,10 @@ Item {
         function onLookupFinished(item, error) {
             if (!win.batchBusy)
                 return
-            win.results = win.results.map(row => row.barcode === win.currentBarcode
-                ? {barcode: row.barcode, record: item, error: error, done: true} : row)
+            // Asked again after signing in, when Koha ended the session.
+            if (!win.needsSignIn)
+                win.results = win.results.map(row => row.barcode === win.currentBarcode
+                    ? {barcode: row.barcode, record: item, error: error, done: true} : row)
             Qt.callLater(win.fetchNext)
         }
     }
@@ -2215,8 +2229,8 @@ Item {
                     Layout.fillWidth: true
                     Layout.leftMargin: 28
                     visible: kohaSource.checked
-                    text: labels.kohaConfigured ? qsTr("Koha is set up. The API client needs catalogue permission to read MARC records.")
-                                                 : qsTr("Koha isn't set up yet. Enter its address, client ID and secret in Koha settings.")
+                    text: labels.kohaConfigured ? qsTr("Koha is set up. Your Koha account needs the catalogue permission.")
+                                                 : qsTr("Koha isn't set up yet. Enter its address in Koha settings.")
                     color: labels.kohaConfigured ? win.secondaryColor : win.colors.edit
                 }
                 Button {

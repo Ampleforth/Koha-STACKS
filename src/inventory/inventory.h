@@ -39,7 +39,6 @@ class Inventory : public QObject {
     Q_PROPERTY(QString optionsState READ optionsState NOTIFY optionsChanged)
     Q_PROPERTY(QString optionsMessage READ optionsMessage NOTIFY optionsChanged)
     Q_PROPERTY(QVariantMap options READ options NOTIFY optionsChanged)
-    Q_PROPERTY(QString testResult READ testResult NOTIFY testResultChanged)
     Q_PROPERTY(bool kohaConfigured READ kohaConfigured NOTIFY configuredChanged)
     Q_PROPERTY(QString search READ search WRITE setSearch NOTIFY searchChanged)
     Q_PROPERTY(InventoryModel *missing READ missing CONSTANT)
@@ -60,9 +59,10 @@ public:
     explicit Inventory(const QString &dataFolder, bool demo = false, QObject *parent = nullptr,
                        Mode mode = Mode::Inventory);
 
-    // Koha connection (kohaUrl, kohaClientId, kohaClientSecret, the secret
-    // already readable), problem rules (problem..., afiLoan), Last seen
-    // updates (kohaUpdateLastSeen) and the sweep direction (shelfRightToLeft).
+    // Koha, as whoever is signed in there.
+    void setSession(KohaSession *session);
+    // Problem rules (problem..., afiLoan), Last seen updates
+    // (kohaUpdateLastSeen) and the sweep direction (shelfRightToLeft).
     void configure(const QVariantMap &settings);
     bool isShelfOrder() const { return m_mode == Mode::ShelfOrder; }
     KohaClient *client() { return &m_client; }
@@ -79,7 +79,6 @@ public:
     QString optionsState() const { return m_optionsState; }
     QString optionsMessage() const { return m_optionsMessage; }
     QVariantMap options() const { return m_options; }
-    QString testResult() const { return m_testResult; }
     bool kohaConfigured() const { return m_demo || m_client.configured(); }
     QString search() const { return m_search; }
     void setSearch(const QString &text);
@@ -99,7 +98,6 @@ public:
     Q_INVOKABLE void loadOptions(const QString &library, bool locationsOnly = false);
     Q_INVOKABLE void pull(const QVariantMap &scope);
     Q_INVOKABLE void cancelPull();
-    Q_INVOKABLE void testConnection();
     // A barcode typed or scanned with a barcode scanner.
     Q_INVOKABLE void addBarcode(const QString &barcode);
     // list: "missing", "problems", "unknown", "found", "scanned" (every
@@ -132,7 +130,6 @@ signals:
     void countsChanged();
     void lastScanChanged();
     void optionsChanged();
-    void testResultChanged();
     void configuredChanged();
     void searchChanged();
     void lastSeenChanged();
@@ -203,7 +200,7 @@ private:
     bool m_demo = false;
     Mode m_mode = Mode::Inventory;
     KohaClient m_client;  // pulls
-    KohaClient m_lookup;  // options and connection tests, alongside a pull
+    KohaClient m_lookup;  // options, alongside a pull
     KohaClient m_updater; // Last seen updates
     inventory::Rules m_rules;
     inventory::Scope m_scope;
@@ -225,7 +222,6 @@ private:
     QString m_optionsState;
     QString m_optionsMessage;
     QVariantMap m_options;
-    QString m_testResult;
     QString m_search;
     InventoryModel m_missing;
     InventoryModel m_problems;

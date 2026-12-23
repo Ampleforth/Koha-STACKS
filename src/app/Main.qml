@@ -117,6 +117,25 @@ ApplicationWindow {
         settingsEditor.close()
     }
 
+    // Runs something that asks Koha, once someone is signed in there: the
+    // sign-in form comes first when nobody is. The demo doesn't ask Koha.
+    function withKoha(run) {
+        if (backend.demo || koha.signedIn)
+            run()
+        else
+            signInDialog.start(run)
+    }
+    function signInToKoha(run, cancelled) {
+        signInDialog.start(run, cancelled)
+    }
+    // A new inventory or shelf order report, or Koha's address first.
+    function newReport(target) {
+        if (target.kohaConfigured)
+            withKoha(() => pullDialog.start(target))
+        else
+            settingsEditor.editOne(settingsPages.koha)
+    }
+
     // All the settings, opened at the page that fits the open module.
     function openSettings() {
         settingsEditor.edit(backend.page === "inventory" || backend.page === "shelforder" ? settingsPages.inventory
@@ -233,10 +252,14 @@ ApplicationWindow {
     readonly property var writer: backend.writer
     readonly property var circ: backend.staffCirc
     // The inventory the open page shows: Inventory's or Shelf Order's.
+    readonly property var koha: backend.koha
+    // The signed-in name: the theme's accent, readable on its panels.
+    readonly property color accountColor: infoColor
     readonly property var pageInv: backend.page === "shelforder" ? backend.shelf : backend.inventory
     readonly property bool onTool: backend.page !== "home"
     property string dismissedUpdate: ""
     readonly property bool dialogOpen: settingsEditor.opened || helpDialog.opened || pullDialog.opened || manualDialog.opened
+                                       || signInDialog.opened
                                        || selfCheckEditor.opened
                                        || readerTestDialog.opened || themeEditor.opened
                                        || clearDialog.opened || quitDialog.opened || endDialog.opened || sweepDialog.opened
@@ -528,13 +551,13 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+3"; enabled: win.shelfSimulator; onActivated: win.simulateScan("unknown") }
     Shortcut { sequence: "Ctrl+4"; enabled: win.shelfSimulator; onActivated: win.simulateScan("unreadable") }
     readonly property bool shelfKeys: backend.page === "shelforder" && !win.dialogOpen
-    Shortcut { sequence: "Ctrl+N"; enabled: win.shelfKeys && shelf.state !== "pulling" && shelf.kohaConfigured; onActivated: pullDialog.start(win.shelf) }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.shelfKeys && shelf.state !== "pulling" && shelf.kohaConfigured; onActivated: win.newReport(win.shelf) }
     Shortcut { sequence: "Ctrl+F"; enabled: win.shelfKeys && shelf.state === "ready"; onActivated: shelfFilter.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+B"; enabled: win.shelfKeys && shelf.state === "ready"; onActivated: shelfBarcode.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+E"; enabled: win.shelfKeys && shelf.state === "ready"; onActivated: exportListDialog.start(shelfPage.list) }
     Shortcut { sequence: "Ctrl+0"; enabled: backend.simulator && win.onTool; onActivated: win.simulate("clear") }
     readonly property bool inventoryKeys: backend.page === "inventory" && !win.dialogOpen
-    Shortcut { sequence: "Ctrl+N"; enabled: win.inventoryKeys && inv.state !== "pulling" && inv.kohaConfigured; onActivated: pullDialog.start(win.inv) }
+    Shortcut { sequence: "Ctrl+N"; enabled: win.inventoryKeys && inv.state !== "pulling" && inv.kohaConfigured; onActivated: win.newReport(win.inv) }
     Shortcut { sequence: "Ctrl+F"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: listFilter.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+B"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: barcodeEntry.forceActiveFocus() }
     Shortcut { sequence: "Ctrl+E"; enabled: win.inventoryKeys && inv.state === "ready"; onActivated: exportListDialog.start(inventoryPage.list) }
@@ -715,8 +738,57 @@ ApplicationWindow {
 
     // A choice down the coloured rail, like the left of an Office program's
     // File page: white text and icon, a lighter band when chosen.
+    // The green check mark beside the name of whoever is signed in to Koha.
+    component SignedInMark: Image {
+        Layout.preferredWidth: 16
+        Layout.preferredHeight: 16
+        sourceSize: Qt.size(64, 64)
+        source: "qrc:/icons/color/signed-in.svg"
+        Accessible.role: Accessible.Graphic
+        Accessible.name: qsTr("Signed in")
+    }
+
+    component AccountPicture: Rectangle {
+        implicitWidth: 72
+        implicitHeight: 72
+        radius: width / 2
+        color: Qt.alpha(win.selectionColor, win.lightTheme ? 0.1 : 0.2)
+        border.color: Qt.alpha(win.selectionColor, 0.35)
+        Impl.IconImage {
+            anchors.centerIn: parent
+            width: parent.width * 0.55
+            height: width
+            sourceSize: Qt.size(80, 80)
+            source: "qrc:/icons/person.svg"
+            color: win.accountColor
+        }
+    }
+
+    // "Signed in as" and the name, which is its own label: it's shown as it
+    // is, never as markup.
+    component SignedInLine: RowLayout {
+        id: signedInLine
+        property int size: 18
+        property real nameWidth: 230 // a longer name is cut short
+        property string nameObject
+        spacing: 6
+        Label { text: qsTr("Signed in as"); font.pixelSize: signedInLine.size; font.bold: true }
+        Label {
+            objectName: signedInLine.nameObject
+            Layout.maximumWidth: signedInLine.nameWidth
+            text: win.koha.user
+            textFormat: Text.PlainText
+            font.pixelSize: signedInLine.size
+            font.bold: true
+            color: win.accountColor
+            elide: Text.ElideRight
+        }
+        SignedInMark { Layout.preferredWidth: signedInLine.size + 2; Layout.preferredHeight: signedInLine.size + 2 }
+    }
+
     component RailButton: AbstractButton {
         id: railButton
+        property bool checkMark: false // a green check mark after the text
         Layout.fillWidth: true
         implicitHeight: 42
         leftPadding: 22
@@ -737,13 +809,21 @@ ApplicationWindow {
                 visible: railButton.icon.source.toString().length > 0
             }
             Label {
-                Layout.fillWidth: true
+                Layout.fillWidth: !railButton.checkMark
+                Layout.maximumWidth: railButton.checkMark ? 130 : Number.POSITIVE_INFINITY
                 text: railButton.text
                 color: "white"
                 font.pixelSize: 15
                 font.weight: railButton.checked ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight
             }
+            SignedInMark {
+                visible: railButton.checkMark
+                Layout.leftMargin: -6
+                Layout.preferredWidth: 18
+                Layout.preferredHeight: 18
+            }
+            Item { visible: railButton.checkMark; Layout.fillWidth: true }
         }
         background: Rectangle {
             color: railButton.down ? Qt.rgba(1, 1, 1, 0.26)
@@ -1101,6 +1181,14 @@ ApplicationWindow {
                     color: Qt.rgba(1, 1, 1, 0.3)
                 }
                 RailButton {
+                    objectName: "railKoha"
+                    visible: !backend.demo
+                    icon.source: "qrc:/icons/person.svg"
+                    text: win.koha.signedIn ? win.koha.user : qsTr("Sign in to Koha")
+                    checkMark: win.koha.signedIn
+                    onClicked: signInDialog.start()
+                }
+                RailButton {
                     objectName: "railSettings"
                     icon.source: "qrc:/icons/gear.svg"
                     text: qsTr("Settings")
@@ -1203,6 +1291,38 @@ ApplicationWindow {
                             visible: backend.simulator && backend.usesReader
                             tint: win.warningColor
                             text: qsTr("Simulated reader")
+                        }
+                        // Who is signed in to Koha, or a way to sign in.
+                        Button {
+                            id: kohaAccount
+                            objectName: "kohaAccount"
+                            visible: !backend.demo
+                                     && ["inventory", "shelforder", "writer", "staffcirc", "labels"].includes(backend.page)
+                            flat: true
+                            icon.source: "qrc:/icons/person.svg"
+                            text: win.koha.signedIn ? win.koha.user : qsTr("Sign in to Koha")
+                            contentItem: RowLayout {
+                                spacing: 7
+                                Impl.IconImage {
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                    sourceSize: Qt.size(32, 32)
+                                    source: kohaAccount.icon.source
+                                    color: win.foregroundColor
+                                }
+                                Label {
+                                    Layout.maximumWidth: 180
+                                    text: kohaAccount.text
+                                    textFormat: Text.PlainText
+                                    font.weight: win.koha.signedIn ? Font.DemiBold : Font.Normal
+                                    elide: Text.ElideRight
+                                }
+                                SignedInMark { visible: win.koha.signedIn }
+                            }
+                            ToolTip.visible: hovered
+                            ToolTip.text: win.koha.signedIn ? qsTr("Signed in to Koha as %1").arg(win.koha.user)
+                                                            : (win.koha.message || qsTr("Sign in with your Koha staff account"))
+                            onClicked: signInDialog.start()
                         }
                         ActionIcon {
                             objectName: "openHelp"
@@ -1307,7 +1427,7 @@ ApplicationWindow {
                                     text: !target.kohaConfigured ? qsTr("Set up Koha")
                                         : backend.page === "shelforder" ? qsTr("New report") : qsTr("New inventory")
                                     hint: qsTr("Pull a shelf list from Koha.")
-                                    onClicked: target.kohaConfigured ? pullDialog.start(target) : settingsEditor.editOne(win.settingsPages.koha)
+                                    onClicked: win.newReport(target)
                                 }
                                 RibbonButton {
                                     visible: backend.page === "inventory"
@@ -2269,7 +2389,7 @@ ApplicationWindow {
                                 horizontalAlignment: Text.AlignHCenter
                                 text: win.inv.kohaConfigured
                                     ? qsTr("Choose the library and shelving location you're checking. STACKS pulls those items from Koha once, then checks every scan against that list without asking Koha again.")
-                                    : qsTr("STACKS needs a Koha API key to pull the list of items. Add it in Settings → Koha.")
+                                    : qsTr("STACKS pulls the list of items from Koha. Enter your Koha staff address in Settings → Koha, then sign in with your Koha account.")
                             }
                             Label {
                                 Layout.fillWidth: true
@@ -2283,7 +2403,7 @@ ApplicationWindow {
                                 objectName: "newInventory"
                                 Layout.alignment: Qt.AlignHCenter
                                 text: win.inv.kohaConfigured ? qsTr("New inventory…") : qsTr("Set up Koha…")
-                                onClicked: win.inv.kohaConfigured ? pullDialog.start(win.inv) : settingsEditor.editOne(win.settingsPages.koha)
+                                onClicked: win.newReport(win.inv)
                             }
                         }
 
@@ -2333,7 +2453,7 @@ ApplicationWindow {
                                 Button {
                                     text: qsTr("New inventory…")
                                     enabled: win.inv.kohaConfigured
-                                    onClicked: pullDialog.start(win.inv)
+                                    onClicked: win.newReport(win.inv)
                                 }
                                 Button {
                                     objectName: "endInventory"
@@ -2389,7 +2509,7 @@ ApplicationWindow {
                                 Button {
                                     visible: !!parent.seen.problem
                                     text: qsTr("Try again")
-                                    onClicked: win.inv.retryLastSeen()
+                                    onClicked: win.withKoha(() => win.inv.retryLastSeen())
                                 }
                             }
 
@@ -3136,7 +3256,7 @@ ApplicationWindow {
                                 horizontalAlignment: Text.AlignHCenter
                                 text: win.shelf.kohaConfigured
                                     ? qsTr("Choose the library and shelving location you're putting in order. STACKS pulls their call numbers from Koha once, then checks each item's place as you sweep, without asking Koha again.")
-                                    : qsTr("STACKS needs a Koha API key to pull the call numbers. Add it in Settings → Koha.")
+                                    : qsTr("STACKS pulls the call numbers from Koha. Enter your Koha staff address in Settings → Koha, then sign in with your Koha account.")
                             }
                             Label {
                                 Layout.fillWidth: true
@@ -3150,7 +3270,7 @@ ApplicationWindow {
                                 objectName: "newShelfReport"
                                 Layout.alignment: Qt.AlignHCenter
                                 text: win.shelf.kohaConfigured ? qsTr("New shelf report…") : qsTr("Set up Koha…")
-                                onClicked: win.shelf.kohaConfigured ? pullDialog.start(win.shelf) : settingsEditor.editOne(win.settingsPages.koha)
+                                onClicked: win.newReport(win.shelf)
                             }
                         }
 
@@ -3200,7 +3320,7 @@ ApplicationWindow {
                                 Button {
                                     text: qsTr("New report…")
                                     enabled: win.shelf.kohaConfigured
-                                    onClicked: pullDialog.start(win.shelf)
+                                    onClicked: win.newReport(win.shelf)
                                 }
                                 Button {
                                     objectName: "newSweep"
@@ -3679,6 +3799,16 @@ ApplicationWindow {
                                             Layout.fillWidth: true
                                             visible: win.writer.lookup.state === "off"
                                             text: qsTr("Koha isn't set up (Settings → Koha), so the barcode can't be looked up.")
+                                        }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            visible: win.writer.lookup.state === "signedOut"
+                                            spacing: 8
+                                            Caption {
+                                                Layout.fillWidth: true
+                                                text: qsTr("Sign in to Koha to look the barcode up. It's still written if you place a tag.")
+                                            }
+                                            Button { text: qsTr("Sign in…"); onClicked: signInDialog.start() }
                                         }
                                     }
 
@@ -4298,10 +4428,22 @@ ApplicationWindow {
                                     text: qsTr("%n item(s)", "", circItems.count)
                                 }
                             }
-                            Caption {
+                            RowLayout {
                                 Layout.fillWidth: true
                                 visible: !win.circ.kohaChecks
-                                text: qsTr("To see whether Koha checked each item out or in, add Koha's API key in Settings → Koha.")
+                                spacing: 8
+                                Caption {
+                                    Layout.fillWidth: true
+                                    text: win.koha.state === "none"
+                                        ? qsTr("To see whether Koha checked each item out or in, enter your Koha staff address in Settings → Koha, then sign in.")
+                                        : qsTr("To see whether Koha checked each item out or in, sign in to Koha here too.")
+                                }
+                                Button {
+                                    objectName: "circSignIn"
+                                    visible: win.koha.state !== "none"
+                                    text: qsTr("Sign in…")
+                                    onClicked: signInDialog.start()
+                                }
                             }
 
                             ListView {
@@ -4647,7 +4789,7 @@ ApplicationWindow {
                         color: win.dangerColor
                         wrapMode: Text.Wrap
                     }
-                    Button { text: qsTr("Try again"); onClicked: pullDialog.target.loadOptions(pullDialog.library) }
+                    Button { text: qsTr("Try again"); onClicked: win.withKoha(() => pullDialog.target.loadOptions(pullDialog.library)) }
                 }
                 GridLayout {
                     columns: 2
@@ -5318,87 +5460,132 @@ ApplicationWindow {
                         id: kohaEditor
                         width: parent.width
                         spacing: 10
+                        property string note: ""
+                        property bool failed: false
                         function load() {
-                            const s = backend.settings
-                            kohaUrl.text = s.kohaUrl
-                            kohaClientId.text = s.kohaClientId
-                            kohaSecret.text = ""
+                            kohaUrl.text = backend.settings.kohaUrl
+                            note = ""
                         }
                         function save() {
-                            const saved = backend.saveSettings({kohaUrl: kohaUrl.text, kohaClientId: kohaClientId.text,
-                                                                kohaClientSecret: kohaSecret.text})
-                            if (saved) {
+                            failed = !backend.saveSettings({kohaUrl: kohaUrl.text})
+                            note = backend.status
+                            if (!failed)
                                 kohaUrl.text = backend.settings.kohaUrl
-                                kohaSecret.text = ""
+                            return !failed
+                        }
+
+                        // The server.
+                        SettingsGroup {
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+                                Image {
+                                    Layout.preferredWidth: 40
+                                    Layout.preferredHeight: 40
+                                    sourceSize: Qt.size(80, 80)
+                                    source: "qrc:/icons/color/koha-settings.svg"
+                                }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    Label { text: qsTr("Koha server"); font.pixelSize: 16; font.weight: Font.DemiBold }
+                                    Caption { Layout.fillWidth: true; text: qsTr("The address of Koha's staff interface, for every module.") }
+                                }
                             }
-                            return saved
-                        }
-                        Caption {
-                            Layout.fillWidth: true
-                            text: qsTr("Inventory and Shelf Order read items from Koha's REST API with an API key. In Koha, create one for a staff user that has the catalogue permission (the user's page → More → Manage API keys); Koha's RESTOAuth2ClientCredentials system preference must be on. STACKS only reads from Koha, unless you turn on Last seen updates in Settings → Inventory.")
-                        }
-                        GridLayout {
-                            columns: 2
-                            columnSpacing: 12
-                            rowSpacing: 8
-                            Layout.fillWidth: true
-                            Label { text: qsTr("Koha staff address") }
                             OutlinedTextField {
                                 id: kohaUrl
                                 objectName: "kohaUrl"
                                 Layout.fillWidth: true
+                                Layout.topMargin: 4
                                 placeholderText: qsTr("https://koha-staff.example.org")
+                                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
                                 Accessible.name: qsTr("Koha staff interface address")
-                            }
-                            Label { text: qsTr("Client ID") }
-                            OutlinedTextField {
-                                id: kohaClientId
-                                Layout.fillWidth: true
-                                Accessible.name: qsTr("Koha API client ID")
-                            }
-                            Label { text: qsTr("Client secret") }
-                            OutlinedTextField {
-                                id: kohaSecret
-                                Layout.fillWidth: true
-                                echoMode: TextInput.Password
-                                placeholderText: backend.settings.kohaSecretSaved ? qsTr("Saved; leave empty to keep it") : ""
-                                Accessible.name: qsTr("Koha API client secret")
+                                onAccepted: kohaEditor.save()
                             }
                         }
-                        Caption {
-                            Layout.fillWidth: true
-                            text: (Qt.platform.os === "windows"
-                                   ? qsTr("The secret is kept in Windows Credential Manager, encrypted for your Windows account, and never in STACKS's files.")
-                                   : qsTr("The secret is kept in your keyring, and never in STACKS's files."))
-                                  + " " + qsTr("It's only sent to the address and client ID it was saved with, and only over https.")
+
+                        // The account.
+                        SettingsGroup {
+                            visible: !backend.demo
+                            RowLayout {
+                                Layout.fillWidth: true
+                                spacing: 12
+                                AccountPicture { Layout.preferredWidth: 40; Layout.preferredHeight: 40 }
+                                ColumnLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 2
+                                    SignedInLine {
+                                        visible: win.koha.signedIn
+                                        size: 16
+                                        nameWidth: 200
+                                        nameObject: "kohaSignedIn"
+                                    }
+                                    Label {
+                                        visible: !win.koha.signedIn
+                                        text: qsTr("Not signed in")
+                                        font.pixelSize: 16
+                                        font.weight: Font.DemiBold
+                                    }
+                                    Caption {
+                                        Layout.fillWidth: true
+                                        text: !win.koha.signedIn ? qsTr("Use your own Koha staff username and password.")
+                                            : win.koha.library || win.koha.host
+                                        textFormat: Text.PlainText
+                                    }
+                                }
+                                Button {
+                                    objectName: "kohaSignIn"
+                                    highlighted: !win.koha.signedIn
+                                    text: win.koha.signedIn ? qsTr("Sign out") : qsTr("Save and sign in…")
+                                    onClicked: {
+                                        if (win.koha.signedIn)
+                                            win.koha.signOut()
+                                        else if (kohaEditor.save())
+                                            signInDialog.start()
+                                    }
+                                }
+                            }
+                        }
+
+                        // What to know.
+                        SettingsGroup {
+                            title: qsTr("Permissions and privacy")
+                            GridLayout {
+                                Layout.fillWidth: true
+                                columns: 2
+                                columnSpacing: 16
+                                rowSpacing: 8
+                                Repeater {
+                                    model: [
+                                        qsTr("Reading items"), qsTr("Your Koha account needs the catalogue permission."),
+                                        qsTr("Last seen updates"), qsTr("Off until you turn them on in Inventory rules. They need edit_items, and are the only change STACKS makes in Koha."),
+                                        qsTr("Your password"), qsTr("Only sent to this address, over https, and never saved."),
+                                        qsTr("Ways to sign in"), qsTr("Username and password, with a two-factor code if you use one, or Koha's own login page, which also takes single sign-on.")
+                                    ]
+                                    delegate: Label {
+                                        required property string modelData
+                                        required property int index
+                                        readonly property bool heading: index % 2 === 0
+                                        Layout.fillWidth: !heading
+                                        Layout.preferredWidth: heading ? 130 : 1
+                                        Layout.alignment: Qt.AlignTop
+                                        text: modelData
+                                        wrapMode: Text.Wrap
+                                        color: heading ? win.foregroundColor : win.secondaryColor
+                                    }
+                                }
+                            }
                         }
                         Label {
-                            objectName: "kohaTestResult"
+                            objectName: "kohaNote"
                             Layout.fillWidth: true
                             visible: text.length > 0
-                            text: win.inv.testResult
+                            text: kohaEditor.note
                             wrapMode: Text.Wrap
-                            color: win.secondaryColor
+                            color: kohaEditor.failed ? win.dangerColor : win.successColor
                         }
-                        Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
                         RowLayout {
                             Layout.fillWidth: true
-                            Button {
-                                text: qsTr("Save and test")
-                                onClicked: {
-                                    if (kohaEditor.save())
-                                        win.inv.testConnection()
-                                }
-                            }
-                            Button {
-                                objectName: "forgetKohaSecret"
-                                visible: backend.settings.kohaSecretSaved === true
-                                text: qsTr("Forget secret")
-                                onClicked: {
-                                    kohaSecret.text = ""
-                                    backend.saveSettings({forgetKohaSecret: true})
-                                }
-                            }
                             Item { Layout.fillWidth: true }
                             Button { text: qsTr("Close"); onClicked: settingsEditor.close() }
                             PrimaryButton { objectName: "saveKoha"; text: qsTr("Save"); onClicked: kohaEditor.save() }
@@ -5478,7 +5665,7 @@ ApplicationWindow {
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: qsTr("The only change STACKS makes in Koha. Each item on the report you scan gets Last seen set to when you scanned it, one item at a time with a pause between, while you carry on scanning. The API key's staff user needs the edit_items permission (Cataloging). Koha erases an item's extra 952 subfields when its API changes the item, so items that have any are skipped; the scanned report lists them.")
+                            text: qsTr("The only change STACKS makes in Koha. Each item on the report you scan gets Last seen set to when you scanned it, one item at a time with a pause between, while you carry on scanning. Your Koha account needs the edit_items permission (Cataloging). Koha erases an item's extra 952 subfields when its API changes the item, so items that have any are skipped; the scanned report lists them.")
                         }
                         Caption { Layout.fillWidth: true; text: backend.status; visible: settingsEditor.opened && text.length > 0 }
                         RowLayout {
@@ -6073,6 +6260,316 @@ ApplicationWindow {
         }
     }
 
+    // Signing in to Koha with a staff account, and out again.
+    Dialog {
+        id: signInDialog
+        objectName: "signInDialog"
+        title: form ? qsTr("Sign in to Koha") : qsTr("Koha account")
+        width: browser ? Math.min(920, win.width - 40) : 440
+        height: browser ? Math.min(760, win.height - 40) : implicitHeight
+        anchors.centerIn: Overlay.overlay
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        // What the sign-in was for, and what to do if it's given up.
+        property var run: null
+        property var cancelled: null
+        readonly property bool working: win.koha.state === "working"
+        readonly property bool code: win.koha.state === "code"
+        // The server's address can be changed here too; it's asked for while
+        // there's none. The session goes on until another one starts.
+        property bool editServer: false
+        // Koha's own login page, where the form can't sign in; remembered for
+        // that address.
+        property bool browser: false
+        property string serverProblem: ""
+        readonly property bool form: !win.koha.signedIn || editServer
+
+        function useBrowser() {
+            serverProblem = ""
+            if (!saveServer())
+                return
+            if (win.koha.signedIn)
+                win.koha.signOut()
+            browser = true
+        }
+        function changeServer() {
+            browser = false
+            signInServer.text = backend.settings.kohaUrl
+            serverProblem = ""
+            editServer = true
+            signInServer.forceActiveFocus()
+            signInServer.selectAll()
+        }
+        // Saves the address typed; false, saying why, when it can't be used.
+        function saveServer() {
+            serverProblem = ""
+            if (!editServer)
+                return true
+            if (signInServer.text.trim().length === 0)
+                serverProblem = qsTr("Enter the address of Koha's staff interface.")
+            else if (!backend.saveSettings({kohaUrl: signInServer.text}))
+                serverProblem = backend.status
+            if (serverProblem.length > 0) {
+                signInServer.forceActiveFocus()
+                return false
+            }
+            editServer = false
+            return true
+        }
+
+        function start(then, otherwise) {
+            serverProblem = ""
+            signInServer.text = backend.settings.kohaUrl
+            editServer = win.koha.state === "none"
+            browser = !win.koha.signedIn && !editServer && backend.settings.kohaBrowserUrl === backend.settings.kohaUrl
+            run = then || null
+            cancelled = otherwise || null
+            signInUser.text = win.koha.signedIn ? "" : win.koha.user
+            signInPassword.text = ""
+            signInCode.text = ""
+            open()
+        }
+        function submit() {
+            if (working)
+                return
+            if (code) {
+                win.koha.submitCode(signInCode.text)
+                signInCode.text = ""
+            } else {
+                if (!saveServer())
+                    return
+                if (win.koha.signedIn)
+                    win.koha.signOut()
+                win.koha.signIn(signInUser.text, signInPassword.text)
+                signInPassword.text = ""
+            }
+        }
+        function focusField() {
+            if (code)
+                signInCode.forceActiveFocus()
+            else if (editServer)
+                signInServer.forceActiveFocus()
+            else if (signInUser.text.length > 0)
+                signInPassword.forceActiveFocus()
+            else
+                signInUser.forceActiveFocus()
+        }
+        onOpened: if (!browser) focusField()
+        onClosed: {
+            signInPassword.text = ""
+            signInCode.text = ""
+            browser = false
+            win.koha.cancelSignIn()
+            const otherwise = cancelled
+            run = null
+            cancelled = null
+            if (otherwise)
+                otherwise()
+        }
+        Connections {
+            target: win.koha
+            enabled: signInDialog.opened
+            function onSignedInChanged() {
+                if (!win.koha.signedIn)
+                    return
+                backend.rememberKohaBrowser(signInDialog.browser)
+                const then = signInDialog.run
+                signInDialog.cancelled = null
+                signInDialog.close()
+                if (then)
+                    Qt.callLater(then)
+            }
+            // The boxes were off while Koha answered.
+            function onChanged() {
+                if (signInDialog.browser)
+                    return
+                if (win.koha.state === "out" && win.koha.needsBrowser)
+                    signInDialog.browser = true
+                else if (!signInDialog.working && !win.koha.signedIn)
+                    Qt.callLater(signInDialog.focusField)
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Caption {
+                visible: signInDialog.browser
+                Layout.fillWidth: true
+                text: qsTr("Sign in on your library's own Koha page. If it asks you to show you're human, do that first. STACKS doesn't read your password, and closes this page once you're signed in.")
+            }
+            Loader {
+                objectName: "kohaBrowser"
+                active: signInDialog.browser
+                visible: active
+                source: "qrc:/KohaBrowser.qml"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
+            AccountPicture { visible: !signInDialog.browser; Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 4 }
+            SignedInLine {
+                visible: !signInDialog.form
+                Layout.alignment: Qt.AlignHCenter
+                nameObject: "signedInName"
+            }
+            Label {
+                visible: !signInDialog.form && win.koha.library.length > 0
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: win.koha.library
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            Label {
+                visible: signInDialog.code
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("Enter the two-factor code for %1.").arg(win.koha.user)
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+            // Which Koha, and a way to choose another.
+            Rectangle {
+                visible: !signInDialog.editServer && !signInDialog.browser
+                Layout.fillWidth: true
+                implicitHeight: 42
+                radius: 6
+                color: Qt.alpha(win.foregroundColor, 0.04)
+                border.color: win.gridColor
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 4
+                    spacing: 8
+                    Image {
+                        Layout.preferredWidth: 20
+                        Layout.preferredHeight: 20
+                        sourceSize: Qt.size(40, 40)
+                        source: "qrc:/icons/color/koha-settings.svg"
+                    }
+                    Label {
+                        objectName: "signInHost"
+                        Layout.fillWidth: true
+                        text: win.koha.host
+                        textFormat: Text.PlainText
+                        elide: Text.ElideMiddle
+                    }
+                    Button {
+                        objectName: "changeServer"
+                        visible: !signInDialog.code
+                        enabled: !signInDialog.working
+                        flat: true
+                        text: qsTr("Change…")
+                        Accessible.name: qsTr("Change the Koha server")
+                        onClicked: signInDialog.changeServer()
+                    }
+                }
+            }
+            GridLayout {
+                visible: signInDialog.form && !signInDialog.browser
+                enabled: !signInDialog.working
+                columns: 1
+                columnSpacing: 12
+                rowSpacing: 6
+                Layout.fillWidth: true
+                Label { text: qsTr("Koha staff address"); visible: signInDialog.editServer }
+                OutlinedTextField {
+                    id: signInServer
+                    objectName: "signInServer"
+                    visible: signInDialog.editServer
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("https://koha-staff.example.org")
+                    inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText
+                    Accessible.name: qsTr("Koha staff interface address")
+                    onAccepted: signInUser.forceActiveFocus()
+                }
+                Label { text: qsTr("Username"); visible: !signInDialog.code }
+                OutlinedTextField {
+                    id: signInUser
+                    objectName: "signInUser"
+                    visible: !signInDialog.code
+                    Layout.fillWidth: true
+                    Accessible.name: qsTr("Koha username")
+                    onAccepted: signInPassword.forceActiveFocus()
+                }
+                Label { text: qsTr("Password"); visible: !signInDialog.code }
+                OutlinedTextField {
+                    id: signInPassword
+                    objectName: "signInPassword"
+                    visible: !signInDialog.code
+                    Layout.fillWidth: true
+                    echoMode: TextInput.Password
+                    inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                    Accessible.name: qsTr("Koha password")
+                    onAccepted: signInDialog.submit()
+                }
+                Label { text: qsTr("Code"); visible: signInDialog.code }
+                OutlinedTextField {
+                    id: signInCode
+                    objectName: "signInCode"
+                    visible: signInDialog.code
+                    Layout.fillWidth: true
+                    Accessible.name: qsTr("Two-factor code")
+                    onAccepted: signInDialog.submit()
+                }
+            }
+            Caption {
+                visible: signInDialog.form && !signInDialog.code && !signInDialog.browser
+                Layout.fillWidth: true
+                text: qsTr("Use your own Koha staff account. STACKS never saves your password: you stay signed in until you sign out, close STACKS, or Koha ends the session.")
+            }
+            Label {
+                objectName: "signInMessage"
+                Layout.fillWidth: true
+                visible: text.length > 0 && !(signInDialog.browser && win.koha.needsBrowser)
+                text: signInDialog.working ? qsTr("Signing in…") : (signInDialog.serverProblem || win.koha.message)
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: signInDialog.working || signInDialog.code ? win.secondaryColor : win.dangerColor
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                Button {
+                    visible: signInDialog.code
+                    text: qsTr("Email me a code")
+                    onClicked: win.koha.emailCode()
+                }
+                Button {
+                    objectName: "useBrowser"
+                    visible: signInDialog.form && !signInDialog.code && !signInDialog.browser
+                    enabled: !signInDialog.working
+                    flat: true
+                    text: qsTr("Use Koha's own page…")
+                    onClicked: signInDialog.useBrowser()
+                }
+                Button {
+                    objectName: "browserChangeServer"
+                    visible: signInDialog.browser
+                    flat: true
+                    text: qsTr("Change server…")
+                    onClicked: signInDialog.changeServer()
+                }
+                Item { Layout.fillWidth: true }
+                Button { text: signInDialog.form ? qsTr("Cancel") : qsTr("Close"); onClicked: signInDialog.close() }
+                Button {
+                    objectName: "signOut"
+                    visible: !signInDialog.form
+                    text: qsTr("Sign out")
+                    onClicked: {
+                        win.koha.signOut()
+                        signInDialog.close()
+                    }
+                }
+                PrimaryButton {
+                    objectName: "signInButton"
+                    visible: signInDialog.form && !signInDialog.browser
+                    enabled: !signInDialog.working
+                    text: signInDialog.code ? qsTr("Verify code") : qsTr("Sign in")
+                    onClicked: signInDialog.submit()
+                }
+            }
+        }
+    }
+
     Dialog {
         id: clearDialog
         title: qsTr("Clear the session results?")
@@ -6374,30 +6871,29 @@ ApplicationWindow {
              more: [{heading: qsTr("Using the wand"), body: qsTr("For Retagger, hold the wand on the tag until the chime: writing takes a moment longer than reading. If it slips off part way, put it back on the same tag and Retagger finishes the conversion. For Inventory and Shelf Order, sweep it along the shelf: each tag is read once, and repeats are ignored.")}]},
 
             {id: "koha", title: qsTr("Setting up Koha"), icon: "qrc:/icons/color/koha-settings.svg",
-             summary: qsTr("The API key every module shares, and the RFID plugin for Staff Circ."),
-             about: [qsTr("Inventory, Shelf Order and Spine Labels need Koha; Tag Writer and Staff Circ can use it. They all share one connection, Koha settings: the staff interface's address and an API key. STACKS only reads from Koha, unless you turn on Last seen updates in Inventory rules.")],
-             settings: [{name: qsTr("Koha staff address"), text: qsTr("the address of Koha's staff interface, such as https://koha-staff.example.org.")},
-                        {name: qsTr("Client ID and Client secret"), text: qsTr("the API key. The secret is kept in Windows Credential Manager, encrypted for your Windows account (on Linux, in your keyring), never in STACKS's files. It's only sent to the address and client ID it was saved with, and only over https.")},
-                        {name: qsTr("Forget secret"), text: qsTr("removes the saved secret.")}],
-             setup: [qsTr("In Koha, turn on the system preference RESTOAuth2ClientCredentials."),
-                     qsTr("Choose a staff user for STACKS with the catalogue permission. For Last seen updates in Inventory, it also needs edit_items."),
-                     qsTr("On that user's page, choose More → Manage API keys and create a key."),
-                     qsTr("In STACKS, open Koha settings, enter the staff address, the client ID and the secret, and press Save and test."),
+             summary: qsTr("Signing in with your Koha account, and the RFID plugin for Staff Circ."),
+             about: [qsTr("Inventory, Shelf Order and Spine Labels need Koha; Tag Writer and Staff Circ can use it. You sign in once with your own Koha staff account, as in the staff interface, and every module uses that session. STACKS only reads from Koha, unless you turn on Last seen updates in Inventory rules.")],
+             settings: [{name: qsTr("Koha staff address"), text: qsTr("the address of Koha's staff interface, such as https://koha-staff.example.org. Change… in the sign-in window changes it too.")},
+                        {name: qsTr("Sign in to Koha"), text: qsTr("at the top right of a module, on the start screen, or when something first needs Koha: your Koha username and password, and a two-factor code if your account uses one. They're only sent to your Koha, over https, and never saved.")},
+                        {name: qsTr("Sign out"), text: qsTr("under your name, in the same places. Closing STACKS signs you out of it too, and Koha ends a session that's idle for its own timeout; STACKS then asks you to sign in again.")}],
+             setup: [qsTr("Open Koha settings, enter the staff address, and press Save and sign in."),
+                     qsTr("Each account needs Koha's catalogue permission. For Last seen updates in Inventory, it also needs edit_items."),
+                     qsTr("STACKS signs in with a Koha username and password. If a firewall such as Cloudflare stops that, or your library uses single sign-on, sign in on Koha's own page: it opens by itself when it's needed, or choose Use Koha's own page…"),
                      qsTr("For Staff Circ, also install ByWater Solutions' RFID plugin (koha-plugin-rfid) in Koha under Administration → Plugins, and enable it.")],
              more: []},
 
             {id: "staffcirc", title: qsTr("Staff Circ"), icon: "qrc:/staffcirc.svg",
              summary: qsTr("The reader as Koha's RFID pad for checking items in and out."),
              about: [qsTr("Staff Circ makes the reader the RFID pad of Koha's staff interface, through ByWater Solutions' Koha RFID plugin. You check items in and out in Koha as usual: Koha reads the barcodes of the items on the reader, and STACKS turns each item's security (AFI) off when Koha checks it out and on when Koha checks it in."),
-                     qsTr("On the reader lists the items on the reader with their security and, with an API key, whether Koha really checked each one out or in. Keep Staff Circ open while you work in Koha: Koha only finds the reader while it is.")],
+                     qsTr("On the reader lists the items on the reader with their security and, while you're signed in to Koha in STACKS, whether Koha really checked each one out or in. Keep Staff Circ open while you work in Koha: Koha only finds the reader while it is.")],
              settings: [{name: qsTr("Rewrite older tags"), text: qsTr("on the page, off by default: rewrites ITG 16, Tech Logic, 3M, Danish and plain-text tags as ISO 28560-2 as soon as they're read, before Koha sees their barcodes. Rewrites are saved in retag-log.csv.")},
-                        {name: qsTr("Koha settings"), text: qsTr("the staff address may use the reader without asking, and the API key lets Staff Circ check Koha's answer.")},
+                        {name: qsTr("Koha settings"), text: qsTr("the staff address may use the reader without asking, and signing in lets Staff Circ check Koha's answer.")},
                         {name: qsTr("ISO output"), text: qsTr("the AFI for items in the library, set at check in, and on loan, set at check out (3M, ITG 16 and Tech Logic tags keep their own); the owner institution goes on rewritten tags.")},
                         {name: qsTr("Tag formats"), text: qsTr("which older formats Rewrite older tags reads, and the barcode rules.")},
                         {name: qsTr("Forget"), text: qsTr("on the Koha card: ask again before other sites you allowed use the reader.")},
                         {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
              setup: [qsTr("Connect the reader: see <a href=\"#feusb\">USB readers and feusb.dll</a>."),
-                     qsTr("Set up Koha's API key and install the RFID plugin: see <a href=\"#koha\">Setting up Koha</a>."),
+                     qsTr("Enter Koha's address, sign in, and install the RFID plugin: see <a href=\"#koha\">Setting up Koha</a>."),
                      qsTr("Close any other RFID staff program. STACKS answers on this computer only, on 127.0.0.1 port 4039, where the plugin looks for MK Solutions' StaffStation."),
                      qsTr("Open Staff Circ, then open Check out or Check in in Koha, or reload it. If Staff Circ asks whether the site may use the reader, Allow it and reload the page. If the browser asks whether the site may use apps or devices on this computer, allow that too.")],
              more: [{heading: qsTr("Security"), body: qsTr("Checking in sets the AFI for items in the library and checking out the AFI for items on loan. Tags that still use 3M's values (D7 and DA) keep them, and tags still in ITG 16's or Tech Logic's format get their own: 01 for security on and 00 for off. An item with several tags, such as a case and its disc, changes on all of them. A change that fails shows in red with a sound: that item's security is as it was, so fix it before the item leaves.")},
@@ -6414,7 +6910,7 @@ ApplicationWindow {
                         {name: qsTr("Koha settings"), text: qsTr("the connection the lookup uses.")},
                         {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module; the short tone plays for a tag that already holds the barcode.")}],
              setup: [qsTr("Connect the reader: see <a href=\"#feusb\">USB readers and feusb.dll</a>."),
-                     qsTr("For the Koha lookup, set up the API key: see <a href=\"#koha\">Setting up Koha</a>.")],
+                     qsTr("For the Koha lookup, sign in to Koha: see <a href=\"#koha\">Setting up Koha</a>.")],
              more: []},
 
             {id: "retagger", title: qsTr("Retagger"), icon: "qrc:/retagger.svg",
@@ -6439,7 +6935,7 @@ ApplicationWindow {
                         {name: qsTr("Title words"), text: qsTr("the words First word of title skips, such as a, an and the.")},
                         {name: qsTr("Auto-Query"), text: qsTr("on the Scan page: looks each barcode up as it's added.")},
                         {name: qsTr("Branches and Templates"), text: qsTr("on the page: each branch's code, and its templates' size, lines and matching rules.")}],
-             setup: [qsTr("Set up the API key, with the catalogue permission: see <a href=\"#koha\">Setting up Koha</a>. Or choose SIP2 in Item lookup."),
+             setup: [qsTr("Sign in to Koha with an account that has the catalogue permission: see <a href=\"#koha\">Setting up Koha</a>. Or choose SIP2 in Item lookup."),
                      qsTr("In Print settings, choose the printer and the label size."),
                      qsTr("On Branches, add each branch by the exact library code Koha gives as an item's home library."),
                      qsTr("On Templates, choose a branch and New template: set the size, add the lines, and add the rules for the items it's for. Or Import templates from another computer or Chiroprinter.")],
@@ -6481,7 +6977,7 @@ ApplicationWindow {
                         {name: qsTr("ISO output"), text: qsTr("the on-loan AFI the security check looks for, with C2, DA, 9D and 91, and 00 on ITG 16 and Tech Logic tags.")},
                         {name: qsTr("Tag formats"), text: qsTr("the formats and barcode rules tags are read with.")},
                         {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
-             setup: [qsTr("Set up the API key: see <a href=\"#koha\">Setting up Koha</a>. Last seen updates also need the edit_items permission."),
+             setup: [qsTr("Sign in to Koha: see <a href=\"#koha\">Setting up Koha</a>. Last seen updates also need the edit_items permission."),
                      qsTr("Connect the reader or wand: see <a href=\"#wand\">PRH200 wands</a> or <a href=\"#feusb\">USB readers and feusb.dll</a>."),
                      qsTr("Check Inventory rules, then use New inventory and Pull report. Large reports take a few minutes.")],
              more: [{heading: qsTr("Last seen in Koha"), body: qsTr("Inventory rules can update each scanned item's Last seen date in Koha, the one change STACKS ever makes there. Items are updated one at a time while you carry on scanning. Koha's API erases an item's extra 952 subfields when it changes the item, so items with any are skipped, and the scanned report says why. If updates stop, Try again carries on.")}]},
@@ -6494,7 +6990,7 @@ ApplicationWindow {
                         {name: qsTr("Koha settings"), text: qsTr("the connection the report is pulled with.")},
                         {name: qsTr("Tag formats"), text: qsTr("the formats and barcode rules tags are read with.")},
                         {name: qsTr("Reader settings and Sounds"), text: qsTr("as for every module.")}],
-             setup: [qsTr("Set up the API key: see <a href=\"#koha\">Setting up Koha</a>."),
+             setup: [qsTr("Sign in to Koha: see <a href=\"#koha\">Setting up Koha</a>."),
                      qsTr("Connect the wand: see <a href=\"#wand\">PRH200 wands</a>."),
                      qsTr("Use New report and Pull report for the shelves you're checking.")],
              more: []},

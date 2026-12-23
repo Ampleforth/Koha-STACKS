@@ -1,5 +1,7 @@
 #pragma once
 
+#include "kohabrowser.h"
+#include "kohasession.h"
 #include "inventory.h"
 #include "selfcheck.h"
 #include "spinelabels.h"
@@ -28,6 +30,9 @@ class Backend : public QObject {
     // Whether the open page works with the reader (every tool but Spine Labels
     // and Kiosk Stats).
     Q_PROPERTY(bool usesReader READ usesReader NOTIFY pageChanged)
+    // The librarian signed in to Koha, for every module.
+    Q_PROPERTY(KohaSession *koha READ koha CONSTANT)
+    Q_PROPERTY(KohaBrowser *kohaBrowser READ kohaBrowser CONSTANT)
     Q_PROPERTY(Inventory *inventory READ inventory CONSTANT)
     Q_PROPERTY(Inventory *shelf READ shelf CONSTANT)
     Q_PROPERTY(TagWriter *writer READ writer CONSTANT)
@@ -79,8 +84,7 @@ public:
     QVariantList themes() const;
     QVariantMap colors() const;
     QVariantMap customTheme() const;
-    // Everything but the Koha secret, which QML only needs to know is saved.
-    QVariantMap settings() const;
+    QVariantMap settings() const { return m_settings; }
     bool simulator() const;
     bool demo() const { return m_demo; }
     bool writeTags() const { return m_settings.value("writeTags").toBool(); }
@@ -89,6 +93,10 @@ public:
     bool running() const { return m_readerState != u"stopped"; }
     QString page() const { return m_page; }
     bool usesReader() const { return m_page != u"home" && m_page != u"labels" && m_page != u"kioskstats"; }
+    KohaSession *koha() const { return m_koha; }
+    KohaBrowser *kohaBrowser() const { return m_kohaBrowser; }
+    // Whether to sign in to this Koha in the browser from now on.
+    Q_INVOKABLE void rememberKohaBrowser(bool use);
     Inventory *inventory() const { return m_inventory; }
     Inventory *shelf() const { return m_shelf; }
     TagWriter *writer() const { return m_writer; }
@@ -165,12 +173,9 @@ signals:
 private:
     QVariantMap effectiveSettings() const;
     void configureInventory();
-    // The Koha client secret: read from the credential store at start, after
-    // moving one that settings.json held (STACKS 1.0.0 and earlier) there.
-    void loadKohaSecret();
-    // Names the secret in the store by the Koha address and client ID it is
-    // for; empty while either is missing.
-    static QString kohaAccount(const QVariantMap &settings);
+    // Removes the Koha API key STACKS 1.2 and earlier kept, in the credential
+    // store or (1.0.0) in settings.json: librarians sign in instead.
+    void removeApiKey(const QVariantMap &saved);
     void startForPage();
     void inventoryScanned(const QString &list, bool repeat);
     void shelfScanned(const QString &list, bool repeat);
@@ -190,13 +195,13 @@ private:
     QString m_dataFolder;
     bool m_demo = false;
     QVariantMap m_settings;
-    // Only in memory, and only handed to the modules for an https:// Koha.
-    QString m_kohaSecret;
     QVariantMap m_customTheme;  // made from theme.xml
     QVariantMap m_themePreview; // while a custom theme is being made
     QThread m_thread;
     Station *m_station = nullptr;
     Sounds *m_sounds = nullptr;
+    KohaSession *m_koha = nullptr;
+    KohaBrowser *m_kohaBrowser = nullptr;
     Inventory *m_inventory = nullptr;
     Inventory *m_shelf = nullptr;
     TagWriter *m_writer = nullptr;

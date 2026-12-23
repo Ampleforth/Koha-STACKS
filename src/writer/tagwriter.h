@@ -42,6 +42,7 @@ public:
     // institution, the Koha connection and whether to look barcodes up
     // ("writerLookup"; off by default, as many libraries tag items before
     // they're catalogued).
+    void setSession(KohaSession *session);
     void configure(const QVariantMap &settings);
     // writeItemId, writeJob and overwriteUid for the reader's "write" task.
     QVariantMap stationSettings() const;

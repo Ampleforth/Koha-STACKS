@@ -130,10 +130,6 @@ Inventory::Inventory(const QString &dataFolder, bool demo, QObject *parent, Mode
         setState(m_items.isEmpty() ? QStringLiteral("empty") : QStringLiteral("ready"));
         setMessage(message);
     });
-    connect(&m_lookup, &KohaClient::tested, this, [this](bool, const QString &message) {
-        m_testResult = message;
-        emit testResultChanged();
-    });
     connect(&m_lookup, &KohaClient::optionsReady, this, [this](const QVariantMap &options) {
         for (auto it = options.cbegin(); it != options.cend(); ++it)
             m_options.insert(it.key(), it.value());
@@ -149,15 +145,19 @@ Inventory::Inventory(const QString &dataFolder, bool demo, QObject *parent, Mode
     load();
 }
 
+void Inventory::setSession(KohaSession *session) {
+    for (KohaClient *client : {&m_client, &m_lookup, &m_updater})
+        client->setSession(session);
+    connect(session, &KohaSession::changed, this, &Inventory::configuredChanged);
+    // Last seen updates that stopped, or waited, for a sign-in carry on.
+    connect(session, &KohaSession::signedInChanged, this, [this, session] {
+        if (session->signedIn())
+            retryLastSeen();
+    });
+    emit configuredChanged();
+}
+
 void Inventory::configure(const QVariantMap &settings) {
-    const bool wasConfigured = kohaConfigured();
-    const KohaClient::Config config{settings.value("kohaUrl").toString(), settings.value("kohaClientId").toString(),
-                                    settings.value("kohaClientSecret").toString()};
-    m_client.setConfig(config);
-    m_lookup.setConfig(config);
-    m_updater.setConfig(config);
-    if (wasConfigured != kohaConfigured())
-        emit configuredChanged();
     const inventory::Rules rules = inventory::Rules::fromMap(settings);
     const bool rightToLeft = settings.value("shelfRightToLeft").toBool();
     if (!sameRules(rules, m_rules) || rightToLeft != m_rightToLeft) {
@@ -340,17 +340,6 @@ void Inventory::loadOptions(const QString &library, bool locationsOnly) {
     m_optionsMessage.clear();
     emit optionsChanged();
     m_lookup.fetchOptions(library, locationsOnly && m_options.contains("libraries"));
-}
-
-void Inventory::testConnection() {
-    m_testResult = tr("Testing…");
-    emit testResultChanged();
-    if (m_demo) {
-        m_testResult = tr("This is the demo: it uses a made-up report and doesn't contact Koha.");
-        emit testResultChanged();
-        return;
-    }
-    m_lookup.test();
 }
 
 void Inventory::pull(const QVariantMap &scopeMap) {

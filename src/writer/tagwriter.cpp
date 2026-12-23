@@ -46,21 +46,24 @@ TagWriter::TagWriter(const QString &dataFolder, bool demo, QObject *parent)
     });
 }
 
+void TagWriter::setSession(KohaSession *session) {
+    m_koha.setSession(session);
+    // Signed in, or out, with a barcode waiting: look it up now, or say so.
+    connect(session, &KohaSession::signedInChanged, this, [this] {
+        if (!m_barcode.isEmpty() && m_lookup.value("state").toString() != u"found")
+            startLookup();
+    });
+}
+
 void TagWriter::configure(const QVariantMap &settings) {
     const StationSettings station = StationSettings::fromMap(settings);
     m_rules = station.decode.rules;
     m_ownerInstitution = station.ownerInstitution;
-    const KohaClient::Config config{settings.value("kohaUrl").toString(), settings.value("kohaClientId").toString(),
-                                    settings.value("kohaClientSecret").toString()};
-    const KohaClient::Config previous = m_koha.config();
-    const bool kohaMoved = previous.baseUrl != config.baseUrl || previous.clientId != config.clientId
-                        || previous.clientSecret != config.clientSecret;
-    m_koha.setConfig(config);
     const bool lookupOn = settings.value("writerLookup").toBool();
-    if (lookupOn == m_lookupOn && !kohaMoved)
+    if (lookupOn == m_lookupOn)
         return;
     m_lookupOn = lookupOn;
-    // Turned on (or Koha changed) with a barcode waiting: look it up now.
+    // Turned on with a barcode waiting: look it up now.
     if (!m_barcode.isEmpty())
         startLookup();
 }
@@ -138,8 +141,8 @@ void TagWriter::startLookup() {
         foundInKoha(m_barcode, items);
         return;
     }
-    if (!m_koha.configured()) {
-        m_lookup.insert("state", "off");
+    if (!m_koha.signedIn()) {
+        m_lookup.insert("state", m_koha.configured() ? "signedOut" : "off");
         emit lookupChanged();
         return;
     }
